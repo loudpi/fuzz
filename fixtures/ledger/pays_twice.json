@@ -1,0 +1,65 @@
+{
+ "description": "One transaction pays the publisher twice, at vout 0 and 2, with one Fuzz output.",
+ "network": "regtest",
+ "address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+ "txs": [
+  {
+   "txid": "c9c0d041562c31e7285aa50be73e8ae06c4629cbf0ed28e4ef0affe2a00f5a22",
+   "version": 2,
+   "locktime": 0,
+   "vin": [
+    {
+     "txid": "5327e06b85f3cd0b05a6a62d72ebed1d7bc52dbd46998c453f6a9f315eeb4bc9",
+     "vout": 2,
+     "prevout": {
+      "scriptpubkey": "0014195ec1e29cfb54e7db9f253f2f84d114938908d7",
+      "scriptpubkey_type": "v0_p2wpkh",
+      "scriptpubkey_address": "bcrt1qr90vrc5uld2w0kuly5ljlpx3zjfcjzxhpy7e7m",
+      "value": 4899983279
+     },
+     "scriptsig": "",
+     "witness": [
+      "304402205c719dcc235abe165a3c50d064618157461039d14c959508eb5182a37e0d81a60220065bfe0ed667ed5cfe333c3f67b9a997b72fe91f8b6538af052e060f8a697c5301",
+      "0299fd4ba1960207141d5fdd368daeb333ba737e87165ddb1daa6c774d3cc62b30"
+     ],
+     "is_coinbase": false,
+     "sequence": 4294967293
+    }
+   ],
+   "vout": [
+    {
+     "scriptpubkey": "0014d32998822148d16dfa09b25e276e8addf5fb8936",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+     "value": 2000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014d32998822148d16dfa09b25e276e8addf5fb8936",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+     "value": 3000
+    },
+    {
+     "scriptpubkey": "001439d4e0960066924a096607237fdef5cd4ac4e8b8",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q882wp9sqv6fy5ztxqu3hlhh4e49vf69c9vwurf",
+     "value": 4899977841
+    }
+   ],
+   "size": 300,
+   "weight": 873,
+   "fee": 438,
+   "status": {
+    "confirmed": true,
+    "block_height": 107,
+    "block_hash": "5cfa96da473abbf35a53d9bd2c770eaeca6659f59c557e54b418fd3149c9d8ea",
+    "block_time": 1791939155
+   }
+  }
+ ]
+}

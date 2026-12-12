@@ -1,0 +1,69 @@
+Nostr events for tests/test_events.py and tests/test_blossom.py.
+
+events.json maps a fixture name to one event. nak 0.21.2 signed every event from
+a JSON template on stdin (`nak event --sec <key>`). Two throwaway keys came from
+`nak key generate`, lived only in memory during generation and were discarded.
+No secret key was written to disk.
+
+The publisher key is 9a8f3fecf0a3221b02a0da8a37d947d6c23599b6377f2c4ac3f8b594dfd62d4c.
+Only `wrong_publisher` and `wrong_publisher_address` use the second key,
+37228dfa5dce57ee72b6b20ffc9b8a21f824e85cef1b7d63828438ce0e10fe30.
+
+Every id field is the id nak computed. The `tampered_signature` event had the last
+hex digit of its sig changed after signing, so its id still matches. nak does
+not escape backspace and form feed, so the id of `control` does not hold.
+
+The publisher's Bitcoin address, tb1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkt0myyp, is the signet
+form of the witness program of the publisher's address in fixtures/ledger/, so a
+test can read that recorded history as this address's. The second
+address, tb1q4lsqq5vjm0s7dfc43nvf2l3jpwvf9klqzs0juv, is the signet form of the
+address that fixtures/ledger/spend_from_address.json pays. Both pass their
+checksum.
+
+A publication's d and x are one sha256, the file's hash. Where no file stands
+behind it, the sha256 is that of a short text label naming the fixture.
+
+Each name below is the key of its event in events.json, kept as the tests
+read it.
+
+Kind 39741, the publication, created_at 1760000000 plus the offset in brackets:
+
+- `publication` (+100): a publication with x 251ab3c6..., a non-ASCII title with a
+  four-byte character, an https url and an unknown genre tag.
+- `older` (+50): an earlier version of `publication`.
+- `control` (+90): control characters, DEL and U+2028 in the title and content.
+- `tie_a`, `tie_b` (+80): two versions of one publication with the same created_at.
+- `address_tag` (+70): an address tag naming the second address, which no
+  reader reads.
+- `d_not_x` (+65): a d that is not its x.
+- `no_title` (+60): no title tag.
+- `http_public` (+40): an http url on a public host.
+- `http_loopback` (+30): an http url on 127.0.0.1.
+- `two_x` (+25): a second x tag.
+- `repeated_tags` (+20): two title and two url tags. The first url is http on a
+  public host, the second https.
+- `bad_x` (+10): an uppercase d and x.
+- `no_d` (+10): no d tag.
+- `withdrawn` (+45): a publication its publisher withdrew.
+- `tampered_signature` (+100): with a broken signature.
+- `wrong_publisher` (+200): x 251ab3c6..., the file of `publication`, published by the second key.
+
+Kind 3740, the address record:
+
+- `address` (+100): the publisher's Bitcoin address, in the publisher's latest address record.
+- `address_older` (+40): the second address, in an older address record of the publisher.
+- `wrong_publisher_address` (+200): the second address, signed by the second key.
+
+Kind 5, the deletion request:
+
+- `withdrawal` (+150): the publisher's withdrawal of `withdrawn`, by its coordinate.
+
+Kind 10063, the Blossom server list:
+
+- `servers` (+100): https, a duplicate, http on a public host, http on
+  localhost with a trailing slash, and a second https server.
+- `servers_older` (+10): an earlier list.
+
+Kind 1:
+
+- `other_kind` (+100): a note from the publisher key.

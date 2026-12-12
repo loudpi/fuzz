@@ -1,0 +1,2722 @@
+{
+  "version": "Fuzz 3.0.0",
+  "kinds": {
+    "address_record": 3740,
+    "publication": 39741,
+    "patron_proof": 39740
+  },
+  "vectors": [
+    {
+      "id": "model-one-address-each",
+      "about": "A key whose address records name two Bitcoin addresses is not a publisher, and neither is either of two keys whose address records name the same one; payments to those Bitcoin addresses are no patronage.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000001,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pwd5vfca5jmgxjnd9mdz4mkzn6nyag2kqrqlmuj78ykgvy6vdc60qtmhctz"
+              ],
+              [
+                "bip322",
+                "AUBwaBeglqjXR4uxPBlmOTh0lsgTF4Ma45vw4rPNcAAXzlMQirVPvgSJAzGSA5PR6wUp6jpLcLwqtDUN+BPoREcb"
+              ]
+            ],
+            "content": "",
+            "id": "5d89553f51064dde2151081bebc072ddee9ca520dd9213795f88590a09ee4821",
+            "sig": "b9db200fb56caa25d6408e04562fef7a3c41fa679129cf03345e194d1bb540f630759e684971c3a0cf1ddeac29ddc03fbe7dcec29af917a693386f11dea4888a"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "262f40e4adcead43f46e7f001df81c5735a6903be5226a024f519af0817dccc3"
+              ]
+            ],
+            "content": "",
+            "id": "2c74092e92ce49a6d20b6186b14151baf715554e28684c4c4c354e070f2c0972",
+            "sig": "0dd298e286b707bae8d21da0515e2d98e0eb5969fa7c659340b13eb4d868d77a55a32841aca588ff2bbb30058f68467bb04b3ad4507fd9c3035d0dd56307af16"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pgk6qmca8k3yj4kerl792kpa46uhs20xtc99dwrm35q7jh5gvrlss5ne3vs"
+              ],
+              [
+                "bip322",
+                "AUDN0cX/x2js+OkZrnEl1Ih29i1qNs7oowTSIZyZ5wJ8+WBBMUQyQwFKunusxfITY4wvmD/3+rqeExZklKp/8B9k"
+              ]
+            ],
+            "content": "",
+            "id": "24274119a21e0d31904858070c64cfd0029f73dc5145c08e5278144c0f51f73f",
+            "sig": "8fd602319a616802363383ee32b45acf03ffe9f086e8257425259bb9968f244afcd6f54e13efc7a2a8a217fcb4f69f0b78608a2e6d51defc086054840319fdf9"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pgk6qmca8k3yj4kerl792kpa46uhs20xtc99dwrm35q7jh5gvrlss5ne3vs"
+              ],
+              [
+                "bip322",
+                "AUCpMEwzbpEV/eaw4YnrgFdZuEvTl774/a/61L6ISDGFyRccLvDtV7iqQrrCUz7bQkpzZFmyMHLCMOnNWubSLTqX"
+              ]
+            ],
+            "content": "",
+            "id": "2a5e84fb3a43a52db2ac72905e223e03500a949533a741b282f6206693e17993",
+            "sig": "3bdcb8e25300c6345a5f809cb27d3ee78d15c8c669c67f6bcedc8b543008d41416dcd87062ec1313ed22a6223ecd7f2a73380c928861e0ff495ee7f692c1f89f"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "d61726ac6193ab34667f21ddd1eb095cf49c2042e21a94856915802eae7da50c"
+              ]
+            ],
+            "content": "",
+            "id": "05f073b9a49a6f92387122e28a18c1cd1fd3247cb44ffece112d7b5313cafb69",
+            "sig": "968694a51f30ccf268be317556b74408bf819c39d7a58f8f92f46581c8e8c6709b22c6911651a629b653b73c8fa1916a744f59a03b6fd6aeb4c1b16b872799d9"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "94225241c32f6525e16d6ba291d1358d7ebe15b2c36c0371e8e9b9f3e33959dd"
+              ]
+            ],
+            "content": "",
+            "id": "f0baa1c2e62238e01a34b8c12597d0a00f8c7451ea63985ad86a306892701498",
+            "sig": "e58847e96db252866acc59730219fc25deb692363350b4dd0912b0ae16d803971741bee264bf670d2cb2776d9ace5281fd5f5dafb4c740fa02c68b4ace569728"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "0200000001184438978ab9666294c1a63e5a0f112d26269989eecfcde9f88573faf73807a10000000000fdffffff030000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9a00f0000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bce803000000000000160014222222222222222222222222222222222222222200000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 6000
+              }
+            ]
+          },
+          {
+            "hex": "0200000001e32d2ce0abf5b2d509c4d9e19be0654438230ad8fcaebac965e78a9239c26dd70000000000fdffffff020000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798b80b00000000000022512045b40de3a7b4492adb23ff8aab07b5d72f053ccbc14ad70f71a03d2bd10c1fe100000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 3500
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "6416758f21ab302ad271a4622b420b1f8073ddbcd42415c03d165bff4a1649a1",
+                "d2beaf9673fcb41e60d9170fc93202704062ea142aa9ad5b7c523b3506485665"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": false,
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": false,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": false
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {},
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {},
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {}
+        },
+        "publishers_of": {
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {},
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {}
+        }
+      }
+    },
+    {
+      "id": "model-withdrawals",
+      "about": "A publication signed again after its withdrawal is not withdrawn; a withdrawal at the same created_at as the latest version withdraws it; a deletion request by event id, or by another key, withdraws nothing.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "711a100a4a9cbfc09111ebe58d8a1a3b3bb3ac7d8661936b40befd7f33597f4e"
+              ]
+            ],
+            "content": "",
+            "id": "25a81af9af54d69b809ad7073d66114ae4ea50a62a6ec72700bf55a14cccebf3",
+            "sig": "9d62caa963b8298cb056ec7dc83831304c9b5aa48bed345fb9fb8ca9521d21b654b64686865352938e23e770cc200b5fbeec05ae62371454eef20734464c720d"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000020,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:711a100a4a9cbfc09111ebe58d8a1a3b3bb3ac7d8661936b40befd7f33597f4e"
+              ]
+            ],
+            "content": "",
+            "id": "6a217a6fe493a5b1e8f10f0daa60a7bd0c2d3cf0c7c46d0d4049bf6b028388f7",
+            "sig": "23ef154f955c8097914b9a61bce2da1fa3708e9b337400501dee3e8f9191c602322fc174e305677f2498acc7c876e81cd61c90ffa3f701c33538a93ed442664a"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "711a100a4a9cbfc09111ebe58d8a1a3b3bb3ac7d8661936b40befd7f33597f4e"
+              ]
+            ],
+            "content": "",
+            "id": "33a9781abd95a78a7695c7c05d9f00c6363917e0bfef12319875d0043f29f5c0",
+            "sig": "03dedae706153708d7141b71075cf76c71ce448bcfdda27a7eb7a7f798553404eabcaa30e60cf80d8cced29ccba7e2992e9867beaaf9cb1df34bb58cd0efea06"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "89e8f5e76063738c2e765beaea6674a61a510a89c6063de6adaba1064f1d9426"
+              ]
+            ],
+            "content": "",
+            "id": "a9b834534614770f885eb4609dafb3a3671542eac172b19b9df2aee6cee2ac79",
+            "sig": "5d0fa85409e3d768a5571a469ae1ba285f59f596f0b2ef87724fb595bd87537ac511d460450eba29525e6b4ad640b922745fa3d963d8c63ca26c3e08d5c89de7"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:89e8f5e76063738c2e765beaea6674a61a510a89c6063de6adaba1064f1d9426"
+              ]
+            ],
+            "content": "",
+            "id": "e9988c4ebe07c5aad3852771e604e8c5b09608b48949b6377d7b81a2e8d0cce7",
+            "sig": "77e33485c8b495084acf3b2cd009ce70719512785013ec2ccec4a37d4a3335378d862a4ac280af7fe48ca2e2e3a7f4badc36eb6ac90f7b7290c1eee1caf0846a"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "9ee41940c473c551a4315d41c778f634b4dfd52f341faec08754ef132b27ae31"
+              ]
+            ],
+            "content": "",
+            "id": "a566f32698591a4c8a74703a9913312f389f2aa2f19f171ecad62e07265cedb6",
+            "sig": "1978e4933a43bf0b967254e41e217dde58d02112b16caa18cf321be618a29571bb0a9667fdf53daa5920929122f42d6772717721777c760d0f9331033e4d4ff2"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000020,
+            "kind": 5,
+            "tags": [
+              [
+                "e",
+                "a566f32698591a4c8a74703a9913312f389f2aa2f19f171ecad62e07265cedb6"
+              ]
+            ],
+            "content": "",
+            "id": "1567802328d4528c1d9d73a8848b2cc28e88b7e5e54bce601f4f0ce605e418a0",
+            "sig": "1132a86b68b6ca191b5d4422a662893d7cf97d1fea5542e6310b3c0dc03be73d048bf0663da71e34f002f6ff422d9d4fd42641e496d314810b3f7ea6ae019a8f"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "8f2d8198102ec6baebd5c9dac03df01e7a8e464e86b45e62f63e6ee6fcc9f294"
+              ]
+            ],
+            "content": "",
+            "id": "ebf5d4faec359f4db0e8eac03520818e32252229c34eb2f3a0793600c15ebb2d",
+            "sig": "266edbd82c27b1d0320165d79c48103ca8b7aa94c38950c21d973614690d4c1722193223d1829c0c48dd142c185f3987df63bb6b4759118599ad8100a2fd829e"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000020,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:8f2d8198102ec6baebd5c9dac03df01e7a8e464e86b45e62f63e6ee6fcc9f294"
+              ]
+            ],
+            "content": "",
+            "id": "41b6c07193229e29f3904d35cd5b5640c4da072ec2d989e22a7c3a344c3a878e",
+            "sig": "406ec59bb8024221058c3196b482895c87b8c720e823431f76e01190a483eacc27b8bab10906cc16bc11405545ba6620a3f32dc6afcd87d493f1152e02a852ba"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true
+        },
+        "is_withdrawn": {
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:711a100a4a9cbfc09111ebe58d8a1a3b3bb3ac7d8661936b40befd7f33597f4e": false,
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:89e8f5e76063738c2e765beaea6674a61a510a89c6063de6adaba1064f1d9426": true,
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:9ee41940c473c551a4315d41c778f634b4dfd52f341faec08754ef132b27ae31": false,
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:8f2d8198102ec6baebd5c9dac03df01e7a8e464e86b45e62f63e6ee6fcc9f294": false
+        }
+      }
+    },
+    {
+      "id": "model-chain-rules",
+      "about": "A Bitcoin address in capitals is its script; a transaction in a block off the best chain, or with two Fuzz outputs, holds no patronage; a layout whose 32 bytes are no valid key is no Fuzz output; two outputs to one publisher add up.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "BC1PXY2WUPSPTS5WL3CTSEAK4G7J42H6MUMAQLQ6ZZRN6QESRAQLQZ7QK730P9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "a25855cda9b66356b97df76e6a3d7d4aff2e63f235297b9ec1ff6a8a8b29b730",
+            "sig": "b8cbe0058108e6c9f1fa1d3edfbd94280adab87e00db0b24c982d333ac91823da69495fc49e1ebbf45860612ec5e11a3d0712f81d3706481be35c5d5ecb8a629"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "575edeae47251b10db62602f31e6ae4bdcdfca46e527ff8ccf8277ea92972aed"
+              ]
+            ],
+            "content": "",
+            "id": "a67487d78e8c4cad76e05c58bf0ddccb002bba313624e15f97efcad48e288a28",
+            "sig": "7328577a29fb3695688a79eb28e1a065f2976c81f6566580c0473184845097cfe6345f69b84b9d359467a76a5fd87a8df2ec2548abbe9cc1caf8a5024fb2ed26"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "99227fd7abb5b42a217a30cc1dedd8b6a3d9e449d51537b0cf35df4ca6ec67de"
+              ]
+            ],
+            "content": "",
+            "id": "4f5d2670fda5a19ca3fa045fde3019d03dfb0bd3f762345462f34483aacc3249",
+            "sig": "dc55e75e9bb7088cd7f47c3f98de05f50a7be3e15fe83497102b6e27ad1ab620c0a30f44660f4ede006ac11b0624693bdcf50b620030fbf853658b8465b43f65"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "e3f3d1f8ae11df0f2c50aaf004df4c8bf58493c6a0c1fcb0997c6ae7d4d27657"
+              ]
+            ],
+            "content": "",
+            "id": "afc723e289f71860379064be782cab2696b1d0752be80b7448d1b9cb83533014",
+            "sig": "ed96bd7870959dd8d93f84dba0be953ba5449ad16abf6cb23b53c4a68cc342003eeb095f7cff0b994b8a4e20e00486491d32330c8fc1cc6755ac6b8d052b4573"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "7d3fc06b5389cb7d3f04f731b6b5eee7474059ee104d41304b65684cf7155f38"
+              ]
+            ],
+            "content": "",
+            "id": "6b1002cc95c40fc2aa87acd7c5bd35480e93f7f6cd8dd410b7923993ffb36a1e",
+            "sig": "aa79484906a2071b6deafa5c5daf46b464f664a8c71269e0448b743d981c42eae66a6431c490f63f37203595c0f3e7de9a8ca59bfce825aa79e657edad56256a"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "99227fd7abb5b42a217a30cc1dedd8b6a3d9e449d51537b0cf35df4ca6ec67de"
+              ]
+            ],
+            "content": "",
+            "id": "5f1504c1eea225e2b1612f62a46a5dac7687f6f27f94e2fb4326c6734eafe044",
+            "sig": "04a21f97eb43be5b457ed2c096a000694ad738f04156a78db5f2d9ca5e30a135bcadab3d4eaae977e35966da17be447960962c6b6a9d90c1390b5de3a89c25e3"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "46a38d3d6f05f360459688b7e33b26aba8efc177feae4e9ca2c61faa6b09da91"
+              ]
+            ],
+            "content": "",
+            "id": "71191c44035280655babd6bb37781f4c6878d312cc637f17c2cfef652b6ddeff",
+            "sig": "62624f8441a4bdd40872c4b22c96eaeb74d5c327760b10a26730f40675aec3dad9e3b6858dde5878aef71e9aa7de60ca940033c168bdeca3b6f6223dce768398"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "02000000018c5b8e8dd58eb07bd2891036d2ed370b4b3a3d474169af2749e7f188b6319f720000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee528230000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 9500
+              }
+            ]
+          },
+          {
+            "hex": "02000000014319bf8feb5ab89d9512a1fecbdfca30507d9bbe41ad37e9456ac91c2ed570b80000000000fdffffff030000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee50000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9401f0000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 8500
+              }
+            ]
+          },
+          {
+            "hex": "02000000012c10b9a66b284319065d84dbe4fd7a5f2f8589387141cb00d6cb79f51dd7342d0000000000fdffffff030000000000000000266a2446555a5affffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee558020000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 900
+              }
+            ]
+          },
+          {
+            "hex": "0200000001e31150d6ef3ad01b1bd06e41df1623bf69f10c319c30b80d6bc83b24d8a1164d0000000000fdffffff030000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5e8030000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bce8030000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 2500
+              }
+            ]
+          },
+          {
+            "hex": "0200000001b7781ff896448eb27cf88e19da2eddd51fb9c5728178e99831b708e275df334c0000000000fdffffff020000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9bc020000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 1000
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "02bd1cb644a7140344530aacf20d4cff661361213737c447fc4ae38b55ace808",
+          "blocks": [
+            {
+              "hash": "6368ebba48654e5cfd4bbf17f5baa6d234b83281b18e1fe147aa3bd6413833ae",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "99227fd7abb5b42a217a30cc1dedd8b6a3d9e449d51537b0cf35df4ca6ec67de"
+              ]
+            },
+            {
+              "hash": "02bd1cb644a7140344530aacf20d4cff661361213737c447fc4ae38b55ace808",
+              "prev": "6368ebba48654e5cfd4bbf17f5baa6d234b83281b18e1fe147aa3bd6413833ae",
+              "txids": [
+                "46a38d3d6f05f360459688b7e33b26aba8efc177feae4e9ca2c61faa6b09da91",
+                "3a24e69df246e2fbee20007177d0c7262968045733e6e3b8ec66acc60569a9c9",
+                "7d3fc06b5389cb7d3f04f731b6b5eee7474059ee104d41304b65684cf7155f38"
+              ]
+            },
+            {
+              "hash": "365b9eb2b4c75ad2188694cb4f5ce245ce2e59a0620db04ae96fda67b898dddb",
+              "prev": "6368ebba48654e5cfd4bbf17f5baa6d234b83281b18e1fe147aa3bd6413833ae",
+              "txids": [
+                "e3f3d1f8ae11df0f2c50aaf004df4c8bf58493c6a0c1fcb0997c6ae7d4d27657"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 2600,
+            "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": 700
+          }
+        },
+        "publishers_of": {
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 2600
+          },
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 700
+          }
+        },
+        "proof_counts": [
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "99227fd7abb5b42a217a30cc1dedd8b6a3d9e449d51537b0cf35df4ca6ec67de",
+            "counts": true
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "e3f3d1f8ae11df0f2c50aaf004df4c8bf58493c6a0c1fcb0997c6ae7d4d27657",
+            "counts": false
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "7d3fc06b5389cb7d3f04f731b6b5eee7474059ee104d41304b65684cf7155f38",
+            "counts": false
+          },
+          {
+            "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "txid": "99227fd7abb5b42a217a30cc1dedd8b6a3d9e449d51537b0cf35df4ca6ec67de",
+            "counts": false
+          },
+          {
+            "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "txid": "46a38d3d6f05f360459688b7e33b26aba8efc177feae4e9ca2c61faa6b09da91",
+            "counts": true
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "3a24e69df246e2fbee20007177d0c7262968045733e6e3b8ec66acc60569a9c9",
+            "counts": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-lists",
+      "about": "A set reaching a publication through a set is a publication list; a ring of sets reaching none is not; a set its own key deleted is not read, nor what points only at it, while another key's deletion counts for nothing; the latest version of a set is read, ties to the lowest event id.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "5918b54f425578c5eacc87c74963f578dcc4ca314bda82938cacd4ff9aae0c18",
+            "sig": "19c7f007458068058164038cce5ff9d04c8b3b8bb138fdd7c1d35c4ff4ae3ae0d14c59a4213abeb3fc30adbc24fee0e39a27f4c6bdac9db233afb0ab430452a6"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "15aa7b0f204ba076379137f37428aa0f2320dd730ef954e2f7feaa5709c690fe"
+              ]
+            ],
+            "content": "",
+            "id": "1adc5c0776004448f34b9ca7b01cba825f58f055e1949099e4cc58e1e8c14b0a",
+            "sig": "6e5b91ec593451f6f6b5dc4ad1dfce804ccd61ce70ddd4617e7914c3a03a72c9b437f8221010ae24af59c2da3939b53c5e57cf44902b216b3a0d1bbc3900da6f"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "932823105e191bd4817ae7658a6828a3d7af2bae20568183e5a5c8dc13372629"
+              ]
+            ],
+            "content": "",
+            "id": "f0e5a1120ea3b7d11371380ad30e53afec8aa844fc198f6c3e54f3f9e1570b97",
+            "sig": "bd085c5a1a6307034dc812f74792542ed52755a3649c84fbf55cc542070db104bfed7d2798ab0d35973e555fedc5878bf4e1278f2c315333764e5161651fc3c9"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000020,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:932823105e191bd4817ae7658a6828a3d7af2bae20568183e5a5c8dc13372629"
+              ]
+            ],
+            "content": "",
+            "id": "b4b3feed995da32aba16cd4416a36d1bc479ec0646851d65f0d976ce31d27e4b",
+            "sig": "0c903874fc7fd42bba65fd561a33aabf0bbff679d1522cd52ea24635f2c75c54724b90670ed914a322fec7719124c88fad676e1fd770e71e17319e504247ece8"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "ring a"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:ring b"
+              ]
+            ],
+            "content": "",
+            "id": "016083ea36a1c66676310e61179602e3d637866b5dab2a20819e03446f5238ac",
+            "sig": "88c7600270e44c399b2a3811ff6d0bc1cdcfe95d50436050ae1d0b10cf3b20d1294606bfdf36abfbcdfe39ea56804e3c895d2aab5192eaa7dc135427b8ab39c2"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "ring b"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:ring a"
+              ]
+            ],
+            "content": "",
+            "id": "8f9213fe1f6f5fc16abed7a7b516e38911419a1baf58e00415fdc9f1b0d1e47b",
+            "sig": "67170d032fd44d05b77fed19a112414062d59140b4902ae607e18b6d9ab1b989598e18464fa59ef94391d396f37f7b465f1f97dfb7c77032ec939963b9005ace"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "inner"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "b9a4e9d2ced390ff2bbd22a34098d3020cccce7a6d9bc397eb7d1e3a2ba60bb3",
+            "sig": "65cdfdc2c04d53f47990e58bd76c1542f2c8c49169f77e0a0bdf433414204291a758358bec8a7a6df00884ee9188783ac654eb32948b270426978442bf414b81"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "outer"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:inner"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:15aa7b0f204ba076379137f37428aa0f2320dd730ef954e2f7feaa5709c690fe"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:ring a"
+              ]
+            ],
+            "content": "",
+            "id": "40234f5d17ad7d096786c927742960e5823beeb484d7789524cbfcbd9fae5982",
+            "sig": "ab8d08baa25a0348ab717f9cce2237170e3489784806dc21c04af5fff2b4afa57bf8b269d4d9a789f3da2755a54bcaa252ac13562bdb34e13aa1d7aa04400d2b"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "self"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:self"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:15aa7b0f204ba076379137f37428aa0f2320dd730ef954e2f7feaa5709c690fe"
+              ]
+            ],
+            "content": "",
+            "id": "92bbe1b7f7efd5c8c5c0f346fbccedd9010523ea63154ba7cedc1ae37fcbd6ed",
+            "sig": "8d40947697e0c08ad2e96f9267caf0631addb798e3f44fbddce9863f7b3eb1306d7814888748f9b5fb583c0d01b833e95a8f7e9d63cee4d8d00fbedd14780f8f"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "only withdrawn"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:932823105e191bd4817ae7658a6828a3d7af2bae20568183e5a5c8dc13372629"
+              ]
+            ],
+            "content": "",
+            "id": "ae5d58a7aa9af539d255c3b957fa107f97c971923a88f0d104cb811f09ba92f6",
+            "sig": "47cbfbd7d2856d0f6f6a80dfd8476325a48856f172226d6fcb2e8eeec31b8dacfce13cf467645c5066eab87a24d3258ae4d8f0bfdcb8fe26007306c0e282adbb"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000040,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "old"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "1be696a51772ab6f8c4f45a91f9f80902bce0fa821b4b50c2d248671258bbb85",
+            "sig": "953c0418fce109d41996b902fda52089a82aed4291fb9a2b84f69dc7daeb7f55879f1314734c6eb81939a3e9f3e00bda437d1745b8fa4fca4efa9db1d518e767"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000045,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "old"
+              ],
+              [
+                "a",
+                "30023:f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9:essay"
+              ]
+            ],
+            "content": "",
+            "id": "8dd1f07776339177d6ee7a738bb391393e8200de0bdcc3b3794f1ba39f764058",
+            "sig": "c8c11dadf9f2be671d9e0daea694abb05c3acc9aaa2271df43db99c8b1cb1283e3e80f85633e100fc52995f26a25145b4ec29634ef1538207cead670e9ef1f1b"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "deleted"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "5e2d4a973d5712e7342534caf9f556d5cc6791f38feee7736c03bdf937519297",
+            "sig": "35778cd15876bb657641d5fba9e9e7e793631c28c7c521a696a33f7f269b94fd5d25191beb062f27dfdc91fe6b3becb851101e046d3e40143004e1a1243cf447"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000055,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:deleted"
+              ]
+            ],
+            "content": "",
+            "id": "a471459d1378bcdcc3330bc246f63436d0adfaf9f6e49951f6950384e4a3e11b",
+            "sig": "348e79c0c748a4e23350dbbe9406621ad38a9a9f417606f57db64e1e83322dd8773014f2e460e567f124b2ab426337a902f894b31c1e7b99888fcd1e0661ab63"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "points at deleted"
+              ],
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:deleted"
+              ]
+            ],
+            "content": "",
+            "id": "d9ed6d4a86223fabe8b1b5b65146662c0bc8e8c2e17dd8cfb0cdc5b307269ebc",
+            "sig": "036be5a6f2e874a471a58ae61ec7eecf31ed2b696073e2d54c875c7b004a23967d752d077d578bb0b6854956d4c7d80201608c87989340dc9cdee46d4fe107a9"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000050,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "deleted by another"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "5b540b4db35c5cc862c16dbd919f62ae59eb2d8a50028801bd85ef3be54b0a12",
+            "sig": "cf424e31a26ea3690fd0ca3cfa7cee0e6213c414ee6045d2e1e88964ed64c7325d985548dc2bfc6a76c4419b7436837ff437790fed6f85a3258759e64ccfa9ea"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000055,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:deleted by another"
+              ]
+            ],
+            "content": "",
+            "id": "770905f43ae434ebc0bd2a0c79c20a678d47cf84abebb8bc5998efa09b6e7c45",
+            "sig": "80bd01f237cdb849fdce650eb02eea3a3197d750d6bfa1c010e9db0f1f1d299f721a05b801cc96286512b4cdf5a770171ecce999de12294c585c2b02a8e27857"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000060,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "tie"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7adb40af9ec7db536aac8b5bceecaa1c731c40b564d78c40532287a72aa709a2"
+              ]
+            ],
+            "content": "",
+            "id": "4fe70da31cbebe5fd79534234c6a350d2fcba56cb9f4d15f3a9ec3b5d330e1cd",
+            "sig": "4e7a28569e749c84a68435bfb1cc920f3a03e37928e399acd0344a7f988cd1ed35eb554697d84b33da2a6a8886e001c1389429bab8ceb0ccdd02c087d850133b"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000060,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "tie"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:15aa7b0f204ba076379137f37428aa0f2320dd730ef954e2f7feaa5709c690fe"
+              ]
+            ],
+            "content": "",
+            "id": "f509b81d38c8e1ac97d2048a70bb008f0f2f7dbd2c769fd443779547bec7f314",
+            "sig": "dde1b395fc7a2caf80b0c5f6156cc9d6641e2315bcb673612f98d686318aa1f4f0303169d90ead2d2c31c58131689407afb8fdb002fffad959d6b04eb7fc1db0"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publication_list": {
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:ring a": false,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:ring b": false,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:inner": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:outer": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:self": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:only withdrawn": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:old": false,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:deleted": false,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:points at deleted": false,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:deleted by another": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:tie": true
+        }
+      }
+    },
+    {
+      "id": "model-shapes",
+      "about": "An address record copied onto another key does not hold, so it neither makes that key a publisher nor voids the first; a publication whose file hash is in capitals is none; a patron proof with two d tags does not count.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "a93b1d229bd6ec786f577c80c02789760600355c717e665df658b28fdfd73be6"
+              ]
+            ],
+            "content": "",
+            "id": "fcf2cdb2afd18706f53f28c447eaaebdc5f3b62a9a746104e92ab52bcae13a52",
+            "sig": "45b930f320aec8761e1bc69950e250e8c1e5458134c1b7b543794fecd3038d5f49d320fe2fcaadeb66e1d56d5442aa37fd2bc542a939a5970f725f5f975bae08"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000005,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "ef07d0be52617c2b0cbe272a4899d7ac800bbb2bba431db4ffe61e87a28fb514",
+            "sig": "dc4f23984c2fd0fd8cf6e012d112af695f71c8e8660a4449fc9a50435d8ad55fd877600c72f15ef41130eb4104d7d552d99c1226f73592ea77ea929834d5094f"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "c799c8e5c95aec56d75ad786a5e1496eaa9c93d45d18fd462fcc16b97bec6847"
+              ]
+            ],
+            "content": "",
+            "id": "11a7caac893ffd56ccc5074a598b5ccd47c84b780cdc6ebe2cd9339a1db201ef",
+            "sig": "93b185a35894d36eee7f8bd1870676477075f6387225c545ca659e44f93d49650fe405b573d614191cf29bd446e6c3b8d8cf208d7a58930b068f1bc0aeaa1094"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pkadv4tfenky2srz5yr60ek6ty2pz42k0nlxddkhhc9ykl9harp9qu6y07x"
+              ],
+              [
+                "bip322",
+                "AUDCfkNG96gDm/2f5GsTREUJeMCCploJR6/OUjZYxYM1b6vp6UQqShmLXWcyg0f2fneI8jqM9isHdFa+EoOdD9zL"
+              ]
+            ],
+            "content": "",
+            "id": "59b1fa80dd8652d195f68b930de70e714fd44b8e023bc50c907c314ee4c4c454",
+            "sig": "3c1c8316d8ff57692875839fb6531db6e111792554d5b55dfb135a068e50044e8269e7d577d1e6e4ef3e84124c021594a49cac36faea27f0ca53b1e39e1aa5ac"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "379B5F3F70B9441FD8E6A6BB40D06A43932048E5BA45CDDEF6E523B27018AA54"
+              ]
+            ],
+            "content": "",
+            "id": "5fc5a3629b670ed5017df784c0b9eb383464131b7ac8c7a558f76f994c3a0c71",
+            "sig": "76dce5f8770f5e37bec8b60da1b99ab95f5e37bb33f89947b69e141bd0fb4e9729b600d7cd6073f0e8271de3b7c2fd21e59587a60f4b93a845c98b671995155a"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "43c91fc60846538e9970cab93bad0816959c9d70ef395573b4d9f33698d32907"
+              ],
+              [
+                "d",
+                "43c91fc60846538e9970cab93bad0816959c9d70ef395573b4d9f33698d32907"
+              ]
+            ],
+            "content": "",
+            "id": "5e7d49f3974ff7f0b7e16d13b6fd980e84389a78846e80e8d6ea053314915a20",
+            "sig": "d14ee716a45575788bd011d88447648a14857a42410770f367c4a5a6ff9026e2a022eb383bab07fa8d58ab9f7cc5d7730184f1374d3271f5559eb2958d605668"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "02000000014595f0906a258f94fac72cfdd01ccd160425f932db4a89c0e254e3300eadc3ac0000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5dc050000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 2000
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "43c91fc60846538e9970cab93bad0816959c9d70ef395573b4d9f33698d32907"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": false,
+          "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13": false
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 1500
+          }
+        },
+        "proof_counts": [
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "43c91fc60846538e9970cab93bad0816959c9d70ef395573b4d9f33698d32907",
+            "counts": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-bitcoin-address-forms",
+      "about": "A bc1q Bitcoin address signed in BIP-322 simple, as Xverse signs when asked for BIP-322, counts with or without the smp prefix, and two address records of one Bitcoin address name one; a BIP-137 signature with a P2WPKH header, as Xverse signs when no protocol is asked, a signature with a high s, and an unprefixed witness for a 3... Bitcoin address never count, nor does a signature of the key alone, without the prefix Fuzz: and a space.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1q37wl7wdgrmj2hjad9tvt4llsjpq452lgkcskpy"
+              ],
+              [
+                "bip322",
+                "AkgwRQIhAIBMk7M8jetvtlXK37iJRPnfAvAUhbXk1XvvNiHDj4BVAiAJmpO42AJpRnx5BfN1VcWfTpW3s7HnAhjym3NJ/obbPwEhAjUrv0pM3RJWT5P6MyzjMzAdmtQCcfgQcYE0Cu8lvlnV"
+              ]
+            ],
+            "content": "",
+            "id": "272a05df8ec9b051842b70c31750b853274dfb9ab599cdb15c00d8b1b86b660e",
+            "sig": "85bf10d5dd01379b9d12d9bcf603b74f021b2846efcc4db1c611a0bb2530c40bf158680a87961d9fb4a696c35fe016159889e3d86ef2aa0ea189b3698383784a"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000001,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1q37wl7wdgrmj2hjad9tvt4llsjpq452lgkcskpy"
+              ],
+              [
+                "bip322",
+                "smpAkgwRQIhAIBMk7M8jetvtlXK37iJRPnfAvAUhbXk1XvvNiHDj4BVAiAJmpO42AJpRnx5BfN1VcWfTpW3s7HnAhjym3NJ/obbPwEhAjUrv0pM3RJWT5P6MyzjMzAdmtQCcfgQcYE0Cu8lvlnV"
+              ]
+            ],
+            "content": "",
+            "id": "6b25e80f30dba276256daaac5d7baec6c0fe6333e62211e1051ea53413f8d687",
+            "sig": "2e95d89977c59f363fb7e5d92d520691ba308e6c610337583962d0e8c3463a983e6b4eb6031ef2c0a6a33f5f604a9593f785af2c4bab96d29258fbedee94ed66"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "d9c7dae81b585b65cce2d9ff273fcfa74f287b916200e659b6e511e5a57be295"
+              ]
+            ],
+            "content": "",
+            "id": "9e1a946748ea0ad89ecf80b693feca5a6fd40a39dc2a06547a3dff4bc183b5b5",
+            "sig": "772d481860fe2ce28e4263e4aa781c8b9acd39bb9f865de0fc6438212670d8cca7bc281157a2215bc6ae5a7191792430e296ad6d31cad5debdf4ef3f53ed9178"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1q2qx7pjd8camhuq4t3c8gdj04t0d9ma6kh27f6p"
+              ],
+              [
+                "bip322",
+                "J1HmNLl2mksknfnK8feRjrFAx2tjCnWLrDeBuxcqYkAfLarC4tFBDGuw6Yfe8Y3DdIVfGa4B2n1JqlteznkGR5o="
+              ]
+            ],
+            "content": "",
+            "id": "92c56e18c60da65666dc72766efff39f42d95cca4907f080353492fcd2db38ca",
+            "sig": "48cad01f58c4de37840273ee2c04ad37f09f897f511b20cc7a36ae581b9178fe272a8bc89f449c596a6e8a24b02490384d2d6fd876dc929e2bccea0b753474bf"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "6754b1cfb747cb2fabc251301dcd45e02599f742eaca03cbb0dbb6e3b9eea866"
+              ]
+            ],
+            "content": "",
+            "id": "9c7b2a355fcc8e2bae2bf89dba4a9fc9ef517a23937901d631495d3b6a2f8db7",
+            "sig": "f161c71c74dfadc83bc671ead3ba1fdac8628bd34d2d4b6c8a120b22dfc374aa74349270de89d973900d52f8b7a64c798bbdb527117745930e50d6f34e2c1624"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "34TmbMmY5DHUahvPDVoD7gKNiaZmbpF5ec"
+              ],
+              [
+                "bip322",
+                "AkcwRAIgezhoStIp5NKJH+ZwXXae6PHzGivJ7HZI6+egQCAoTCMCIGX/l8dh8PIiJAeVr8vjV4xIemUdo3/HOdvSSoIwdHZAASED/nLENUE9M9SKwJyRYbqLCWgyFUOdYreUBQK9qLIC5s4="
+              ]
+            ],
+            "content": "",
+            "id": "aaa8a43fdcee29603d4f833f905334ffbb5632b7d52e24e8244d1229e023fbf2",
+            "sig": "206aa7d83aadca982fb50033132eae796fd1bdd4c3436a826433db544197f5ce6448b5e3bb7a132992e54f0deeb3dc16aae495148513f5ce8719b93377e637ee"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "7c6a877dd3b21e5c164edca836672db8022480a7516ec67b78a8bc33133eab91"
+              ]
+            ],
+            "content": "",
+            "id": "f35833a3119f035cff70c400e247fae1dcf0cc0e44cdc4050c2fba02d8a5fe46",
+            "sig": "b7f98950bfa4aaf3bca0c49a40b51267ab656ec62e48f7dd47bc708c4b0c75e329a061e9d87917bb8b610cbee904be2b38ac6b790c6cbfcf5d502ab0562b16d7"
+          },
+          {
+            "pubkey": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1qf5452ut2zh0xvx3xeudkk7r9l484adpvhuyuse"
+              ],
+              [
+                "bip322",
+                "AkgwRQIgXggXVtgIQnl0lVdmJQ9H9k6qS0Glu4LD2wi0cjCYGH8CIQCt8NHTLCx0tIMA8h9dIcY0tZoJvymz0bwf/09LA7089gEhApJIJ5sJtNaNqyGpsGbt2oMmPD2E4JVy4mnKDNf1RTcU"
+              ]
+            ],
+            "content": "",
+            "id": "6b9b611ab93c7b86b4b7efaee8b9e7dfdfef0ecfb77f172f6591fc7fd1bb2bc1",
+            "sig": "d0cef53c1fd310e77f520fecd6218b67ededf49d458d8bfbebee753af8d4fde1235bed11b1a1a5f34ce9b4df64ac41c0b8fd84ba43564bb6b0897f7f833d7f8f"
+          },
+          {
+            "pubkey": "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "b97feeb4f9dfabda28f7e04d133f42124a6da4b675d34e670389fd0ea1ff389c"
+              ]
+            ],
+            "content": "",
+            "id": "9a364fa82d7a6f35c95a77f8d8e9750ce9b635221d7a45ee67765e9a3798a6a8",
+            "sig": "a8b2d74fe4f43f531c31488f5395f677f32e7842dac61a6be793a53060a26633d25988785af85b072578abd1574e2601f45433fd7e6e99b7d84f280b3ec869a4"
+          },
+          {
+            "pubkey": "fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1q4ghfn6u7dfsammfu4g746h3pmv6v08pprsj3mj"
+              ],
+              [
+                "bip322",
+                "AkgwRQIhAKen9wFKtasHutnpvXAgrwIsTMZhcWlzAzY/x2QZyfIeAiA/nKw/Jxg1fmEioh9o8GerAc/+TkxLKjwQqvZWaGhaxgEhA0IfX8miEGVEXJb9uRwMHi8kMXQccnE7S5ndyzFvMen8"
+              ]
+            ],
+            "content": "",
+            "id": "c5be21b401f986727e8591903019c2c4bfa5680a557a6b2d77cf8d538cb5d775",
+            "sig": "40196ffa46ec58ad73e3c7690013614f5d3d4e4ac5f8b34e6ababc13ce24b05a1175a0b23fbce5a3a2bbe1deca9f614e2e93cb0bab71ca5db53214485c9575dd"
+          },
+          {
+            "pubkey": "fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "b0ea8208f465af8bee56b522dc4a01efb255ff0b01f4dd22d44ac14023f90454"
+              ]
+            ],
+            "content": "",
+            "id": "270b47f340c791b95945beff02215c3f5fd1af07039fd82da1510a4c9291f22b",
+            "sig": "3f51c2ceeeacfb10d93e922482f740f0c7fade775d488bfd3362733d7c1011d8f8b3a0ef3cda85506341da352d93a565607460ba7f93af91cd784633b5279a97"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "020000000143fcc7d45ba0f04a17d64e64c00f4b5b1d2646b392a5888822fbc9f71db5dbac0000000000fdffffff040000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5b0040000000000001600148f9dff39a81ee4abcbad2ad8bafff090415a2be82003000000000000160014500de0c9a7c7777e02ab8e0e86c9f55bda5df756f401000000000000160014222222222222222222222222222222222222222200000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 3000
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "6e20c33c98daf11e12f9ba5e3be9ab1353e1e859bc4ac27fa1b7b34aeffc075c"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": false,
+          "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13": false,
+          "2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4": false,
+          "fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556": false
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 1200
+          },
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {}
+        },
+        "publishers_of": {
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 1200
+          }
+        }
+      }
+    },
+    {
+      "id": "model-publication-shapes",
+      "about": "A publication that holds only the file's hash as its d counts, and so does a withdrawal that names its coordinate in an a tag beside the event id; a publication with x, title, url and other tags is a publication, its extra tags read by no rule; a d of 63 hex characters, or two d tags, make no publication.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "14244f0cdd35bfd4f722f4692cf419f7404d3e93b8ca904cdb563fc4c4ee877c"
+              ]
+            ],
+            "content": "",
+            "id": "a486c326de52b63d7f522a217faee16b06ec7d973913bb895a39c4fa2c378da8",
+            "sig": "38aa8182a2514f8ee8b99979f64264cf3ecd8df7276bb338473f275e33c4154d1b2f8c4611ec78fbd9d5784cd7e5281bfba566c901d3ba4a863dcb8b4d32d606"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "665d2567980da0f51dc02226d1d3bcdde4a77f45c1eccd43067671efd0e9d0c2"
+              ]
+            ],
+            "content": "",
+            "id": "4d61f26e2b885a9e440dd89b66fce87f863b8fc26a515ae37e2b7e68b5337822",
+            "sig": "ffb0c0037893dc0a79cc317d3cc231376ea449d2b468e6113a7a8dccd2a72235f604f2b43703810b56682a2bf6df1369ffaba976d8007eaac2a72a955e379bd4"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000020,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:665d2567980da0f51dc02226d1d3bcdde4a77f45c1eccd43067671efd0e9d0c2"
+              ],
+              [
+                "e",
+                "4d61f26e2b885a9e440dd89b66fce87f863b8fc26a515ae37e2b7e68b5337822"
+              ],
+              [
+                "k",
+                "39741"
+              ]
+            ],
+            "content": "",
+            "id": "c9f1e3af57c8ca4e2c6e7f9da0b9ecb7a9bfc170654f79d4e21d3d741328ffbf",
+            "sig": "881f489fa8ac82862e498600afbdcfb5b5704d6b2e2f72a202461f9102dc2fc1410c8ac8eeaeb30601be6fb9e014139365e8731cb19eed49c0bd738dd633699c"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "3e82d635d3d6e7b13dafb5528a22b8c1bb9f30c9f26754622ee0c699cafbada5"
+              ],
+              [
+                "x",
+                "3e82d635d3d6e7b13dafb5528a22b8c1bb9f30c9f26754622ee0c699cafbada5"
+              ],
+              [
+                "title",
+                "Old title"
+              ],
+              [
+                "url",
+                "https://blossom.example/3e82d635d3d6e7b13dafb5528a22b8c1bb9f30c9f26754622ee0c699cafbada5.mp3"
+              ],
+              [
+                "m",
+                "audio/mpeg"
+              ],
+              [
+                "published_at",
+                "1700000000"
+              ],
+              [
+                "license",
+                "CC0-1.0"
+              ]
+            ],
+            "content": "",
+            "id": "f82d6b6c6ae9591be92b142b5b9211b6d30e62355b8ccb21d302e8ff71bfaad1",
+            "sig": "876689f6e3ff036adc71f9a4f69277811a1e1b59234f181b50647ee8c906a76bbb7f614d1da26fdd49eff8ec7bd07cb07782ffefd693c37d8228facaf61c5595"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pwd5vfca5jmgxjnd9mdz4mkzn6nyag2kqrqlmuj78ykgvy6vdc60qtmhctz"
+              ],
+              [
+                "bip322",
+                "AUCRL1Z9ZttojBa0NBNB5vl5F9t8JFF3XN0ROMouHuX2RC6Szf+UWEa9BH9XRAWsaIpgro8yYgvJUb8+8t6YdDYg"
+              ]
+            ],
+            "content": "",
+            "id": "af03f642d2adb4e7a4000c42bb7b6d0d304c807497e0d27187f41bd743d5bbfe",
+            "sig": "899529e268a833c032287b5677d4358dd0d5e7a80a1b334924ee833cc18c2d584e4129497348c14671c6ef19a196e3a1e2d9a2aa551ccc9274a7aa96523169e5"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "65d3743a16a4e5b114707b047091e408d15b8205eb53f17643389e37e1658b6"
+              ]
+            ],
+            "content": "",
+            "id": "feaf247d486a31f6de360352656867480e5afe33bb58e62d1e9cb9584f3d400f",
+            "sig": "75b0f531ffb476eeca5a632f0411f83653a600747c0cb27063ab973c8da6e13bc1e37a3349f0eb4e5c6f5a47b5a39f402e26e3edc8a1789d21eb9631fc397fbd"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pgk6qmca8k3yj4kerl792kpa46uhs20xtc99dwrm35q7jh5gvrlss5ne3vs"
+              ],
+              [
+                "bip322",
+                "AUBA0Ah++ZfGxkUeKsfmYKc+KFQQLN8fW9CZ6XPe4OMMulak+++WFy/gCou6P/XBfurqWFImnJYf6zRmd4gkIgQH"
+              ]
+            ],
+            "content": "",
+            "id": "0ffa0e4c8432b04ddf2569b726d9ddfd33b98cf1b250f205b6fdb9ba89e745e6",
+            "sig": "746cf364bafacdf0ecc61c7e5c4a340a48ca6da2bf6e6295fe6cd0261dc32e638cc1700e00bb76ec0be4ab934bdde3ffea81f8734ad2fde82478f5c65ada38ba"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "d46539e1615e70bc7287020172c73811f6c28794685ad0a04999672d03303059"
+              ],
+              [
+                "d",
+                "210342db18a4fd28744aab257cfcf00dbe47ecf00b17f604e9cd6a34ba8bd9c7"
+              ]
+            ],
+            "content": "",
+            "id": "006984ee2e6792c8fd1fa3d9a543fc1d329fb7fc84d4c35205cec204dca3df12",
+            "sig": "01e2bbf4559f6fd0d5cf5ec7aefe459c50c763e0b407dff64cf02d42dd94f897db63bf592d972fa7b545b60a870341b7435add228e852dfbdcecba57a1d7257e"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": false,
+          "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13": false
+        },
+        "is_withdrawn": {
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:14244f0cdd35bfd4f722f4692cf419f7404d3e93b8ca904cdb563fc4c4ee877c": false,
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:665d2567980da0f51dc02226d1d3bcdde4a77f45c1eccd43067671efd0e9d0c2": true,
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:3e82d635d3d6e7b13dafb5528a22b8c1bb9f30c9f26754622ee0c699cafbada5": false
+        }
+      }
+    },
+    {
+      "id": "model-patron-proofs",
+      "about": "One patron proof covers a transaction paying two publishers; another key's proof of it does not count; a proof of a transaction paying no publisher, or one whose signature does not hold, does not count; a deletion request does not undo a proof; a patronage counts with no proof at all.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "064b26738445b52e467829a9fec48bb2047038555579b0217134f4a87f772220"
+              ]
+            ],
+            "content": "",
+            "id": "6f7c25f4bef989a0725d04c09f4ce1789fa4c636c61983fd64b6d514af5c366c",
+            "sig": "dae5e821b1acce5a26d7426e5733214ae4210955e27a50dd626d45aca3fb3f527cd8ce4d9f4fdda4b8516ce29fa796efc9692bcb6f46dc4d0abcab51e21a52e0"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pgk6qmca8k3yj4kerl792kpa46uhs20xtc99dwrm35q7jh5gvrlss5ne3vs"
+              ],
+              [
+                "bip322",
+                "AUCpMEwzbpEV/eaw4YnrgFdZuEvTl774/a/61L6ISDGFyRccLvDtV7iqQrrCUz7bQkpzZFmyMHLCMOnNWubSLTqX"
+              ]
+            ],
+            "content": "",
+            "id": "2a5e84fb3a43a52db2ac72905e223e03500a949533a741b282f6206693e17993",
+            "sig": "3bdcb8e25300c6345a5f809cb27d3ee78d15c8c669c67f6bcedc8b543008d41416dcd87062ec1313ed22a6223ecd7f2a73380c928861e0ff495ee7f692c1f89f"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "9943ab102fb5aa25ef952e685dd146bcde5f477e206d6abaf203f150d94c4f56"
+              ]
+            ],
+            "content": "",
+            "id": "fcd81eb69c021226e969d6aed91a3091d426253010e00dc0b0750be08e88eebe",
+            "sig": "afc9c1e2bebfe927c1d61c104377ca14f186a7b5b1c461f24206778174c124eaf934856bde678140d0805b9c9f9f99062702f13325cfb4a7442bbb8a69db11ff"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "d7cff072187c6b74349cd98f08ece432ff60f0ba995a58236de46711316547fb"
+              ]
+            ],
+            "content": "",
+            "id": "7e4bb640cf422a510374216c9a24c4c752b987fd01ffd556a9fa7b609f8e9fb3",
+            "sig": "f7bccdf68d8f3c8c72f61b2e3acdf4127a1f1a96e16c9a1e182aca7dd206389efb831ebb0c7c57f2a97c79a583d3a75834b3ccd3cc6a419ee9ec11096b07b14a"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "d7cff072187c6b74349cd98f08ece432ff60f0ba995a58236de46711316547fb"
+              ]
+            ],
+            "content": "",
+            "id": "321162d6cbfe69a8e0bb6d31c1a4d373887b3a2b09ef5520d2e5a5f4633ec7a0",
+            "sig": "a053532cdc40c66ce7ffe05d7e15785d85b86d668a57303e1603258a2b3050d6761c0f4d5a9de1c4cef12c9536622cea5c621841b8ab7894e9a59324ec8ed179"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "1494b1e6d038aec56cfb36a50dffc8eef684a3e23e2838cbb9d0039d1eeff505"
+              ]
+            ],
+            "content": "",
+            "id": "8f6c026ca2c727254541cfb3bbd95b715025d9d3de6845f82e264084b154dbcb",
+            "sig": "c0da31eb6ffbd65f2895d36111b1ab1c0b84761c7aee41b2531a3914299b11064f2cfd62c7e78a7fc4172975e015bc54a55f1f6c236df840b1be1514932ad312"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "dd0b392c37a42d5722197444d32653352058d15469217f5b0da39e213bf8a62e"
+              ]
+            ],
+            "content": "",
+            "id": "340ef8129e368b14e054c420a8247e2ad8998a50dad72cbc51dc9ff9b17f33d8",
+            "sig": "532601faff60c612cad1c3995df0332e58b7c67c9c04a9f7f8a3bcb40fe357669e6ead10a7d2952a2593d4d2a400a1714ffdf14ec98b286a892dbb3f89e88e00"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "7954c7281e4928628b03013f5ccf1632fffbe999fb76ee93a5f4bc152406925d"
+              ]
+            ],
+            "content": "",
+            "id": "2ebe03ec761f7458549e9db3ea86edb911fb9249483c32c42e84016e885e831a",
+            "sig": "5dc9b32e72517785e59f2f1f2c72ef8527a8924080644487563118aae755b1b94f14b837f5d765970052c0d96479071550ed2ae854ac3b85c334a463921e496d"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000030,
+            "kind": 5,
+            "tags": [
+              [
+                "e",
+                "2ebe03ec761f7458549e9db3ea86edb911fb9249483c32c42e84016e885e831a"
+              ]
+            ],
+            "content": "",
+            "id": "1a00a69ed9f643225379ab8ba2974b75ff8f12ca942cb824d5ef93cba33d943a",
+            "sig": "24d53f77bfef3048d3db35149ef88b085936d55913def546f5a348c8a18ea4338ad1ad56130471eda6c82a56042c0ac129d530fce620625d6c37b8067498519f"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000030,
+            "kind": 5,
+            "tags": [
+              [
+                "a",
+                "39740:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:7954c7281e4928628b03013f5ccf1632fffbe999fb76ee93a5f4bc152406925d"
+              ]
+            ],
+            "content": "",
+            "id": "ecb77c15734fd4d33572cc741495f4c43a780a92964147fd37003d65fec16ca6",
+            "sig": "c0475819802d07930fe002425baa38c7d97545189c87384d0ad086a416d76ac6726cf164bbd5214a6f32e8b7bebba321d7da3292db96cb46845e2bd425deaa6a"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "0200000001f6c08f69595170ccdc424124911ee3c1d2d83ffed5c4cd166a6b8567b6dab72a0000000000fdffffff030000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5b80b0000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bcd00700000000000022512045b40de3a7b4492adb23ff8aab07b5d72f053ccbc14ad70f71a03d2bd10c1fe100000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 6000
+              }
+            ]
+          },
+          {
+            "hex": "0200000001fb7248e0071161a6cee950f23854d7764802792317c08b24e09f287b44baca630000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee590010000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bc00000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 1000
+              }
+            ]
+          },
+          {
+            "hex": "0200000001c7fcb1970ee976d4b787688fa945838528536d367a1d7762fe9798d685fe26be0000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee58403000000000000160014222222222222222222222222222222222222222200000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 1000
+              }
+            ]
+          },
+          {
+            "hex": "020000000140919269d9f9885777b495913bf7206f25dd97345bcc907953d5d7f2b65ea2da0000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5580200000000000022512045b40de3a7b4492adb23ff8aab07b5d72f053ccbc14ad70f71a03d2bd10c1fe100000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 1000
+              }
+            ]
+          },
+          {
+            "hex": "0200000001d4281cb72dbbe8850080523aa213414055b402638f008a30739a3b964aafbcf50000000000fdffffff020000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5200300000000000022512045b40de3a7b4492adb23ff8aab07b5d72f053ccbc14ad70f71a03d2bd10c1fe100000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 1000
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "d7cff072187c6b74349cd98f08ece432ff60f0ba995a58236de46711316547fb",
+                "ad2bac3db5260a1c1426c1ad105bce1c39ee1b9629cef985055eb1295bb85d64",
+                "1494b1e6d038aec56cfb36a50dffc8eef684a3e23e2838cbb9d0039d1eeff505",
+                "dd0b392c37a42d5722197444d32653352058d15469217f5b0da39e213bf8a62e",
+                "7954c7281e4928628b03013f5ccf1632fffbe999fb76ee93a5f4bc152406925d"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": true
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 3400
+          },
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 3400
+          }
+        },
+        "publishers_of": {
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 3400,
+            "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": 3400
+          }
+        },
+        "proof_counts": [
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "d7cff072187c6b74349cd98f08ece432ff60f0ba995a58236de46711316547fb",
+            "counts": true
+          },
+          {
+            "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "txid": "d7cff072187c6b74349cd98f08ece432ff60f0ba995a58236de46711316547fb",
+            "counts": false
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "ad2bac3db5260a1c1426c1ad105bce1c39ee1b9629cef985055eb1295bb85d64",
+            "counts": false
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "1494b1e6d038aec56cfb36a50dffc8eef684a3e23e2838cbb9d0039d1eeff505",
+            "counts": false
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "dd0b392c37a42d5722197444d32653352058d15469217f5b0da39e213bf8a62e",
+            "counts": false
+          },
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "7954c7281e4928628b03013f5ccf1632fffbe999fb76ee93a5f4bc152406925d",
+            "counts": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-one-patron-many-publishers",
+      "about": "One transaction with one Fuzz output pays two publishers, and each holds a patronage of the one patron; a publication that carries a split tag is read, and the key its split tag names, with no address record, is no publisher, so the output to its Bitcoin address is no patronage.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "ec54f7dd370897fc54f6afe98b4a07a0b2a5ea2d33bad1777987c06b8a515a6d"
+              ],
+              [
+                "split",
+                "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+                "30",
+                "performer"
+              ]
+            ],
+            "content": "",
+            "id": "65b4a4bc92a85dab037da8183d93bb4d13fa061bc2215bc29dfb80c50c927451",
+            "sig": "c265fa2671f574237d1a74254b67c107e3067cdc46474a97d0105f701484ad671b899877a90035784ee4641d028f7c33b7220d075ca7a94145f83fba9dd20f97"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pgk6qmca8k3yj4kerl792kpa46uhs20xtc99dwrm35q7jh5gvrlss5ne3vs"
+              ],
+              [
+                "bip322",
+                "AUCpMEwzbpEV/eaw4YnrgFdZuEvTl774/a/61L6ISDGFyRccLvDtV7iqQrrCUz7bQkpzZFmyMHLCMOnNWubSLTqX"
+              ]
+            ],
+            "content": "",
+            "id": "2a5e84fb3a43a52db2ac72905e223e03500a949533a741b282f6206693e17993",
+            "sig": "3bdcb8e25300c6345a5f809cb27d3ee78d15c8c669c67f6bcedc8b543008d41416dcd87062ec1313ed22a6223ecd7f2a73380c928861e0ff495ee7f692c1f89f"
+          },
+          {
+            "pubkey": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "ec3d5353f08903aa349367a573e6ef8a3712da97655a06504d29d3b18e5c162d"
+              ]
+            ],
+            "content": "",
+            "id": "cc2ed556ebd39e0acc027c1c9c2d2428f31f6664a9f1272dc7a5d1d1ae09fa04",
+            "sig": "9a290f2e11c82e876bcec60f53d11623c073968db569e30fb1352442c07c8ee4fc6397d0345f4a0950a96b4bffe268a0a37d990dcd37b105bd6be61426812fc5"
+          },
+          {
+            "pubkey": "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "02fde1c190fe0a3e59ec0fc197fcd2644b50f552bf35e3c8a4da67dc91436524"
+              ]
+            ],
+            "content": "",
+            "id": "fd9ee9a2f2eb42cc2e410d8f5751fbbee8d5cc0da9aa7ef5ba821c30c099a92b",
+            "sig": "84aa5f1d41d9714a76a7f23366d9ecf47e1385f075dc197734154819a433effa4179e0efd9e0fa68a1df8d8b9f9707f85688338b20d9b89db122706e269992b2"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 39740,
+            "tags": [
+              [
+                "d",
+                "389c791d159069a4240e34e7f699064aebb1c1d9e57eddc2b2173cd549187b02"
+              ]
+            ],
+            "content": "",
+            "id": "16a888884a1663a6cb41779e676df36208c1c4ad777d74918b46a632e3ca470f",
+            "sig": "1de858de357b19ff58af2e391832c30cb410fa5b1b64ed1e67322ea08c3d6578eb6d3588bcfa157e1fb9cc3902e67995d14b0055ef7924044a83e0fec49bf7d0"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "0200000001cd6a470dcaace087478577d3947365d7686b659594a07b62c2182f8fc58bcab70000000000fdffffff050000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5a00f0000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bcc40900000000000022512045b40de3a7b4492adb23ff8aab07b5d72f053ccbc14ad70f71a03d2bd10c1fe1dc05000000000000225120b75acaad399d88a80c5420f4fcdb4b22822aaacf9fccd6daf7c1496f96fd184a5802000000000000160014222222222222222222222222222222222222222200000000",
+            "prevouts": [
+              {
+                "script": "00142222222222222222222222222222222222222222",
+                "sats": 9000
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "389c791d159069a4240e34e7f699064aebb1c1d9e57eddc2b2173cd549187b02"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true,
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": true,
+          "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13": false
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 4000
+          },
+          "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 2500
+          },
+          "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13": {}
+        },
+        "publishers_of": {
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 4000,
+            "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9": 2500
+          }
+        },
+        "is_withdrawn": {
+          "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:ec54f7dd370897fc54f6afe98b4a07a0b2a5ea2d33bad1777987c06b8a515a6d": false
+        },
+        "proof_counts": [
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "389c791d159069a4240e34e7f699064aebb1c1d9e57eddc2b2173cd549187b02",
+            "counts": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-list-shapes",
+      "about": "A set of two publications is a publication list, and so is a set whose items are two such lists; a set whose items are private, or whose only item points at a publication never seen, is none, nor is a kind 30004, never read; a deletion request by event id leaves a set read; a ring of two sets holding a publication makes both lists.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "AUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "2a58b1d68d4f3863b9d73876f1ecd0d8c10c109fcbea62dac478f277a3531f7a",
+            "sig": "724a1ba69e50e61e51da01cc4d3928d22bdb2e8ffaf9f5b6e157f99824ee3793eb6db8ce506a1b99d75b893b4c8a88dd3dadd9a9400d978903db7e2a7d7af4ff"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "8a1dcdca06a7403aa605ec76f6992e76e227cf5e2eabb29e68e2d8f700787449"
+              ]
+            ],
+            "content": "",
+            "id": "0745fb72e7de9df3bf357ef7e6627312b86d2494b195014f75e0a10bbc8ca8ee",
+            "sig": "047a91c06368ba5fcbb6cbc9852544912b72642274c1570c2899d0e7fe28ed497d025f8875f0cdba9c7e877f17231e721ca6b5fe4a12f74453530b0f2b2b55fd"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "49d6aafe487fc7062a9eea504232736b66fa3f792ac7f399c10b6624f5598d0b"
+              ]
+            ],
+            "content": "",
+            "id": "54f971a7bdca387bd255777ccd07d2aae4159415b59dd3fe2e62779717c53758",
+            "sig": "41cda996050aa00ac5cc94ea9039d72148beab4a59fbb785297d2510e8d2be096c97897a9c89cd57136d131e61224a917fcdf461e41292e297f796cc8f9b4577"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "7ee8337b656486e1c9f994c023db608e9017f7a86e0bc48414178d7268fdef7e"
+              ]
+            ],
+            "content": "",
+            "id": "655bc8aef14dbbabfc0f4b3380f81f024a23acebf0361d64c9ee71050e629b0b",
+            "sig": "7f6cd1beb6288b438f883bc231526d505a90bf11f997e27cbb63f1a439ff954dc3f965575ad32c0991bb62b2e1904050a37ed589d0a98d38bf4a532e4b2740aa"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "two-publications"
+              ],
+              [
+                "title",
+                "Two publications"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:8a1dcdca06a7403aa605ec76f6992e76e227cf5e2eabb29e68e2d8f700787449"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:49d6aafe487fc7062a9eea504232736b66fa3f792ac7f399c10b6624f5598d0b"
+              ]
+            ],
+            "content": "",
+            "id": "df7ce5d8d48a54d3f4e2f7ca947dcb66287c6efd0f0aa1808cae7ae4609b9507",
+            "sig": "1eecb3ac67e6df428bd4eebdc34f47fc1a6fdfa8ba8d94e5441113938167b67deb103eb79e60b403959b690b5d9ae9671780f513a409e1185339bec57ab1a8bc"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "first-publication"
+              ],
+              [
+                "title",
+                "First publication"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:8a1dcdca06a7403aa605ec76f6992e76e227cf5e2eabb29e68e2d8f700787449"
+              ]
+            ],
+            "content": "",
+            "id": "00643530fd74351681fb8cd4408896f8fc36cf2a4243cc3795b2116270554de9",
+            "sig": "efe9cd12d61b1b5ae604f01be2684c841017136ef48cd4e5e69df71337edf415c81928f233c96d274b339c455ff610b9c728bde13a7d6ade59e2a516613b2666"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "second-publication"
+              ],
+              [
+                "title",
+                "Second publication"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:49d6aafe487fc7062a9eea504232736b66fa3f792ac7f399c10b6624f5598d0b"
+              ]
+            ],
+            "content": "",
+            "id": "ebb056e4e07a4df816d1e7b90cfdf0481ed9a8df7be4e3af96da6d2173dd4b47",
+            "sig": "cb7b7246b5e64f4c0fff22ed17b5929a3c0a8bcd0c77d532928348ee49dd7c2a179ded1eac10dfa7b1b0460cfed5dd072691bf42f2ea1d8c445bbd851f250334"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "list-of-lists"
+              ],
+              [
+                "title",
+                "List of lists"
+              ],
+              [
+                "a",
+                "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:first-publication"
+              ],
+              [
+                "a",
+                "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:second-publication"
+              ]
+            ],
+            "content": "",
+            "id": "197cace89bdea12c9b236bed1c6112481ede5e54e2245fb298c270db7fa4e6f6",
+            "sig": "62d150234d1c86e2bea80c59f49a413a5e6099af6c0a10038706d3e75e0fa0f17ddfb68c41326f3cff7cc5ebbf7186d3fa42c9834eb225cf95bc6d99accdd700"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "private"
+              ],
+              [
+                "title",
+                "Kept to myself"
+              ]
+            ],
+            "content": "",
+            "id": "3220a3a26f57875ae75b5274ffce4c712603d83376a501b8930728b49bd95840",
+            "sig": "72054dfa0568a092ec54ba6379cca4da6effc6252c45ab23bdc9698cfa3bf75df31dd3ffcea3bd52c90b1f0fe1d7c9faa4097aa8aaa2cdfaf4b00337ec0a053d"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "unseen"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:4eba825688fb33d21d825d278339435bdb0887ebe67f9d9753044a28cd78eec5"
+              ]
+            ],
+            "content": "",
+            "id": "98ddff0bd81f81e91293b911370e4ac8d9bd490b5f2eb1bfcf834530fe2c139b",
+            "sig": "6a725b34b91ee1ca8492f77f91aca9535f40a5cda55abaf49ba421acc90c0c058196f3e8a91c3ecb9e7da62ea97de2479f5bb16ad2652c150333c15fb91be927"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30004,
+            "tags": [
+              [
+                "d",
+                "two-publications"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:8a1dcdca06a7403aa605ec76f6992e76e227cf5e2eabb29e68e2d8f700787449"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:49d6aafe487fc7062a9eea504232736b66fa3f792ac7f399c10b6624f5598d0b"
+              ]
+            ],
+            "content": "",
+            "id": "0cf0d28f610ee498b21600ff8d52f0ed2198d6c2add8d0d1359cf4f36ea8d9fb",
+            "sig": "a773ca737e686d8c61b2a46b172d96a7951da17d45c0d65c35eca1f3aac4e6488e913b22085bad6801ebe08c9cd91a434ea5203c54c4ed23dbc973418e4d9273"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "by id"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7ee8337b656486e1c9f994c023db608e9017f7a86e0bc48414178d7268fdef7e"
+              ]
+            ],
+            "content": "",
+            "id": "3aef4d48cad6e433c479e7dccfafbd8a44f4befb3adc8362cd7de5bb18549fb9",
+            "sig": "ab78c64acd2ecde2e878f054cd2916337fba11c1c3575d9dd8a31eb2e4dade3a366e8ea62bce9d62c5775430c2c5963a613d854057ce189497c71962a7e0180d"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000040,
+            "kind": 5,
+            "tags": [
+              [
+                "e",
+                "3aef4d48cad6e433c479e7dccfafbd8a44f4befb3adc8362cd7de5bb18549fb9"
+              ]
+            ],
+            "content": "",
+            "id": "74fc935476bea211e19cde9249514eaad887b98b6d0ec75d16fef7abe0467607",
+            "sig": "12d39f9b3da0a1098f24639d8ddc5a38218589e49c1fedabcd2b5b93675c67311ab792f0430608b572d1e035311c3d9bbd3db7090cc9346e50d025f22f312cc3"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "ring c"
+              ],
+              [
+                "a",
+                "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:ring d"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7ee8337b656486e1c9f994c023db608e9017f7a86e0bc48414178d7268fdef7e"
+              ]
+            ],
+            "content": "",
+            "id": "4bba9de0b3b4c9117efa00416d0a1a384c8a3540d51730bd07eba76ce7598793",
+            "sig": "48bf13cc381111864d14481205c343766b9f85e1b0b041fe89bdfa9a90e5188a8ba6154d6301f4753ac397e6ab161f62955cd61384b8e6189165714b29cac5c7"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000030,
+            "kind": 30003,
+            "tags": [
+              [
+                "d",
+                "ring d"
+              ],
+              [
+                "a",
+                "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:ring c"
+              ],
+              [
+                "a",
+                "39741:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:7ee8337b656486e1c9f994c023db608e9017f7a86e0bc48414178d7268fdef7e"
+              ]
+            ],
+            "content": "",
+            "id": "bc5a1876e9cb8d59d9cb29d19dfdfa7a7c23500957199f605b5ba8ae03fd808d",
+            "sig": "863167a1353313b37064463ee8ff59fda9d95c69ebb62411900db486d72a42a3bf9e611e79c34527148c4c6edb71f91469f30effd528ad6f76f50a3b27f8be6d"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+          "blocks": [
+            {
+              "hash": "33aa7dece8081eeb3db5597533248829ff4caa16bb441c47f7f7f257db583043",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publication_list": {
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:two-publications": true,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:first-publication": true,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:list-of-lists": true,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:private": false,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:unseen": false,
+          "30004:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:two-publications": false,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:by id": true,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:ring c": true,
+          "30003:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:ring d": true
+        }
+      }
+    },
+    {
+      "id": "model-tag-with-no-value-publication",
+      "about": "An event of the publication kind with a d tag that has no value and a d tag of H1 has two d tags, and is no publication; its key has a Bitcoin address and no other publication, so it is no publisher.",
+      "situation": {
+        "events": [
+          {
+            "id": "eaea44b985302dd621a3e69fe78e4a8f368d15b1855c981646f3ca278126d133",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "smpAUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "sig": "3da0b2af59a6bf8eeacf84e84fb5f0b68dc7657ef4944d9e62700f2b3a860dfaffed182faf0ce8bd8f29dc1f8c3155703a790fc0bb81aed958c444360546f85b"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d"
+              ],
+              [
+                "d",
+                "c8738126d14a6154337857f56047935a14355c2b30a423f4b2b3c08805b394cf"
+              ]
+            ],
+            "content": "",
+            "id": "b9983575923d3e73476f0ae320439934ef97904224aa80f683863c0225d639f1",
+            "sig": "6bec9e98b5facec2f4dd30a341ab5cea13e5fbe73d0480b065cf9d936c6e3becbd051ce907087b6732bf6c544131b29645fcfaee6fe424ef587d803931edfd04"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+          "blocks": [
+            {
+              "hash": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": false
+        }
+      }
+    },
+    {
+      "id": "model-tag-with-no-value-address-record",
+      "about": "An event of the address record kind with a bitcoin tag that has no value beside a bitcoin tag and a bip322 tag that would count has two bitcoin tags, and is no address record; its key signs a publication of H1 and has no Bitcoin address, so it is no publisher.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin"
+              ],
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "smpAUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "id": "af1d0dafe1e9d9b9dd42d8cf5e8326b956e95c182e15d19ca00eeb42e22ebc57",
+            "sig": "ae94b275186565a38e10d918c75a167afd0fd41ba7e5401a26f627e8daff9aa9a8dce47751c993ee82cca8b6c82e69c318be23b252e5979caa56a1a8f17a11ae"
+          },
+          {
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "c8738126d14a6154337857f56047935a14355c2b30a423f4b2b3c08805b394cf"
+              ]
+            ],
+            "content": "",
+            "id": "6e4ff3b456bb0438e16c2735306fe7275bb50a2b1d40826c9ef5524308aac5aa",
+            "sig": "6c8cd51089913c6e51b0a46f7a426428d67ef59750cc54f63482e111db32141d31336493a8e6c277043c628b981e0fa7f4c0b80a34872d0a0a2ec100ebb0559e"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+          "blocks": [
+            {
+              "hash": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": false
+        }
+      }
+    },
+    {
+      "id": "model-tag-with-no-value-patron-proof",
+      "about": "t16, confirmed, pays P 5000 in Q's name. Q's Nostr key signs an event of the patron proof kind with a d tag that has no value and a d tag of t16's txid: two d tags, so it names no transaction and does not count.",
+      "situation": {
+        "events": [
+          {
+            "id": "eaea44b985302dd621a3e69fe78e4a8f368d15b1855c981646f3ca278126d133",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "smpAUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "sig": "3da0b2af59a6bf8eeacf84e84fb5f0b68dc7657ef4944d9e62700f2b3a860dfaffed182faf0ce8bd8f29dc1f8c3155703a790fc0bb81aed958c444360546f85b"
+          },
+          {
+            "id": "6e4ff3b456bb0438e16c2735306fe7275bb50a2b1d40826c9ef5524308aac5aa",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "c8738126d14a6154337857f56047935a14355c2b30a423f4b2b3c08805b394cf"
+              ]
+            ],
+            "content": "",
+            "sig": "19daaaedf964b838be30c24004ed4c4c8a101b54499c5d329b9d9845c2177117c36bcba47d24eb97325ee5b9c3433c48b0ad8bfcf1117fcff100dc602acf0670"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000060,
+            "kind": 39740,
+            "tags": [
+              [
+                "d"
+              ],
+              [
+                "d",
+                "719ab16d32fe6d42fe60099821d092e20c44a6bebb2488263ba11120bcfc6f7c"
+              ]
+            ],
+            "content": "",
+            "id": "9c7484597ca47daad219a73ce5ec19598c5edaa79e51a59298d87d4c5d420835",
+            "sig": "4ca6467838c4cc67d63eb4e7de25989bcba7fd385f3278af75e0e7561ba47b21ea49d3e09deb87290820ca31b4d63a12f0b59e69437af16646a62b98e289c6d4"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "0200000001b303341d5aa144351c030ec921351af8f58fa81095a4e3cb8584063b217f78fb0000000000ffffffff030000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee588130000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bce803000000000000160014777777777777777777777777777777777777777700000000",
+            "prevouts": [
+              {
+                "script": "00147777777777777777777777777777777777777777",
+                "sats": 6200
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+          "blocks": [
+            {
+              "hash": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "719ab16d32fe6d42fe60099821d092e20c44a6bebb2488263ba11120bcfc6f7c"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "proof_counts": [
+          {
+            "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "txid": "719ab16d32fe6d42fe60099821d092e20c44a6bebb2488263ba11120bcfc6f7c",
+            "counts": false
+          }
+        ],
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 5000
+          }
+        }
+      }
+    },
+    {
+      "id": "model-tag-with-no-value-set-d",
+      "about": "A set whose first d tag has no value and whose second d tag is x has the empty string as its d, as NIP-33 reads it: the set at the coordinate with the empty d, which points at a publication, is a publication list, and nothing is at the coordinate whose d is x.",
+      "situation": {
+        "events": [
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "262f40e4adcead43f46e7f001df81c5735a6903be5226a024f519af0817dccc3"
+              ]
+            ],
+            "content": "",
+            "id": "c7ff957deb704f5c9f54c5c512dd2a996c6a04f11215c6bb4b7d1267add8976c",
+            "sig": "2d90ab80be0bfcf8ba984a24d3bc40c0fcf76ee7559ac0c5b24faf9357ffd9d31e2635d136a2b0b0584925118b20efa4a84577a80faa10e61dc642f1bfd0a019"
+          },
+          {
+            "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+            "created_at": 1793000020,
+            "kind": 30003,
+            "tags": [
+              [
+                "d"
+              ],
+              [
+                "d",
+                "x"
+              ],
+              [
+                "a",
+                "39741:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:262f40e4adcead43f46e7f001df81c5735a6903be5226a024f519af0817dccc3"
+              ]
+            ],
+            "content": "",
+            "id": "dab4769a8b63943407590463ff471d10affe70e8d5db80d9c78cebc0f65caa49",
+            "sig": "02cbb0d9b2bc43c15ac50e6b2ecbb60490ad5c6240e5ff5b223ba20f3ab441361e923e0bb6b428ebf30182ce5e1e0ddef3ef8eccd834edec936d0bb2ec14b8ea"
+          }
+        ],
+        "transactions": [],
+        "chain": {
+          "tip": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+          "blocks": [
+            {
+              "hash": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": []
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publication_list": {
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:": true,
+          "30003:c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5:x": false
+        }
+      }
+    },
+    {
+      "id": "model-test-network-key-on-mainnet",
+      "about": "P signs a publication and an address record naming A as a tb1 string, which names no Bitcoin address on mainnet; then an address record naming A as a bc1 string. P is then a publisher on mainnet, with the publication signed beside the tb1 record (D7), and Q's payment to A is a patronage: a key that publishes on a test network has its publications on mainnet too once it names a mainnet Bitcoin address.",
+      "situation": {
+        "events": [
+          {
+            "id": "6e4ff3b456bb0438e16c2735306fe7275bb50a2b1d40826c9ef5524308aac5aa",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000010,
+            "kind": 39741,
+            "tags": [
+              [
+                "d",
+                "c8738126d14a6154337857f56047935a14355c2b30a423f4b2b3c08805b394cf"
+              ]
+            ],
+            "content": "",
+            "sig": "19daaaedf964b838be30c24004ed4c4c8a101b54499c5d329b9d9845c2177117c36bcba47d24eb97325ee5b9c3433c48b0ad8bfcf1117fcff100dc602acf0670"
+          },
+          {
+            "id": "f1bc9ad6aa5ef412b461cb80437a77907ff16188eb74e8cd53d10ea7e2d82dd2",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "tb1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qpk8qm2"
+              ],
+              [
+                "bip322",
+                "smpAUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "sig": "fe0e1099388fd1903acb99fc7e64bbf33a8db7cf8d99d844d2cfdcdcc65eae25a2ff522692527c692e285313293cb9bea12444a1ec36c5aeeffd0056b7f1ac43"
+          },
+          {
+            "id": "eaea44b985302dd621a3e69fe78e4a8f368d15b1855c981646f3ca278126d133",
+            "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+            "created_at": 1793000000,
+            "kind": 3740,
+            "tags": [
+              [
+                "bitcoin",
+                "bc1pxy2wupspts5wl3ctseak4g7j42h6mumaqlq6zzrn6qesraqlqz7qk730p9"
+              ],
+              [
+                "bip322",
+                "smpAUDxbtkfKRWKnajQAlMN2bloW27/gigBptLZufS8VshYDGDjVdBZohmDWVGGTf/uK9fWNRfdHGmIAlWNXDyf6cdl"
+              ]
+            ],
+            "content": "",
+            "sig": "3da0b2af59a6bf8eeacf84e84fb5f0b68dc7657ef4944d9e62700f2b3a860dfaffed182faf0ce8bd8f29dc1f8c3155703a790fc0bb81aed958c444360546f85b"
+          }
+        ],
+        "transactions": [
+          {
+            "hex": "020000000143bd881d5ab77cac703066a7c4cd381b378b4deaa9cae887e4e6b00f326a581f0000000000ffffffff030000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee588130000000000002251203114ee06015c28efc70b867b6aa3d2aaafadf37d07c1a10873d03301f41f00bce803000000000000160014777777777777777777777777777777777777777700000000",
+            "prevouts": [
+              {
+                "script": "00147777777777777777777777777777777777777777",
+                "sats": 6200
+              }
+            ]
+          }
+        ],
+        "chain": {
+          "tip": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+          "blocks": [
+            {
+              "hash": "5d3326539702da9acf469e3836644958722a31096a16477e0ee759cf6ab6a4d3",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "txids": [
+                "7dae3fa517f03fa76784c8da79a6adcf12a037cc4b400492237ea5a15a033a3b"
+              ]
+            }
+          ]
+        },
+        "files": []
+      },
+      "answers": {
+        "is_publisher": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": true
+        },
+        "patrons_of": {
+          "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": {
+            "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": 5000
+          }
+        },
+        "publishers_of": {
+          "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5": {
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798": 5000
+          }
+        }
+      }
+    }
+  ]
+}

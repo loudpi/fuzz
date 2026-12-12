@@ -1,0 +1,332 @@
+"""The Esplora adapter: the chain server of fuzz.Client, the chain a call
+given one reads, and its limit on lookups, whose refusal a client may show.
+
+check_chain, which says what a server's first block means, is pure and runs
+on the body recorded from public signet Esplora (fixtures/signet). The
+client's reads run against a real HTTP server, tests/recorded_server.py: a
+process of its own on 127.0.0.1 that answers each route with a recorded
+body and logs each path asked, so a test sees which routes a client asked
+and in what order. No test reaches past 127.0.0.1, and every read goes
+through the client's own fetch, never a stand-in for it: the tests run
+real processes only.
+"""
+
+import hashlib
+import itertools
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+
+from loudpi.fuzz.adapters import USER_AGENT, esplora
+from loudpi.fuzz.model.values import BitcoinNetwork, BlockHash, RefusedError, Txid, bitcoin_address
+from loudpi.fuzz.network import GENESIS
+from loudpi.fuzz.ports import ChainSource
+
+TESTS = Path(__file__).resolve().parent
+SIGNET = TESTS.parent / "fixtures" / "signet"
+SERVER = TESTS / "recorded_server.py"
+HOST = "esplora.example"
+GENESIS_PATH = "/block-height/0"
+# A block, txid and address of the signet fixtures.
+BLOCK = "00000013d9add6d5c488552b4fdd7746a5240025ff1e278361d8f3008930387a"
+TXID = "c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346"
+ADDRESS = "tb1qcdgmq9fs3lzukvref3z7v0qd2tpu5l9xat8xxm"
+SCRIPT = bitcoin_address(ADDRESS, "signet")
+# The scripthash Esplora reads SCRIPT's history by, from its own sha256.
+SCRIPTHASH = hashlib.sha256(SCRIPT).digest()[::-1].hex()
+UNKNOWN = "ab" * 32
+
+
+def recorded(name: str) -> str:
+    return (SIGNET / name).read_text(encoding="ascii")
+
+
+# The sites the server holds, by name, each with the routes it answers.
+SITES: dict[str, dict[str, tuple[int, str]]] = {
+    # Public signet Esplora, as recorded: its first block, its tip hash, and
+    # the history of ADDRESS, one confirmed transaction and an empty mempool.
+    "signet": {
+        GENESIS_PATH: (200, recorded("block_height_0.txt")),
+        "/blocks/tip/hash": (200, recorded("blocks_tip_hash.txt")),
+        f"/address/{ADDRESS}/txs/mempool": (200, "[]"),
+        f"/address/{ADDRESS}/txs/chain": (200, recorded("address_txs_chain.json")),
+        f"/scripthash/{SCRIPTHASH}/txs/mempool": (200, "[]"),
+        f"/scripthash/{SCRIPTHASH}/txs/chain": (200, recorded("address_txs_chain.json")),
+        f"/tx/{TXID}": (200, recorded("tx.json")),
+        f"/block/{BLOCK}/status": (200, recorded("block_status.json")),
+        f"/block/{UNKNOWN}/status": (200, recorded("block_status_unknown.json")),
+        "POST /tx": (200, TXID),
+    },
+    # A mainnet server, to show a broadcast there needs live=True.
+    "main": {
+        GENESIS_PATH: (200, GENESIS["main"]),
+        "POST /tx": (200, TXID),
+    },
+    # A server whose first block cannot be read: an error, a body that is no
+    # hash, and no route at all.
+    "broken": {GENESIS_PATH: (500, "oops")},
+    "garbage": {GENESIS_PATH: (200, "not a hash")},
+    "missing": {},
+}
+
+
+class Served:
+    """The server process, started once for the module, and the log of the
+    paths it was asked."""
+
+    def __init__(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.log = Path(self.folder.name) / "asked"
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", str(SERVER), str(self.log)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write(json.dumps(SITES) + "\n")
+        self.process.stdin.flush()
+        self.port = int(self.process.stdout.readline())
+        self.tokens = itertools.count()
+
+    def base(self, site: str) -> str:
+        """A base URL of site that no client read before, so the paths it is
+        asked are its own."""
+        return f"http://127.0.0.1:{self.port}/{site}/{next(self.tokens)}"
+
+    def asked(self, base: str) -> list[str]:
+        """The paths a client of base asked, in order."""
+        prefix = base.removeprefix(f"http://127.0.0.1:{self.port}")
+        lines = self.log.read_text(encoding="ascii").splitlines() if self.log.exists() else []
+        return [line.removeprefix(prefix) for line in lines if line.startswith(prefix + "/")]
+
+    def agents(self, base: str) -> list[str]:
+        """The User-Agent of each GET a client of base sent, in order."""
+        prefix = base.removeprefix(f"http://127.0.0.1:{self.port}") + "/"
+        kept = self.log.with_name(self.log.name + ".agents")
+        lines = kept.read_text(encoding="utf-8").splitlines() if kept.exists() else []
+        return [line.split(" ", 1)[1] for line in lines if line.startswith(prefix)]
+
+    def close(self) -> None:
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.close()
+        self.process.wait(timeout=10)
+        self.process.stdout.close()
+        self.folder.cleanup()
+
+
+SERVED: list[Served] = []
+
+
+def setUpModule() -> None:
+    SERVED.append(Served())
+    unittest.addModuleCleanup(SERVED[0].close)
+
+
+def served() -> Served:
+    return SERVED[0]
+
+
+def client(chain: BitcoinNetwork, base: str) -> esplora.Call:
+    """A call of chain to base, its genesis checked before its first read."""
+    return esplora.Call(base, chain=chain)
+
+
+# Each read of the client, as a call on a client.
+READS: dict[str, Callable[[esplora.Call], object]] = {
+    "tip_height": lambda c: c.tip_height(),
+    "tip_hash": lambda c: c.tip_hash(),
+    "block_hash": lambda c: c.block_hash(0),
+    "best_height": lambda c: c.best_height(BLOCK),
+    "holds_block": lambda c: c.holds_block(BLOCK),
+    "block_txids": lambda c: c.block_txids(BLOCK),
+    "block_header": lambda c: c.block_header(BLOCK),
+    "tx": lambda c: c.tx(TXID),
+    "tx_hex": lambda c: c.tx_hex(TXID),
+    "utxos": lambda c: c.utxos(ADDRESS),
+    "fee_estimates": lambda c: c.fee_estimates(),
+    "history": lambda c: c.history(ADDRESS),
+    "head": lambda c: c.head(ADDRESS, None),
+    # The steps the reads above take, public too.
+    "history_of": lambda c: c.history_of(f"/address/{ADDRESS}", ADDRESS),
+    "read_mempool": lambda c: c.read_mempool(f"/address/{ADDRESS}", []),
+    "post": lambda c: c.post("/tx", b"00"),
+    "transactions": lambda c: c.transactions(f"/address/{ADDRESS}/txs/chain"),
+    "text": lambda c: c.text("/blocks/tip/hash"),
+    "get": lambda c: c.get("/blocks/tip/hash"),
+    "answer": lambda c: c.answer("/blocks/tip/hash"),
+}
+# The public method that asks the server nothing: a token of the bucket.
+ASK_NOTHING = {"spend"}
+
+
+class WhatTheFirstBlockSays(unittest.TestCase):
+    """check_chain on the text of /block-height/0, with no server."""
+
+    def test_signets_recorded_first_block_is_signets(self) -> None:
+        text = esplora.parse_text(HOST, recorded("block_height_0.txt").encode())
+        # Raises when the block is not signet's.
+        esplora.check_chain(HOST, text, "signet")
+
+    def test_signets_first_block_on_any_other_network_names_signet(self) -> None:
+        text = esplora.parse_text(HOST, recorded("block_height_0.txt").encode())
+        for chain in ("main", "testnet4", "regtest"):
+            with self.subTest(chain=chain):
+                with self.assertRaises(esplora.WrongChainError) as caught:
+                    esplora.check_chain(HOST, text, chain)
+                self.assertEqual(
+                    str(caught.exception), f"Esplora at {HOST} serves signet, not {chain}"
+                )
+
+    def test_each_networks_first_block_is_its_own(self) -> None:
+        for chain, block in GENESIS.items():
+            with self.subTest(chain=chain):
+                esplora.check_chain(HOST, block, chain)
+
+    def test_a_first_block_of_no_network_is_named_so(self) -> None:
+        with self.assertRaises(esplora.WrongChainError) as caught:
+            esplora.check_chain(HOST, "ab" * 32, "signet")
+        self.assertEqual(
+            str(caught.exception), f"Esplora at {HOST} serves an unknown chain, not signet"
+        )
+
+    def test_a_first_block_that_is_no_hash_is_no_chain(self) -> None:
+        with self.assertRaises(esplora.EsploraError) as caught:
+            esplora.check_chain(HOST, "not a hash", "signet")
+        self.assertNotIsInstance(caught.exception, esplora.WrongChainError)
+
+
+class TheChainItServes(unittest.TestCase):
+    """Before its first read, a call given a chain checks that the server's
+    first block is the first block of that chain, and refuses the server when
+    it is not or cannot be read."""
+
+    def test_a_server_of_the_networks_chain_is_read(self) -> None:
+        base = served().base("signet")
+        found = client("signet", base).tip_hash()
+        self.assertEqual(found, recorded("blocks_tip_hash.txt").strip())
+        self.assertEqual(served().asked(base), [GENESIS_PATH, "/blocks/tip/hash"])
+
+    def test_a_server_of_another_chain_is_refused_before_any_read(self) -> None:
+        base = served().base("signet")
+        with self.assertRaises(esplora.WrongChainError) as caught:
+            client("main", base).tip_hash()
+        self.assertEqual(
+            str(caught.exception), f"Esplora at 127.0.0.1:{served().port} serves signet, not main"
+        )
+        self.assertEqual(served().asked(base), [GENESIS_PATH])
+
+    def test_every_read_checks_the_chain_first(self) -> None:
+        for name, read in READS.items():
+            base = served().base("signet")
+            with self.subTest(read=name):
+                with self.assertRaises(esplora.WrongChainError):
+                    read(client("regtest", base))
+                self.assertEqual(served().asked(base), [GENESIS_PATH])
+
+    def test_every_public_method_is_a_read_checked_here_or_asks_nothing(self) -> None:
+        # A new method that reaches the server is a read that must check the
+        # chain: it joins READS, or it stays private.
+        public = {
+            name
+            for name, member in vars(esplora.Call).items()
+            if callable(member) and not name.startswith("_")
+        }
+        self.assertEqual(public - ASK_NOTHING, set(READS))
+
+    def test_a_client_checks_the_chain_once_and_a_new_client_again(self) -> None:
+        base = served().base("signet")
+        first = client("signet", base)
+        first.tip_hash()
+        first.tip_hash()
+        client("signet", base).tip_hash()
+        asked = served().asked(base)
+        self.assertEqual(asked.count(GENESIS_PATH), 2)
+        self.assertEqual(asked.count("/blocks/tip/hash"), 3)
+
+    def test_a_first_block_that_cannot_be_read_refuses_the_server(self) -> None:
+        for site in ("broken", "garbage", "missing"):
+            base = served().base(site)
+            with self.subTest(site=site):
+                with self.assertRaises(esplora.EsploraError) as caught:
+                    client("signet", base).tip_hash()
+                self.assertNotIsInstance(caught.exception, esplora.WrongChainError)
+                self.assertEqual(served().asked(base), [GENESIS_PATH])
+
+
+class ChainSourceReads(unittest.TestCase):
+    """fuzz.Esplora is the ChainSource of a fuzz.Client: each read within its
+    own timeout, a Bitcoin address read by its output script."""
+
+    def setUp(self) -> None:
+        self.base = served().base("signet")
+        self.source: ChainSource = esplora.Esplora(self.base)
+
+    def test_the_genesis_and_the_tip(self) -> None:
+        self.assertEqual(self.source.genesis(5.0), recorded("block_height_0.txt").strip())
+        self.assertEqual(self.source.tip(5.0), recorded("blocks_tip_hash.txt").strip())
+
+    def test_a_block_on_the_best_chain_and_one_not(self) -> None:
+        self.assertTrue(self.source.in_best_chain(BlockHash(BLOCK), 5.0))
+        self.assertFalse(self.source.in_best_chain(BlockHash(UNKNOWN), 5.0))
+
+    def test_a_history_by_output_script(self) -> None:
+        found = self.source.history(SCRIPT, BlockHash(BLOCK), 5.0)
+        self.assertTrue(found.complete)
+        self.assertEqual([tx.transaction.txid for tx in found.transactions], [TXID])
+        self.assertEqual([tx.block for tx in found.transactions], [BLOCK])
+        asked = served().asked(self.base)
+        self.assertIn(f"/scripthash/{SCRIPTHASH}/txs/chain", asked)
+        self.assertFalse([path for path in asked if path.startswith("/address/")])
+
+    def test_one_transaction_and_one_unknown(self) -> None:
+        found = self.source.transaction(Txid(TXID), 5.0)
+        assert found is not None
+        self.assertEqual((found.transaction.txid, found.block), (TXID, BLOCK))
+        self.assertIsNone(self.source.transaction(Txid(UNKNOWN), 5.0))
+
+    def test_a_broadcast_posts_the_hex_and_reads_the_txid(self) -> None:
+        raw = bytes.fromhex(recorded("tx_hex.txt").strip())
+        self.assertEqual(self.source.broadcast(raw, 5.0), TXID)
+        self.assertIn(f"/tx {raw.hex()}", served().asked(self.base))
+
+    def test_a_broadcast_to_mainnet_needs_live_and_posts_nothing_without(self) -> None:
+        raw = bytes.fromhex(recorded("tx_hex.txt").strip())
+        base = served().base("main")
+        with self.assertRaises(RefusedError):
+            esplora.Esplora(base).broadcast(raw, 5.0)
+        self.assertEqual([p for p in served().asked(base) if p.startswith("/tx")], [])
+        self.assertEqual(esplora.Esplora(base).broadcast(raw, 5.0, live=True), TXID)
+        self.assertIn(f"/tx {raw.hex()}", served().asked(base))
+
+    def test_every_request_names_the_library(self) -> None:
+        self.assertEqual(
+            esplora.request("https://x.example/", USER_AGENT).get_header("User-agent"),
+            USER_AGENT,
+        )
+        self.assertTrue(USER_AGENT.startswith("loudpi-fuzz/"))
+
+
+class Bucket(unittest.TestCase):
+    def test_a_client_out_of_tokens_is_busy_and_says_when_to_try_again(self) -> None:
+        class Empty:
+            per_minute = 3
+
+            def take(self, now: float) -> float:
+                return 4.2
+
+        found = esplora.Call(f"https://{HOST}", chain="signet", bucket=Empty())
+        with self.assertRaises(esplora.BusyError) as caught:
+            found.spend()
+        self.assertEqual(
+            str(caught.exception),
+            "Esplora at esplora.example is asked at most 3 times a minute; try again in 5 s",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

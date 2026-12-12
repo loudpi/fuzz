@@ -1,0 +1,25 @@
+{
+  "addresses": {
+    "A": "bcrt1qqtzl7v22k2s5tfh69rklg5wx4fpuc3ydzwf623",
+    "B": "bcrt1qlm3kxxzveln47ckt2zlrp037vea955hqstfzl6"
+  },
+  "lines": {
+    "A": 10000,
+    "B": 5000
+  },
+  "patron": "38b2e978c87fc29a052017c76bfa8f3ec36652a02b87d562923e8d42c0b589ec",
+  "spenders": {
+    "p2sh-p2wpkh": {
+      "address": "2MxNUX5YjHRVWVhGYuFMNyDcvESSady1o1f",
+      "pubkey": "0375cf9b45a34d9ea8b0dbdf72af7a03ff80fb153c98e3f3c18ec03467f5371317"
+    },
+    "p2tr": {
+      "address": "bcrt1pqwzgsn420zv7ywnpm857ze4qacdvjxldr5ppvhhxjf7rlk284xls2jfygm",
+      "pubkey": "28e0de30807c780606775a622626afc56a6d794707eb378a6e4be2843f29caaf"
+    },
+    "p2wpkh": {
+      "address": "bcrt1qnugxhu2ej0naxx6dlfey0c6e74m42xkjcp258r",
+      "pubkey": "02368c3116fde3ceca41aa25a6669787b2d10bf61142af0d6d99db035d6527745e"
+    }
+  }
+}

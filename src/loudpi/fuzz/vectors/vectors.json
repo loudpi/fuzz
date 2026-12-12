@@ -1,0 +1,1031 @@
+{
+ "mark": "III",
+ "status": "draft",
+ "script": "6a 24 46555a5a <32 byte x-only public key>",
+ "payload_bytes": 36,
+ "script_bytes": 38,
+ "network": "regtest",
+ "rules": {
+  "1": "Only the exact 38 byte script 6a 24 46555a5a <32 byte key> counts.",
+  "2": "The key must be a valid x-only point on secp256k1, else the output does not count.",
+  "3": "Exactly one Fuzz output names the patron. Two or more void it.",
+  "4": "Other OP_RETURN outputs are ignored.",
+  "5": "The value of the Fuzz output is ignored.",
+  "6": "Inputs and source addresses play no part."
+ },
+ "outcomes": {
+  "fuzz": "a counted Fuzz output, the only one in the transaction",
+  "void": "a counted Fuzz output, in a transaction with two or more",
+  "off-curve": "the Fuzz layout with a key that is no point on the curve",
+  "near-miss": "an OP_RETURN holding the FUZZ prefix, but not the exact layout",
+  "other-op-return": "any other OP_RETURN",
+  "plain": "an output that is no OP_RETURN"
+ },
+ "vectors": [
+  {
+   "id": "one-script",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "0200000000010189c6877f230adba7a336b3d6cd60e41358def3e060fae4046fca4fe817d7d09a0100000000fdffffff03e8030000000000001600141eb700a9df80a60aced3acda8e3a80cf541188f10000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798130b1024010000001600146192da17968bd53f77e78501f8d14b13ef83f87b02473044022059f940f6cb79e169efc64d152827038d57086e464cf058a29b50a042ad32289d022004351bccc19963781c44bd1d025cca077edf1881ccb90d4ea397b96fc68bf6ea0121022547b665622bcb114e22769b8f756e42b2e86b64c769cd00e7eeaa897cf5525700000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "fuzz",
+     "plain"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "One Fuzz output names its key as the patron.",
+   "rules": [
+    1,
+    3
+   ],
+   "relayed": true,
+   "txid": "6626c3669f7688686a1e9edb2ff0f6bd284558cb79424753315aabc6a274a463",
+   "hex": "0200000000010189c6877f230adba7a336b3d6cd60e41358def3e060fae4046fca4fe817d7d09a0100000000fdffffff03e8030000000000001600141eb700a9df80a60aced3acda8e3a80cf541188f10000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798130b1024010000001600146192da17968bd53f77e78501f8d14b13ef83f87b02473044022059f940f6cb79e169efc64d152827038d57086e464cf058a29b50a042ad32289d022004351bccc19963781c44bd1d025cca077edf1881ccb90d4ea397b96fc68bf6ea0121022547b665622bcb114e22769b8f756e42b2e86b64c769cd00e7eeaa897cf5525700000000",
+   "vout": [
+    {
+     "scriptpubkey": "00141eb700a9df80a60aced3acda8e3a80cf541188f1",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "00146192da17968bd53f77e78501f8d14b13ef83f87b",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899998483
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "two-scripts",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "0200000000010163a474a2c6ab5a3153474279cb584528bdf6f02fdb9e1e6a6888769f66c326660200000000fdffffff0455051024010000001600143f799323f29f40d926b2346edd7507586d2c4efbe803000000000000160014e444cba9da63e58f7ec4fb220a7913d075e4a0a80000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee50247304402200a3b780917acfa3433c14cd5342a72053342f3ce171442d62f0dc33a8ddac8b102201812ffa0aa8ae6e2215be87d870e2a2b3a44e46dcac29acc95f9ec979110a743012103b784eeeb3b4f704e3687b44eddf37fcfd6aac817f6b90fd49a055a4882a92cb900000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "void",
+     "void"
+    ],
+    "key": null
+   },
+   "description": "Two Fuzz outputs void the attribution; the payment still counts.",
+   "rules": [
+    3
+   ],
+   "relayed": false,
+   "txid": "651fcb3b7df228a44731db09542e03ca6fde326d90c144f5c546515243c656e8",
+   "hex": "0200000000010163a474a2c6ab5a3153474279cb584528bdf6f02fdb9e1e6a6888769f66c326660200000000fdffffff0455051024010000001600143f799323f29f40d926b2346edd7507586d2c4efbe803000000000000160014e444cba9da63e58f7ec4fb220a7913d075e4a0a80000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee50247304402200a3b780917acfa3433c14cd5342a72053342f3ce171442d62f0dc33a8ddac8b102201812ffa0aa8ae6e2215be87d870e2a2b3a44e46dcac29acc95f9ec979110a743012103b784eeeb3b4f704e3687b44eddf37fcfd6aac817f6b90fd49a055a4882a92cb900000000",
+   "vout": [
+    {
+     "scriptpubkey": "00143f799323f29f40d926b2346edd7507586d2c4efb",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899997013
+    },
+    {
+     "scriptpubkey": "0014e444cba9da63e58f7ec4fb220a7913d075e4a0a8",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "6a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "void",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 3,
+      "outcome": "void",
+      "rule": 3,
+      "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+     }
+    ]
+   }
+  },
+  {
+   "id": "off-curve-key",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101e856c643525146c5f544c1906d32de6fca032e5409db3147a428f27d3bcb1f650000000000fdffffff03e803000000000000160014a3bfd794ad835b00faefa262e3623462f4cb334e0000000000000000266a2446555a5a0000000000000000000000000000000000000000000000000000000000000005f5ff0f24010000001600148962b027d865219ef56b625b5edd9c1b4175e7d702473044022061bc62118bc39c47b4af588cc4757f9e9b64d1118e83058c8c6c3f2ce3f9e6ec02200fd04cd3fa68669ebfab17a09ebe8193e55dc42fd01cddaa4b6c834fb0583f37012102c28331faf799ddb143fa8c30a151d22155c9485d1c42a84ba042b0444ac7a35a00000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "off-curve",
+     "plain"
+    ],
+    "key": null
+   },
+   "description": "The Fuzz layout with a key off the curve is not a Fuzz output.",
+   "rules": [
+    2
+   ],
+   "relayed": true,
+   "txid": "114b9d658ec2c65449468044e8dfa02ef80b88ed8c953699fc4eeaa35c0289e0",
+   "hex": "02000000000101e856c643525146c5f544c1906d32de6fca032e5409db3147a428f27d3bcb1f650000000000fdffffff03e803000000000000160014a3bfd794ad835b00faefa262e3623462f4cb334e0000000000000000266a2446555a5a0000000000000000000000000000000000000000000000000000000000000005f5ff0f24010000001600148962b027d865219ef56b625b5edd9c1b4175e7d702473044022061bc62118bc39c47b4af588cc4757f9e9b64d1118e83058c8c6c3f2ce3f9e6ec02200fd04cd3fa68669ebfab17a09ebe8193e55dc42fd01cddaa4b6c834fb0583f37012102c28331faf799ddb143fa8c30a151d22155c9485d1c42a84ba042b0444ac7a35a00000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014a3bfd794ad835b00faefa262e3623462f4cb334e",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a0000000000000000000000000000000000000000000000000000000000000005",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "00148962b027d865219ef56b625b5edd9c1b4175e7d7",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899995637
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 2,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "off-curve",
+      "rule": 2,
+      "key": "0000000000000000000000000000000000000000000000000000000000000005"
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "off-curve-beside-valid",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101e089025ca3ea4efc9936958ced880bf82ea0dfe84480464954c6c28e659d4b110200000000fdffffff04e803000000000000160014949e64fce88518d86e0f24c02479928246e189ce0000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179837fa0f240100000016001407119b4c512ee9b41b211837e4b1dd3037652aab0000000000000000266a2446555a5a00000000000000000000000000000000000000000000000000000000000000050247304402206a67490f73107234e48bf213dca853fa33e7e448701c2486c37b3dfead62706c0220411c561931eda84e10eaffa619c446691aaa9deb97a7d10b3dd92ebb0a4284cc012102aa01b8886909bdb024442a7d17d01327862c7e51ae59649beb1817c83d04f95200000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "fuzz",
+     "plain",
+     "off-curve"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "An off-curve output does not count toward rule 3, so the valid one names the patron.",
+   "rules": [
+    2,
+    3
+   ],
+   "relayed": false,
+   "txid": "5c2b80df9084268a38f1325c97d9b9231d2f8b0479d571673f84d1fd5e56d6f9",
+   "hex": "02000000000101e089025ca3ea4efc9936958ced880bf82ea0dfe84480464954c6c28e659d4b110200000000fdffffff04e803000000000000160014949e64fce88518d86e0f24c02479928246e189ce0000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179837fa0f240100000016001407119b4c512ee9b41b211837e4b1dd3037652aab0000000000000000266a2446555a5a00000000000000000000000000000000000000000000000000000000000000050247304402206a67490f73107234e48bf213dca853fa33e7e448701c2486c37b3dfead62706c0220411c561931eda84e10eaffa619c446691aaa9deb97a7d10b3dd92ebb0a4284cc012102aa01b8886909bdb024442a7d17d01327862c7e51ae59649beb1817c83d04f95200000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014949e64fce88518d86e0f24c02479928246e189ce",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "001407119b4c512ee9b41b211837e4b1dd3037652aab",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899994167
+    },
+    {
+     "scriptpubkey": "6a2446555a5a0000000000000000000000000000000000000000000000000000000000000005",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 3,
+      "outcome": "off-curve",
+      "rule": 2,
+      "key": "0000000000000000000000000000000000000000000000000000000000000005"
+     }
+    ]
+   }
+  },
+  {
+   "id": "uppercase-memo",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101f9d6565efdd1843f6771d579048b2f1d23b9d9975c32f1388a268490df802b5c0200000000fdffffff038ff40f24010000001600140783a9fd70cb4a7750cb7ff987ae7822eddc7cf3e803000000000000160014180235217dc75d2e944c992e3caed8ae0f1db54300000000000000004a6a4834363535354135413739424536363745463944434242414335354130363239354345383730423037303239424643444232444345323844393539463238313542313646383137393802473044022056fc1367d1977bce2a9b88b615f79e80346e1c84384c3fa8c189aa83e6131d7402201dd24bf24546a036078941fd73342d3e3f40cffbd5eb56f76b2e4d1bc43f1c67012102d380d134e72ad24a6249c18c415bdc5d138d11a085b1d243f5068278681e202900000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "near-miss"
+    ],
+    "key": null
+   },
+   "description": "An uppercase memo taken as text writes 72 ASCII characters, not 36 bytes.",
+   "rules": [
+    1
+   ],
+   "relayed": false,
+   "txid": "85d8298fee3fe1a942c463c06b9bbfbac87fb1bef57f4be5d353de0f3021a28a",
+   "hex": "02000000000101f9d6565efdd1843f6771d579048b2f1d23b9d9975c32f1388a268490df802b5c0200000000fdffffff038ff40f24010000001600140783a9fd70cb4a7750cb7ff987ae7822eddc7cf3e803000000000000160014180235217dc75d2e944c992e3caed8ae0f1db54300000000000000004a6a4834363535354135413739424536363745463944434242414335354130363239354345383730423037303239424643444232444345323844393539463238313542313646383137393802473044022056fc1367d1977bce2a9b88b615f79e80346e1c84384c3fa8c189aa83e6131d7402201dd24bf24546a036078941fd73342d3e3f40cffbd5eb56f76b2e4d1bc43f1c67012102d380d134e72ad24a6249c18c415bdc5d138d11a085b1d243f5068278681e202900000000",
+   "vout": [
+    {
+     "scriptpubkey": "00140783a9fd70cb4a7750cb7ff987ae7822eddc7cf3",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899992719
+    },
+    {
+     "scriptpubkey": "0014180235217dc75d2e944c992e3caed8ae0f1db543",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a48343635353541354137394245363637454639444342424143353541303632393543453837304230373032394246434442324443453238443935394632383135423136463831373938",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 1,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "near-miss",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "foreign-op-return",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "020000000001018aa221300fde53d3e54b7ff5beb17fc8babf9b6bc063c442a9e13fee8f29d8850000000000fdffffff04e8030000000000001600144ba080cd010f6a99f271971ea38386b8b29af6a50000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179800000000000000000d6a0b68656c6c6f20776f726c6403ef0f2401000000160014c88b84f7d6ecc143e70d0e1c36e260ebebfbd72602473044022006a6da1838dd0e45effa61b7ec3763152c886c4a0e61109ec76c59a6c1b87a3602206fdfccd603ef63dda791ce8d25e696e488cfbb1f7034bffd78b8054032e48d9901210202acd98ccd13272562c5da85055fe81412c9a2323a55906e2c4b5d1e2dcd91e600000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "fuzz",
+     "other-op-return",
+     "plain"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "A foreign OP_RETURN beside a valid Fuzz output is ignored.",
+   "rules": [
+    3,
+    4
+   ],
+   "relayed": false,
+   "txid": "db641d82800c5f55c23c391fe6964aea239e7352bdff77b8f488bfc05ac21478",
+   "hex": "020000000001018aa221300fde53d3e54b7ff5beb17fc8babf9b6bc063c442a9e13fee8f29d8850000000000fdffffff04e8030000000000001600144ba080cd010f6a99f271971ea38386b8b29af6a50000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179800000000000000000d6a0b68656c6c6f20776f726c6403ef0f2401000000160014c88b84f7d6ecc143e70d0e1c36e260ebebfbd72602473044022006a6da1838dd0e45effa61b7ec3763152c886c4a0e61109ec76c59a6c1b87a3602206fdfccd603ef63dda791ce8d25e696e488cfbb1f7034bffd78b8054032e48d9901210202acd98ccd13272562c5da85055fe81412c9a2323a55906e2c4b5d1e2dcd91e600000000",
+   "vout": [
+    {
+     "scriptpubkey": "00144ba080cd010f6a99f271971ea38386b8b29af6a5",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "6a0b68656c6c6f20776f726c64",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014c88b84f7d6ecc143e70d0e1c36e260ebebfbd726",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899991299
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 2,
+      "outcome": "other-op-return",
+      "rule": 4,
+      "key": null
+     },
+     {
+      "index": 3,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "push-of-37",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "020000000001017814c25ac0bf88f4b877ffbd52739e23ea4a96e61f393cc2555f0c80821d64db0300000000fdffffff03e803000000000000160014abe5a701226369fd56231a24b6f8a78d84db56f8a1e90f2401000000160014df7011446e62f4700eec7e4ee5612de38205869e0000000000000000276a2546555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980002473044022054db6e5e1f66a779506f57785789bd4eb04cfacff0b94708530c96fae55215cb02203290f17d6276fe6ef369e8fca40bf162917162b77a3d5a689a6ad087c5955727012102236920dbd51dd3843c929e040acc11a9297ef65eaa86968065d1b01603da362600000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "near-miss"
+    ],
+    "key": null
+   },
+   "description": "A push of 37 bytes holding the payload and one more byte is not a Fuzz output.",
+   "rules": [
+    1
+   ],
+   "relayed": true,
+   "txid": "0632778d7cae9c8a5d2d00f8ba8deaad1297e71991ab267c2075ad7d5a14a9ee",
+   "hex": "020000000001017814c25ac0bf88f4b877ffbd52739e23ea4a96e61f393cc2555f0c80821d64db0300000000fdffffff03e803000000000000160014abe5a701226369fd56231a24b6f8a78d84db56f8a1e90f2401000000160014df7011446e62f4700eec7e4ee5612de38205869e0000000000000000276a2546555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980002473044022054db6e5e1f66a779506f57785789bd4eb04cfacff0b94708530c96fae55215cb02203290f17d6276fe6ef369e8fca40bf162917162b77a3d5a689a6ad087c5955727012102236920dbd51dd3843c929e040acc11a9297ef65eaa86968065d1b01603da362600000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014abe5a701226369fd56231a24b6f8a78d84db56f8",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "0014df7011446e62f4700eec7e4ee5612de38205869e",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899989921
+    },
+    {
+     "scriptpubkey": "6a2546555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179800",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 1,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "near-miss",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "valued-script",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101eea9145a7dad75207c26ab9119e79712adea8dbaf8002d5d8a9cae7c8d7732060100000000fdffffff031fe20f240100000016001425aeac76f5051b8cd1d10adfb8ec908ef8f7a774e8030000000000001600140d257760332924538bc791026d448a58b44df5512202000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179802473044022057204c6e56dd0a777fc1060a66577d1c431441a5a75c014e6765205b9ec3a812022010b4a84b663962d5787a6ea056b6fde84e67a40146114f30fce87a7afa2c03d5012103fa3cbb0c3aab757e20c38f6efd984da6487ad68b1fe71ae2d30890a76143e20f00000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "fuzz"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "A Fuzz output that carries sats still names the patron.",
+   "rules": [
+    5
+   ],
+   "relayed": true,
+   "txid": "1dfa5b444e23014a189e281390dc25b0e59bb3ffa60945e036edcbc3b4879c37",
+   "hex": "02000000000101eea9145a7dad75207c26ab9119e79712adea8dbaf8002d5d8a9cae7c8d7732060100000000fdffffff031fe20f240100000016001425aeac76f5051b8cd1d10adfb8ec908ef8f7a774e8030000000000001600140d257760332924538bc791026d448a58b44df5512202000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179802473044022057204c6e56dd0a777fc1060a66577d1c431441a5a75c014e6765205b9ec3a812022010b4a84b663962d5787a6ea056b6fde84e67a40146114f30fce87a7afa2c03d5012103fa3cbb0c3aab757e20c38f6efd984da6487ad68b1fe71ae2d30890a76143e20f00000000",
+   "vout": [
+    {
+     "scriptpubkey": "001425aeac76f5051b8cd1d10adfb8ec908ef8f7a774",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899987999
+    },
+    {
+     "scriptpubkey": "00140d257760332924538bc791026d448a58b44df551",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 546
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 5,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "fuzz",
+      "rule": 5,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     }
+    ]
+   }
+  },
+  {
+   "id": "funded-by-publisher",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000102e856c643525146c5f544c1906d32de6fca032e5409db3147a428f27d3bcb1f650100000000fdffffffe089025ca3ea4efc9936958ced880bf82ea0dfe84480464954c6c28e659d4b110000000000fdffffff02e80300000000000016001435a5e585623ed3084dda2abb75ff3e882261edff0000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee50247304402207288d5ecbdf138ac98dffde77023c2be279ee28e9bbe9ea41f912e095d76f69e022016c942a8249c9704676b826d3e4a4046b734701544281ff8884acec6a732618a012103234b7a4a0dc2f8f4787bc9d632678ff44168751a6e4c15f94f44bf5bdc41cfd302473044022063cf1236d736feb237a12d44764e1c0278024c57fae838de58b69381a167f6ac02201c0d310e337f5441a161e988223f4fcea51772bcad8fc37ee9f1981678fb989f01210241c883574cf802238cd5c0f86515c3a2f91a00c8159ab86c1d3098c73a9cd32500000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "fuzz"
+    ],
+    "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+   },
+   "description": "A spender funding from the publisher's own wallet still names the key in the script.",
+   "rules": [
+    3,
+    6
+   ],
+   "relayed": true,
+   "txid": "16f9e5f264e9c1a20cfe55466d24b607be813c2a2fb99f7b01cf0104c87e9c58",
+   "hex": "02000000000102e856c643525146c5f544c1906d32de6fca032e5409db3147a428f27d3bcb1f650100000000fdffffffe089025ca3ea4efc9936958ced880bf82ea0dfe84480464954c6c28e659d4b110000000000fdffffff02e80300000000000016001435a5e585623ed3084dda2abb75ff3e882261edff0000000000000000266a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee50247304402207288d5ecbdf138ac98dffde77023c2be279ee28e9bbe9ea41f912e095d76f69e022016c942a8249c9704676b826d3e4a4046b734701544281ff8884acec6a732618a012103234b7a4a0dc2f8f4787bc9d632678ff44168751a6e4c15f94f44bf5bdc41cfd302473044022063cf1236d736feb237a12d44764e1c0278024c57fae838de58b69381a167f6ac02201c0d310e337f5441a161e988223f4fcea51772bcad8fc37ee9f1981678fb989f01210241c883574cf802238cd5c0f86515c3a2f91a00c8159ab86c1d3098c73a9cd32500000000",
+   "vout": [
+    {
+     "scriptpubkey": "001435a5e585623ed3084dda2abb75ff3e882261edff",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "publisher",
+   "verdict": {
+    "patron": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+     }
+    ]
+   }
+  },
+  {
+   "id": "no-script",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101379c87b4c3cbed36e04509a6ffb39be5b025dc9013289e184a01234e445bfa1d0000000000fdffffff021ddd0f24010000001600148929f888552258623eeba1db95346f2bb51031b8e803000000000000160014dcbadf0fe1ce52a9d3904a92d38f90dec68a99ca024730440220142502cb5d6b740e046a2dc5b33152bf4c5d0d028933e4382d5985efce5e3dd402205c9e7a13faad32b04699c1bc774c64b081ab3286fec18b143e6282ff85eb89fe0121020aa130d47aed3797d8806bf4656da2f062ecd888381da679a83800832c6844e400000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain"
+    ],
+    "key": null
+   },
+   "description": "A payment with no OP_RETURN names no patron.",
+   "rules": [
+    3
+   ],
+   "relayed": true,
+   "txid": "eb14dea83332d64d7ce8b29c8ebf919a70e5c7c873bc71edacc2bded7dc4123d",
+   "hex": "02000000000101379c87b4c3cbed36e04509a6ffb39be5b025dc9013289e184a01234e445bfa1d0000000000fdffffff021ddd0f24010000001600148929f888552258623eeba1db95346f2bb51031b8e803000000000000160014dcbadf0fe1ce52a9d3904a92d38f90dec68a99ca024730440220142502cb5d6b740e046a2dc5b33152bf4c5d0d028933e4382d5985efce5e3dd402205c9e7a13faad32b04699c1bc774c64b081ab3286fec18b143e6282ff85eb89fe0121020aa130d47aed3797d8806bf4656da2f062ecd888381da679a83800832c6844e400000000",
+   "vout": [
+    {
+     "scriptpubkey": "00148929f888552258623eeba1db95346f2bb51031b8",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4899986717
+    },
+    {
+     "scriptpubkey": "0014dcbadf0fe1ce52a9d3904a92d38f90dec68a99ca",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "same-key-twice",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101877d71e2967c65c480ccd75f82410c1b1f408ac3758e222a9cf51941d807c78f0100000000fdffffff04e803000000000000160014f7d8ae94e891e21f4f69ab291f02da32f684e8f30000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179870df052a010000001600148f5fb2014504e5402f98510b975de0142a77fbf60000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179802473044022044b887ab6206ea8622bc7758ccc8b191c5164e6e21be1e40599fee61a5c539450220217a98e0cc83037250ff2dcfec10d50e440596d15186bef242be486f265e3cd50121022a9470c1eb8c9b7acfe25a8a1e4787640fb23b2a4d9ff31675820f94311f2bfc00000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "void",
+     "plain",
+     "void"
+    ],
+    "key": null
+   },
+   "description": "Two Fuzz outputs void the attribution even when they name the same key.",
+   "rules": [
+    3
+   ],
+   "relayed": false,
+   "txid": "0329d5b0f103580ea0d9da38c98ddcd5fc181668438acb764ba39b1342b911db",
+   "hex": "02000000000101877d71e2967c65c480ccd75f82410c1b1f408ac3758e222a9cf51941d807c78f0100000000fdffffff04e803000000000000160014f7d8ae94e891e21f4f69ab291f02da32f684e8f30000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179870df052a010000001600148f5fb2014504e5402f98510b975de0142a77fbf60000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179802473044022044b887ab6206ea8622bc7758ccc8b191c5164e6e21be1e40599fee61a5c539450220217a98e0cc83037250ff2dcfec10d50e440596d15186bef242be486f265e3cd50121022a9470c1eb8c9b7acfe25a8a1e4787640fb23b2a4d9ff31675820f94311f2bfc00000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014f7d8ae94e891e21f4f69ab291f02da32f684e8f3",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "00148f5fb2014504e5402f98510b975de0142a77fbf6",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4999995248
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "void",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 3,
+      "outcome": "void",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     }
+    ]
+   }
+  },
+  {
+   "id": "pushdata1",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101db11b942139ba34b76cb8a43681618fcd5dc8dc938dad9a00e5803f1b0d529030200000000fdffffff03e803000000000000160014a5b759efa5e9614c72ed0c90e5d75eee63fa86a20000000000000000276a4c2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980eda052a0100000016001479ee6ac0352ae888e1531f7620679db075dc9d000247304402202f22fe501b9f3913af93e7aa8a391e332da2fbfbd3bf5dc61274b18dd61bcf440220259ecde49fb0c2406a602ad0eb720d4efde7b271b0e00e67f30ddb509ad8b08701210257fbe6b13000fa55355aa71cbbe283c539a9a1f8714b3af221494f6942e2880900000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "near-miss",
+     "plain"
+    ],
+    "key": null
+   },
+   "description": "The payload pushed with PUSHDATA1, 6a 4c 24, is not the exact layout of the Fuzz output.",
+   "rules": [
+    1
+   ],
+   "relayed": true,
+   "txid": "98b29909c17dc190196ed9197225bc90087120da9179a864067770d50b5638a2",
+   "hex": "02000000000101db11b942139ba34b76cb8a43681618fcd5dc8dc938dad9a00e5803f1b0d529030200000000fdffffff03e803000000000000160014a5b759efa5e9614c72ed0c90e5d75eee63fa86a20000000000000000276a4c2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980eda052a0100000016001479ee6ac0352ae888e1531f7620679db075dc9d000247304402202f22fe501b9f3913af93e7aa8a391e332da2fbfbd3bf5dc61274b18dd61bcf440220259ecde49fb0c2406a602ad0eb720d4efde7b271b0e00e67f30ddb509ad8b08701210257fbe6b13000fa55355aa71cbbe283c539a9a1f8714b3af221494f6942e2880900000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014a5b759efa5e9614c72ed0c90e5d75eee63fa86a2",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a4c2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "001479ee6ac0352ae888e1531f7620679db075dc9d00",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4999993870
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 1,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "near-miss",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "script-position-first",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "020000000001010c6e578a1ed466496b5c140788ff33312b397599cca17e8c6bef3bbe92c494020000000000fdffffff030000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798e803000000000000160014167fdf912d0270fe4ab3ca797e179f39855621d8a0ec052a010000001600144f21fe0065daff7383127ee5cc6d6a89c4746df402473044022036d12171947d6ffca49a2183b3a3ff2b83127a92ac008632d26215146e54d36d022013068f635b0c23bf1d0a876ddb25cc6892392a4cfdb037e77e98a24fbb125ead012103fad2136037bb3146346c7e765c22cf03d0e13a6a848868404a64ff13a11ee51e00000000"
+   },
+   "expected": {
+    "tokens": [
+     "fuzz",
+     "plain",
+     "plain"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "The Fuzz output at index 0, before the payment, names its key as the patron.",
+   "rules": [
+    1,
+    3
+   ],
+   "relayed": true,
+   "txid": "7b5861edef802d3f6e0343a02cb2ca3df8e702d4898602ac31afec1250883f6d",
+   "hex": "020000000001010c6e578a1ed466496b5c140788ff33312b397599cca17e8c6bef3bbe92c494020000000000fdffffff030000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798e803000000000000160014167fdf912d0270fe4ab3ca797e179f39855621d8a0ec052a010000001600144f21fe0065daff7383127ee5cc6d6a89c4746df402473044022036d12171947d6ffca49a2183b3a3ff2b83127a92ac008632d26215146e54d36d022013068f635b0c23bf1d0a876ddb25cc6892392a4cfdb037e77e98a24fbb125ead012103fad2136037bb3146346c7e765c22cf03d0e13a6a848868404a64ff13a11ee51e00000000",
+   "vout": [
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014167fdf912d0270fe4ab3ca797e179f39855621d8",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "00144f21fe0065daff7383127ee5cc6d6a89c4746df4",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4999998624
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "script-position-last",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "0200000000010106c78cc04af725146ea78c6ed2bcc5e235aa6bbaabd99464eb849a33ba941d040000000000fdffffff03e8030000000000001600147a267e659571e632fce01a858cc242ee34ccbb421aee052a0100000016001430205ef660097a06a1f86f0cfce225fb62a2a5a10000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980247304402202050f6225cffdcce60b2b6142975d2125395baa05bedfc882f3d395169a265dc02201ea782563e70db6cc388c60b3b741afe71b360bf868bbad8a67020549fed89fe012103934acfe0ec5c61cf3d565350dd677c7db148edf598b345441c3a527abf56481600000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "fuzz"
+    ],
+    "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+   },
+   "description": "The Fuzz output at the last index, after the change, names the same key.",
+   "rules": [
+    1,
+    3
+   ],
+   "relayed": true,
+   "txid": "af92db9e082bd5e9fad086fc3ba0bbdb31bc235ef1dd5ad4eeddf0c452ca4f90",
+   "hex": "0200000000010106c78cc04af725146ea78c6ed2bcc5e235aa6bbaabd99464eb849a33ba941d040000000000fdffffff03e8030000000000001600147a267e659571e632fce01a858cc242ee34ccbb421aee052a0100000016001430205ef660097a06a1f86f0cfce225fb62a2a5a10000000000000000266a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817980247304402202050f6225cffdcce60b2b6142975d2125395baa05bedfc882f3d395169a265dc02201ea782563e70db6cc388c60b3b741afe71b360bf868bbad8a67020549fed89fe012103934acfe0ec5c61cf3d565350dd677c7db148edf598b345441c3a527abf56481600000000",
+   "vout": [
+    {
+     "scriptpubkey": "00147a267e659571e632fce01a858cc242ee34ccbb42",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "001430205ef660097a06a1f86f0cfce225fb62a2a5a1",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4999999002
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "rule": 3,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "fuzz",
+      "rule": 3,
+      "key": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+     }
+    ]
+   }
+  },
+  {
+   "id": "x-at-p",
+   "class": "reader",
+   "fuzz": "3.0.0",
+   "input": {
+    "tx": "02000000000101da3a8c7ba9f01d312bed049ec5cde2d213588688e67cac806748388d128f6a1a0100000000fdffffff03aed4052a01000000160014d547d10895fdb638348ee9074f009fb37e9d5ae5e803000000000000160014247dcb6403dc5f6d01d18fb97b510bc322c286d00000000000000000266a2446555a5afffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f0247304402204a50bed850ec32bebdfbfb653ef715d2f39934104c1202aad2e4ddc3a107eda702200a686b9f95694b66451180383fab466c3647468daf3ebe3a8a9717a278c9d24a0121024a5d437f2b5a91a692e7c8063f71a08c393878729985f1ab5bad432ba840ec7600000000"
+   },
+   "expected": {
+    "tokens": [
+     "plain",
+     "plain",
+     "off-curve"
+    ],
+    "key": null
+   },
+   "description": "A key field equal to p, the field prime, is no x of a point, so the script is off-curve.",
+   "rules": [
+    2
+   ],
+   "relayed": true,
+   "txid": "3caa932813b91c4cb1d4c97493a2e4c3cffea319090266ee85b3557c41ba68cb",
+   "hex": "02000000000101da3a8c7ba9f01d312bed049ec5cde2d213588688e67cac806748388d128f6a1a0100000000fdffffff03aed4052a01000000160014d547d10895fdb638348ee9074f009fb37e9d5ae5e803000000000000160014247dcb6403dc5f6d01d18fb97b510bc322c286d00000000000000000266a2446555a5afffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f0247304402204a50bed850ec32bebdfbfb653ef715d2f39934104c1202aad2e4ddc3a107eda702200a686b9f95694b66451180383fab466c3647468daf3ebe3a8a9717a278c9d24a0121024a5d437f2b5a91a692e7c8063f71a08c393878729985f1ab5bad432ba840ec7600000000",
+   "vout": [
+    {
+     "scriptpubkey": "0014d547d10895fdb638348ee9074f009fb37e9d5ae5",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 4999992494
+    },
+    {
+     "scriptpubkey": "0014247dcb6403dc5f6d01d18fb97b510bc322c286d0",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "value": 1000
+    },
+    {
+     "scriptpubkey": "6a2446555a5afffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    }
+   ],
+   "wallet": "patron",
+   "verdict": {
+    "patron": null,
+    "rule": 2,
+    "outputs": [
+     {
+      "index": 0,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 1,
+      "outcome": "plain",
+      "rule": 1,
+      "key": null
+     },
+     {
+      "index": 2,
+      "outcome": "off-curve",
+      "rule": 2,
+      "key": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"
+     }
+    ]
+   }
+  }
+ ]
+}

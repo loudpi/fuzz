@@ -1,0 +1,59 @@
+{
+ "description": "One patronage transaction: 10000 sats to the publisher, one Fuzz output, change.",
+ "network": "regtest",
+ "address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+ "txs": [
+  {
+   "txid": "fcc928965dfe831d19cf0e037e0315b6e54c2fecc690975b4a2b4e368f20ab7f",
+   "version": 2,
+   "locktime": 0,
+   "vin": [
+    {
+     "txid": "24ed192f85c1eeff1188c6c576ec69420bf143c245b793ec90d17c44119cc84f",
+     "vout": 0,
+     "prevout": {
+      "scriptpubkey": "0014bf75b675dda4853ef292bbc4c5fe4cf732c4329b",
+      "scriptpubkey_type": "v0_p2wpkh",
+      "scriptpubkey_address": "bcrt1qha6mvawa5jznau5jh0zvtljv7uevgv5mgadtp4",
+      "value": 5000000000
+     },
+     "scriptsig": "",
+     "witness": [
+      "30440220190cd0d4c25655308018210d89ffa9d42333a81b6ee3333d66c859f6888196ba02206f593384267e3f458c77d1bb0fbf3e61331219e0ac2519cad4cc6d5fe43b211701",
+      "036b7a6f5d165903d52acbe1383b6e0673e7a31df63d0423a3b5968a03ed6c4f6e"
+     ],
+     "is_coinbase": false,
+     "sequence": 4294967293
+    }
+   ],
+   "vout": [
+    {
+     "scriptpubkey": "0014d32998822148d16dfa09b25e276e8addf5fb8936",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+     "value": 10000
+    },
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014243660fe4d94f10d8fda529d54907f98e467782d",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1qysmxpljdjncsmr7622w4fyrlnrjxw7pdx8welz",
+     "value": 4999989624
+    }
+   ],
+   "size": 269,
+   "weight": 749,
+   "fee": 376,
+   "status": {
+    "confirmed": true,
+    "block_height": 103,
+    "block_hash": "14e605d390c60408b9e58ed58f6191bef38341afb29784bed13069dc78681d95",
+    "block_time": 1791939154
+   }
+  }
+ ]
+}

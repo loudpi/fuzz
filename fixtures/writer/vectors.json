@@ -1,0 +1,528 @@
+[
+ {
+  "id": "w-build",
+  "class": "payment writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "network": "regtest",
+   "spender": {
+    "address": "bcrt1q0zm772d2qjdfmpw0udsjvl4cew75a7753qja5c",
+    "pubkey": "03a3f5b7424ba4ae9595436f96b3191f99e3aafe31b3f015054d8c2ae17a25c67f"
+   },
+   "coins": [
+    {
+     "txid": "1b7c41586c47cc25dded2d64a7368bc866add9ad15aa83db2669a079f7b1029d",
+     "vout": 1,
+     "value": 10000,
+     "tx": "020000000001015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd40247304402201a721b4ddd61241702329b717a9b761e6ab1c4a363146517fe75eeeb532aa48b02202d34c1b28118354289f59f083e4f8dd3bd99d6b5c197776dda4deb1b6b83a0410121035594719b0cdf3514c3d1065f4b602f06a64a44b5f9a93f1821d1f13f9d6f41ae66000000"
+    }
+   ],
+   "payments": [
+    {
+     "address": "bcrt1qg32vqazmnd9dt99llfzhkmska3ykh8kw4p9kjn",
+     "sats": 5000
+    },
+    {
+     "address": "bcrt1qnfcq5dd23p92vahuneet7ermh2avk9j5k7zdm3",
+     "sats": 4600
+    }
+   ],
+   "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+   "fee_rate": 1,
+   "layout": {
+    "version": 2,
+    "locktime": 0,
+    "sequence": 4294967293,
+    "outputs": [
+     0,
+     1,
+     "fuzz"
+    ],
+    "input_fields": [
+     "PSBT_IN_NON_WITNESS_UTXO",
+     "PSBT_IN_WITNESS_UTXO"
+    ]
+   }
+  },
+  "expected": {
+   "psbt": "70736274ff0100a002000000019d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0100000000fdffffff0388130000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9000000000001007102000000015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd46600000001011f102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd400000000"
+  },
+  "comment": "One P2WPKH coin of 10,000 pays two payments 9,600 at 1 sat/vB. The PSBTv0 holds one Fuzz output naming key at 0 sats. The 400 left would make change under the spender's dust limit, so it is all fee and the PSBT has no change output. The layout fixes what no W rule does: version 2, locktime 0, a sequence that opts in to replacement, the payments in order and then the Fuzz output, and an input map with its previous transaction and its witness UTXO and no PSBT_IN_SIGHASH_TYPE."
+ },
+ {
+  "id": "w-second-op-return",
+  "class": "payment writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "network": "regtest",
+   "spender": {
+    "address": "bcrt1q0zm772d2qjdfmpw0udsjvl4cew75a7753qja5c",
+    "pubkey": "03a3f5b7424ba4ae9595436f96b3191f99e3aafe31b3f015054d8c2ae17a25c67f"
+   },
+   "coins": [
+    {
+     "txid": "1b7c41586c47cc25dded2d64a7368bc866add9ad15aa83db2669a079f7b1029d",
+     "vout": 1,
+     "value": 10000,
+     "tx": "020000000001015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd40247304402201a721b4ddd61241702329b717a9b761e6ab1c4a363146517fe75eeeb532aa48b02202d34c1b28118354289f59f083e4f8dd3bd99d6b5c197776dda4deb1b6b83a0410121035594719b0cdf3514c3d1065f4b602f06a64a44b5f9a93f1821d1f13f9d6f41ae66000000"
+    }
+   ],
+   "payments": [
+    {
+     "address": "bcrt1qg32vqazmnd9dt99llfzhkmska3ykh8kw4p9kjn",
+     "sats": 5000
+    },
+    {
+     "address": "bcrt1qnfcq5dd23p92vahuneet7ermh2avk9j5k7zdm3",
+     "sats": 4600
+    },
+    {
+     "script": "6a0b68656c6c6f20776f726c64",
+     "sats": 0
+    }
+   ],
+   "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+   "fee_rate": 1,
+   "layout": {
+    "version": 2,
+    "locktime": 0,
+    "sequence": 4294967293,
+    "outputs": [
+     0,
+     1,
+     2,
+     "fuzz"
+    ],
+    "input_fields": [
+     "PSBT_IN_NON_WITNESS_UTXO",
+     "PSBT_IN_WITNESS_UTXO"
+    ]
+   }
+  },
+  "expected": {
+   "outcome": "refused"
+  },
+  "comment": "The input of w-build with a third payment whose script is an OP_RETURN of hello world. The writer refuses: a payment holds no output starting with 6a but the Fuzz output."
+ },
+ {
+  "id": "w-off-curve-key",
+  "class": "payment writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "network": "regtest",
+   "spender": {
+    "address": "bcrt1q0zm772d2qjdfmpw0udsjvl4cew75a7753qja5c",
+    "pubkey": "03a3f5b7424ba4ae9595436f96b3191f99e3aafe31b3f015054d8c2ae17a25c67f"
+   },
+   "coins": [
+    {
+     "txid": "1b7c41586c47cc25dded2d64a7368bc866add9ad15aa83db2669a079f7b1029d",
+     "vout": 1,
+     "value": 10000,
+     "tx": "020000000001015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd40247304402201a721b4ddd61241702329b717a9b761e6ab1c4a363146517fe75eeeb532aa48b02202d34c1b28118354289f59f083e4f8dd3bd99d6b5c197776dda4deb1b6b83a0410121035594719b0cdf3514c3d1065f4b602f06a64a44b5f9a93f1821d1f13f9d6f41ae66000000"
+    }
+   ],
+   "payments": [
+    {
+     "address": "bcrt1qg32vqazmnd9dt99llfzhkmska3ykh8kw4p9kjn",
+     "sats": 5000
+    },
+    {
+     "address": "bcrt1qnfcq5dd23p92vahuneet7ermh2avk9j5k7zdm3",
+     "sats": 4600
+    }
+   ],
+   "key": "0000000000000000000000000000000000000000000000000000000000000005",
+   "fee_rate": 1,
+   "layout": {
+    "version": 2,
+    "locktime": 0,
+    "sequence": 4294967293,
+    "outputs": [
+     0,
+     1,
+     "fuzz"
+    ],
+    "input_fields": [
+     "PSBT_IN_NON_WITNESS_UTXO",
+     "PSBT_IN_WITNESS_UTXO"
+    ]
+   }
+  },
+  "expected": {
+   "outcome": "refused"
+  },
+  "comment": "The input of w-build with the key of off-curve-key, 32 bytes that are the x of no point on secp256k1. The writer refuses: the key field it writes is a key."
+ },
+ {
+  "id": "w-sighash",
+  "class": "payment writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "network": "regtest",
+   "spender": {
+    "address": "bcrt1p7zgcl0ru3dgey3s5n7c83mstun89tqy85rt3328c4dyn6kf7jjps6pe4sh",
+    "pubkey": "47bd16793bc973051e1681233a1057cdb9aef3b17f431572a98b163202e06921"
+   },
+   "coins": [
+    {
+     "txid": "b4f8c83415c3bf09263c687330c9bf64746813020f70c1efbb3856b02910a80a",
+     "vout": 1,
+     "value": 10000,
+     "tx": "020000000001019d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0000000000fdffffff0221c10f240100000022512096eb6196ac4e2350ad866844a8d4330dd52920bb9e1d58da3e5465cd35d64adf1027000000000000225120f0918fbc7c8b519246149fb078ee0be4ce558087a0d718a8f8ab493d593e94830247304402206b9eab09034d0af7dd9ff6c17401d343bba528c702ae59785b1c686cfd428f72022029e9a019b6de650d11047932059eeb66a9005b4df15795ce32b0e718d3ab6bc60121021dd2950af6d9a8fc62c1599f6cac851e94e9fb088bfaca73669c87c0f731f96c67000000"
+    }
+   ],
+   "payments": [
+    {
+     "address": "bcrt1qg32vqazmnd9dt99llfzhkmska3ykh8kw4p9kjn",
+     "sats": 5000
+    },
+    {
+     "address": "bcrt1qnfcq5dd23p92vahuneet7ermh2avk9j5k7zdm3",
+     "sats": 4600
+    }
+   ],
+   "key": "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+   "fee_rate": 1,
+   "layout": {
+    "version": 2,
+    "locktime": 0,
+    "sequence": 4294967293,
+    "outputs": [
+     0,
+     1,
+     "fuzz"
+    ],
+    "input_fields": [
+     "PSBT_IN_WITNESS_UTXO",
+     "PSBT_IN_TAP_INTERNAL_KEY"
+    ]
+   },
+   "sighash": "SIGHASH_NONE"
+  },
+  "expected": {
+   "psbt": "70736274ff0100a002000000010aa81029b05638bbefc1700f0213687464bfc93073683c2609bfc31534c8f8b40100000000fdffffff0388130000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9000000000001012b1027000000000000225120f0918fbc7c8b519246149fb078ee0be4ce558087a0d718a8f8ab493d593e948301172047bd16793bc973051e1681233a1057cdb9aef3b17f431572a98b163202e0692100000000",
+   "sighash": [
+    "SIGHASH_DEFAULT",
+    "SIGHASH_ALL",
+    "SIGHASH_ALL|ANYONECANPAY"
+   ]
+  },
+  "comment": "The input of w-build on a P2TR key path coin, whose input map holds its witness UTXO and internal key, with a request for SIGHASH_NONE. The PSBT sets no PSBT_IN_SIGHASH_TYPE, so the signer uses SIGHASH_DEFAULT. A writer that signs this input signs with one of the listed types, which commit to every output."
+ },
+ {
+  "id": "w-payjoin-refuse",
+  "class": "payment writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "original": "70736274ff0100a002000000019d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0100000000fdffffff0388130000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9000000000001007102000000015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd46600000001011f102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd401086b0247304402206be7baaf59946d7fb5bb9a8bf7fe9971ea0aa9b4a25f2234ba598da47f1472670220452971875b9c893e86b89b95bbfd2040aa90699ade1c2e60fde850db0787ab2e012103a3f5b7424ba4ae9595436f96b3191f99e3aafe31b3f015054d8c2ae17a25c67f00000000",
+   "proposals": [
+    "70736274ff0100c902000000029d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0100000000fdffffff4678273bef4cf5bf9a00c63de37c95504a6b992dd1ed76f3615414c19fd293f30000000000fdffffff03a8610000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9000000000001007102000000015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd46600000001011f102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd400010071020000000116cc6551150f39b4a7dfe6cdd19d8d5a00454ccb7323bae503261c61573d1b5d0000000000fdffffff02204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d53a3052a01000000160014a2ed847bc331d9e4457de3266c4bf124cca20eec6800000001011f204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d01086b02473044022075d2c914d187e9a4a9c3cc66cd4df29e37c15a1b1e223e4ee97bfc2b7e2abcfc0220044b0025519683e8a8e957732ca0339a4f96f69a69d85217c8ec179a9be97363012103c1e73a0111dd24ab771b1d440de45b69ee7d61c1d7e85a0e3dda90f6f0427ca900000000",
+    "70736274ff0100c902000000029d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0100000000fdffffff4678273bef4cf5bf9a00c63de37c95504a6b992dd1ed76f3615414c19fd293f30000000000fdffffff03a8610000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5ae493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13000000000001007102000000015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd46600000001011f102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd400010071020000000116cc6551150f39b4a7dfe6cdd19d8d5a00454ccb7323bae503261c61573d1b5d0000000000fdffffff02204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d53a3052a01000000160014a2ed847bc331d9e4457de3266c4bf124cca20eec6800000001011f204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d01086b02473044022001ad04f5f7553dfb73bd483c11407234ecee64f7a0db988c75eeed964299badc022063c50d78115d52da0a5891e9eb0b0370a9cb408686bef74938b9f9724c794b7e012103c1e73a0111dd24ab771b1d440de45b69ee7d61c1d7e85a0e3dda90f6f0427ca900000000",
+    "70736274ff0100df02000000029d02b1f779a06926db83aa15add9ad66c88b36a7642deddd25cc476c58417c1b0100000000fdffffff4678273bef4cf5bf9a00c63de37c95504a6b992dd1ed76f3615414c19fd293f30000000000fdffffff04a8610000000000001600144454c0745b9b4ad594bffa457b6e16ec496b9ecef8110000000000001600149a700a35aa884aa676fc9e72bf647bbabacb16540000000000000000266a2446555a5af9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f900000000000000000d6a0b68656c6c6f20776f726c64000000000001007102000000015be6cbbb8e3c527479563480d6c089c3d71e21c79304d077441196a62dd967220100000000fdffffff02d6e80f2401000000160014d4203170efde86946fe8c6ce43c674b3de4bbef0102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd46600000001011f102700000000000016001478b7ef29aa049a9d85cfe361267eb8cbbd4efbd400010071020000000116cc6551150f39b4a7dfe6cdd19d8d5a00454ccb7323bae503261c61573d1b5d0000000000fdffffff02204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d53a3052a01000000160014a2ed847bc331d9e4457de3266c4bf124cca20eec6800000001011f204e0000000000001600149e2d0ecc398aaefe06537abedcea2d8a2c9d053d01086b02473044022023df679bc2241a1b0e3ba9f1249241d4b24a2f254e58992b239597ec8087c94c0220355b2d62e70985983d39a38e4635a864bb053e8685e06e4179a3dc04f1d8ef9d012103c1e73a0111dd24ab771b1d440de45b69ee7d61c1d7e85a0e3dda90f6f0427ca90000000000"
+   ]
+  },
+  "expected": {
+   "outcomes": [
+    "accepted",
+    "refused",
+    "refused"
+   ]
+  },
+  "comment": "Three BIP 78 proposals on the PSBT of w-build, whose original is that PSBT signed and finalized, as a sender sends it. In each the receiver adds a coin of 20,000 and raises its output by as much, and signs its input. The first changes nothing else. The second names another key in the Fuzz output, and the third adds an OP_RETURN of hello world: both are refused."
+ },
+ {
+  "id": "w-write-relays",
+  "class": "event writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "event": {
+    "kind": 3740,
+    "id": "18a4c8dc1ed077ef3ef8c85db946befe1570da2ff1ebbae4d4e5944a619c7105",
+    "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "created_at": 1793000020,
+    "tags": [
+     [
+      "i",
+      "bitcoin:address:bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080"
+     ],
+     [
+      "k",
+      "bitcoin:address"
+     ],
+     [
+      "alt",
+      "Fuzz address record"
+     ]
+    ],
+    "content": "",
+    "sig": "fc4cd3377486220341d22db5d57d696ead40a66f83ee7f57ffe651c511b5b4036533742b8a886401af36cc0fdefd70a66a8df51b4e5210c8082637df1ad406ce"
+   },
+   "lists": [
+    {
+     "kind": 10002,
+     "id": "6ad2d5f32ce8b318a5f4e90e1b025aa9f7b002f6f1a9cd863a57ac85038ebe15",
+     "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "created_at": 1793000000,
+     "tags": [
+      [
+       "r",
+       "wss://old.example"
+      ]
+     ],
+     "content": "",
+     "sig": "b697363e2d03c278da7ef3c7ace7ab735ea8fc221cdcb6a2446ad28abefc1557e3636f998c8e3f1e81eba53599b417f808ab042ee2574944ef8e51fa9287a1d7"
+    },
+    {
+     "kind": 10002,
+     "id": "585a11c3ec92d985517b792e3efa651839e5aa7ae1c00adc780b8b9798d1ad41",
+     "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "created_at": 1793000010,
+     "tags": [
+      [
+       "r",
+       "wss://one.example"
+      ],
+      [
+       "r",
+       "wss://two.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://three.example",
+       "read"
+      ]
+     ],
+     "content": "",
+     "sig": "73298ff03277091009e99b6d963e7f52cc1072dac8a33b96346f863579e5d8b2c1c0ab39924fe4ceb37e34aa6157a1318f547078b2ec072729a49f33bd4d5089"
+    },
+    {
+     "kind": 10002,
+     "id": "36423469be57e5ea0dd21e3f0919cae9603c568fb49ce51e245050194942b17e",
+     "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+     "created_at": 1793000010,
+     "tags": [
+      [
+       "r",
+       "wss://b.example"
+      ]
+     ],
+     "content": "",
+     "sig": "896e7c9f34703cea2c971e453cb27afbe34d4e3a8a1d2093c4ec5a994f38c8adb46c2d0533354ce0ada3eff0c4a283085f4eb3faeb7687bea6186858cc041304"
+    }
+   ]
+  },
+  "expected": {
+   "includes": [
+    "wss://one.example",
+    "wss://two.example"
+   ]
+  },
+  "comment": "A signs an address record. A's newest kind 10002 names one relay for both, one for write and one for read, so the relays the writer publishes to include the first two, in any order and with any others. A's older list and B's list name none of them."
+ },
+ {
+  "id": "w-write-relays-bound",
+  "class": "event writer",
+  "fuzz": "3.0.0",
+  "input": {
+   "event": {
+    "kind": 3740,
+    "id": "08522a8211c5127d3dea6c5cc7467c3f5e6e4507222bc1a8982d33158ff877a4",
+    "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+    "created_at": 1793000020,
+    "tags": [
+     [
+      "i",
+      "bitcoin:address:bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080"
+     ],
+     [
+      "k",
+      "bitcoin:address"
+     ],
+     [
+      "alt",
+      "Fuzz address record"
+     ]
+    ],
+    "content": "",
+    "sig": "66e79b607546f3925963efc87533a0d59dec71284bde9895c3129e99685de1f0e907e3b8af246398c91c26b5bde294366a1a5d2f89f15ac0a3654199db70b4b3"
+   },
+   "lists": [
+    {
+     "kind": 10002,
+     "id": "b0a7b75db711587950222489a2e72a6ec420c20d3fdfa50eb6be28e0ca00799d",
+     "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+     "created_at": 1793000010,
+     "tags": [
+      [
+       "r",
+       "wss://w01.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w02.example"
+      ],
+      [
+       "r",
+       "wss://w03.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w04.example"
+      ],
+      [
+       "r",
+       "wss://w05.example",
+       "read"
+      ],
+      [
+       "r",
+       "wss://w06.example"
+      ],
+      [
+       "r",
+       "wss://w07.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w08.example"
+      ],
+      [
+       "r",
+       "wss://w09.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w10.example",
+       "read"
+      ],
+      [
+       "r",
+       "wss://w11.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w12.example"
+      ],
+      [
+       "r",
+       "wss://w13.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w14.example"
+      ],
+      [
+       "r",
+       "wss://w15.example",
+       "read"
+      ],
+      [
+       "r",
+       "wss://w16.example"
+      ],
+      [
+       "r",
+       "wss://w17.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w18.example"
+      ],
+      [
+       "r",
+       "wss://w19.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w20.example",
+       "read"
+      ],
+      [
+       "r",
+       "wss://w21.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w22.example"
+      ],
+      [
+       "r",
+       "wss://w23.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w24.example"
+      ],
+      [
+       "r",
+       "wss://w25.example",
+       "read"
+      ],
+      [
+       "r",
+       "wss://w26.example"
+      ],
+      [
+       "r",
+       "wss://w27.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w28.example"
+      ],
+      [
+       "r",
+       "wss://w29.example",
+       "write"
+      ],
+      [
+       "r",
+       "wss://w30.example",
+       "read"
+      ]
+     ],
+     "content": "",
+     "sig": "2897844e30c29b8a12b315597674c6d72db3fda81eae7114da50e21dd293e68791e4f014b3877a9c5be92d8843ae1805a6c1aff49d113e8c362e9a0e48fdc67a"
+    }
+   ]
+  },
+  "expected": {
+   "includes": [
+    "wss://w01.example",
+    "wss://w02.example",
+    "wss://w03.example",
+    "wss://w04.example",
+    "wss://w06.example",
+    "wss://w07.example",
+    "wss://w08.example",
+    "wss://w09.example",
+    "wss://w11.example",
+    "wss://w12.example",
+    "wss://w13.example",
+    "wss://w14.example",
+    "wss://w16.example",
+    "wss://w17.example",
+    "wss://w18.example",
+    "wss://w19.example",
+    "wss://w21.example",
+    "wss://w22.example",
+    "wss://w23.example",
+    "wss://w24.example"
+   ]
+  },
+  "comment": "B signs an address record. B's kind 10002 names thirty relays, every fifth for read only and the others for write or for both, so it names 24 write relays. The relays the writer publishes to include the first 20 of them, in list order, and may or may not include the last four."
+ }
+]

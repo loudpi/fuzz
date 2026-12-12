@@ -1,0 +1,212 @@
+"""The package: loudpi.fuzz, one module of the loudpi namespace, and the Fuzz it speaks.
+
+The distribution loudpi-fuzz installs loudpi/fuzz/ and nothing at loudpi
+itself, so loudpi is a namespace package (PEP 420): another distribution can
+put its own module under loudpi beside this one. Its version is its own, and
+the summary PyPI shows, the README and a table in it say which Fuzz it
+speaks and how many of that Fuzz's test vectors it passes.
+"""
+
+import re
+import subprocess
+import sys
+import tomllib
+import unittest
+from importlib import metadata, resources
+from pathlib import Path
+
+import loudpi
+from loudpi import fuzz
+from loudpi.fuzz import _fuzz as decoder
+from loudpi.fuzz import test_vectors
+
+from .test_test_vectors import VECTORS
+
+ROOT = Path(__file__).resolve().parent.parent
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+# The head of the README's table of the Fuzz each range of the library speaks,
+# with the counts of its test vectors, which tests/test_model.py holds to a sitting.
+TABLE = "| loudpi-fuzz | Fuzz | Passed | Failed | Not asked |"
+
+
+def speaks() -> str:
+    """The line saying which Fuzz the library speaks."""
+    return f"Speaks Fuzz {fuzz.FUZZ_VERSION}"
+
+
+def table_rows() -> list[list[str]]:
+    """The rows of the README's table, each cell stripped of its backquotes."""
+    lines = README.splitlines()
+    rows = []
+    for line in lines[lines.index(TABLE) + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip().strip("`") for cell in line.strip("|").split("|")])
+    return rows
+
+
+# A version in the normal form of PEP 440, with no epoch and no local part: the
+# release, then any pre-release, post-release and development release.
+PEP_440 = re.compile(
+    r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?P<pre>(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?P<dev>\.dev[0-9]+)?"
+)
+
+
+def parts(version: str) -> re.Match[str]:
+    found = PEP_440.fullmatch(version)
+    if found is None:
+        raise ValueError(f"not a version in the normal form of PEP 440: {version}")
+    return found
+
+
+def release(version: str) -> str:
+    """The release version leads to: 0.1.0 for 0.1.0.dev0 and for 0.1.0."""
+    return parts(version)["release"]
+
+
+def is_prerelease(version: str) -> bool:
+    """Whether version is a pre-release or a development release, which pip
+    installs only when asked."""
+    found = parts(version)
+    return found["pre"] is not None or found["dev"] is not None
+
+
+def numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def admits(versions: str, version: str) -> bool:
+    """Whether the range versions, written >=A.B,<C.D as pip reads it, holds version."""
+    low, high = versions.split(",")
+    if not (low.startswith(">=") and high.startswith("<")):
+        raise ValueError(f"not a range of the form >=A.B,<C.D: {versions}")
+    return numbers(low[2:]) <= numbers(version) < numbers(high[1:])
+
+
+class Namespace(unittest.TestCase):
+    def test_loudpi_has_no_init(self) -> None:
+        self.assertTrue((ROOT / "src" / "loudpi" / "fuzz" / "__init__.py").is_file())
+        self.assertFalse((ROOT / "src" / "loudpi" / "__init__.py").exists())
+
+    def test_loudpi_is_imported_as_a_namespace(self) -> None:
+        spec = loudpi.__spec__
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertIsNone(spec.origin)
+        self.assertIsNotNone(spec.submodule_search_locations)
+
+    def test_fuzz_is_the_module_loudpi_fuzz(self) -> None:
+        self.assertEqual(fuzz.__name__, "loudpi.fuzz")
+        self.assertIs(loudpi.fuzz, fuzz)
+
+    def test_the_distribution_ships_loudpi_fuzz(self) -> None:
+        self.assertEqual(PYPROJECT["project"]["name"], "loudpi-fuzz")
+        backend = PYPROJECT["tool"]["uv"]["build-backend"]
+        self.assertEqual(backend["module-name"], "loudpi.fuzz")
+
+    def test_importing_the_package_opens_no_connection(self) -> None:
+        # The package's names load the library and its wheels; an audit hook
+        # refuses any socket, connect or name lookup while it loads.
+        code = (
+            "import sys\n"
+            "def offline(event, args):\n"
+            "    if event in ('socket.__new__', 'socket.connect', 'socket.getaddrinfo'):\n"
+            "        raise RuntimeError(event)\n"
+            "sys.addaudithook(offline)\n"
+            "from loudpi import fuzz\n"
+            "print(fuzz.Client.__name__, fuzz.Esplora.__name__, fuzz.drafts.__name__)"
+        )
+        run = subprocess.run(
+            [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+        )
+        self.assertEqual(run.stdout.split(), ["Client", "Esplora", "loudpi.fuzz.drafts"])
+
+    def test_the_package_says_it_is_typed(self) -> None:
+        # PEP 561: a type checker reads the package's own annotations.
+        self.assertTrue(resources.files(fuzz).joinpath("py.typed").is_file())
+
+    def test_the_library_installs_no_command(self) -> None:
+        # The command line is dropped: a
+        # library, not a tool.
+        self.assertNotIn("scripts", PYPROJECT["project"])
+
+
+class Setup(unittest.TestCase):
+    def test_the_library_has_no_extras(self) -> None:
+        # One install: every dependency is plain.
+        self.assertNotIn("optional-dependencies", PYPROJECT["project"])
+
+    def test_it_stands_on_nostr_sdk_and_bdkpython_with_no_extra(self) -> None:
+        # One install: both wheels are plain
+        # dependencies, from the versions tested to the next
+        # that may break them: nostr-sdk is before 1.0, so a
+        # minor may break it.
+        wanted = ["bdkpython>=3.2.0,<4", "nostr-sdk>=0.45.2,<0.46"]
+        self.assertEqual(sorted(PYPROJECT["project"]["dependencies"]), wanted)
+        found = metadata.requires("loudpi-fuzz") or []
+        for requirement in wanted:
+            self.assertIn(requirement, [line.replace(" ", "") for line in found])
+
+    def test_uv_and_mypy_use_the_oldest_python_it_supports(self) -> None:
+        # Code that passes on the oldest Python requires-python admits may use
+        # nothing newer, so uv (through .python-version), mypy and ruff all
+        # take that Python, whatever newer one the machine holds.
+        pinned = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        self.assertEqual(PYPROJECT["project"]["requires-python"], f">={pinned}")
+        self.assertEqual(PYPROJECT["tool"]["mypy"]["python_version"], pinned)
+        target = "py" + pinned.replace(".", "")
+        self.assertEqual(PYPROJECT["tool"]["ruff"]["target-version"], target)
+
+
+class Version(unittest.TestCase):
+    """The library numbers its own API; the Fuzz it speaks is data beside it."""
+
+    def test_the_installed_version_is_the_one_in_pyproject(self) -> None:
+        # A stale install would answer these tests for another version.
+        self.assertEqual(metadata.version("loudpi-fuzz"), PYPROJECT["project"]["version"])
+
+    def test_a_final_version_waits_for_the_exam_of_its_fuzz(self) -> None:
+        # A final version promises the Fuzz FUZZ_VERSION names, so it waits until
+        # the pinned test vectors are that Fuzz's. Until then the version is a development
+        # release of the one it leads to.
+        version = metadata.version("loudpi-fuzz")
+        pinned = test_vectors.load(VECTORS).version
+        self.assertTrue(
+            is_prerelease(version) or pinned == f"Fuzz {fuzz.FUZZ_VERSION}",
+            f"{version} is a final version, but the pinned test vectors are {pinned!r}",
+        )
+
+    def test_the_decoder_follows_the_fuzz_the_package_speaks(self) -> None:
+        # _fuzz.py writes the version of the text its decoder follows, and
+        # tests/test_fuzz.py checks it is 3.0.0. Until _fuzz.py leaves the
+        # package, the two must name the same Fuzz.
+        self.assertEqual(decoder.VERSION, fuzz.FUZZ_VERSION)
+
+    def test_the_summary_says_which_fuzz_it_speaks(self) -> None:
+        self.assertEqual(PYPROJECT["project"]["description"], speaks())
+
+    def test_the_metadata_links_the_fuzz_it_speaks(self) -> None:
+        # PyPI lists a link labelled with the Fuzz the library speaks, and no
+        # link labelled with another Fuzz.
+        urls = metadata.metadata("loudpi-fuzz").get_all("Project-URL") or []
+        labels = [url.split(",")[0] for url in urls if url.startswith("Fuzz ")]
+        self.assertEqual(labels, [f"Fuzz {fuzz.FUZZ_VERSION}"])
+
+    def test_the_readme_says_it_under_its_name(self) -> None:
+        # The repo standard opens a README with a GIF of the name, then the
+        # `# name` heading and the thesis, so the line is the one under the
+        # first heading, whatever stands above it and whatever the name.
+        lines = [line for line in README.splitlines() if line]
+        heading = next(i for i, line in enumerate(lines) if line.startswith("# "))
+        self.assertEqual(lines[heading + 1], speaks())
+
+    def test_the_readme_table_maps_this_version_to_its_fuzz(self) -> None:
+        # A development release speaks the Fuzz of the release it leads to.
+        version = release(PYPROJECT["project"]["version"])
+        spoken = [row[1] for row in table_rows() if admits(row[0], version)]
+        self.assertEqual(spoken, [fuzz.FUZZ_VERSION])
+
+
+if __name__ == "__main__":
+    unittest.main()

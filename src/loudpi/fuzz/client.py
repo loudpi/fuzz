@@ -1,0 +1,502 @@
+"""fuzz.Client: the object through which a Fuzz client talks to the relays
+and the chain server. It holds what a program decides
+once, its Bitcoin network, its servers and its relays, and checks it when
+made; it keeps no key, no loop and no connection between calls.
+
+- chain is the Bitcoin network read, by Bitcoin Core's name. Mainnet is read
+  only with live=True, and live=True is for mainnet alone, so a test setup
+  never reaches mainnet by a mistyped setting. live and loopback are True or
+  False, never a setting read as text, since "false", "0" and "no" are all
+  true.
+- chain_server is a ChainSource, fuzz.Esplora(url) in v1. Its
+  genesis is checked against GENESIS[chain] before the client's first chain
+  call, and a server of another chain is refused (the server is
+  trusted for the rest).
+- read_relays and write_relays are lists of ws or wss URLs with no
+  credentials, each named once. relays is the relay adapter, NostrRelays by
+  default, whose host guard admits loopback relays only with loopback=True,
+  on any chain.
+- user_agent names the program in the requests the client's HTTP adapters
+  make, loudpi-fuzz and its version by default.
+
+Every method is sync; one that reaches nostr-sdk runs a loop of its own for
+the call. timeout is the seconds the whole call may take.
+"""
+
+import base64
+import hashlib
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+import bdkpython
+
+from . import _fuzz as fuzz
+from . import wire
+from .adapters import USER_AGENT
+from .adapters.blossom import BlossomServers
+from .adapters.esplora import Esplora
+from .adapters.relays import NostrRelays
+from .drafts import Draft
+from .events.nip01 import problem
+from .model import terms
+from .model.events import (
+    DELETION_REQUEST,
+    AddressRecord,
+    NostrSet,
+    SignedEvent,
+    event,
+    held,
+)
+from .model.values import (
+    BitcoinAddress,
+    BitcoinNetwork,
+    BlockHash,
+    Coordinate,
+    FileHash,
+    FuzzError,
+    Key,
+    RefusedError,
+    Seconds,
+    Txid,
+    address_text,
+    bitcoin_network,
+    coordinate,
+    is_the_file,
+    key,
+    parts_of,
+    script_type,
+)
+from .model.view import View, view
+from .network import GENESIS, relay_url
+from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, Relays, Signer
+
+# The i tag value that names a Bitcoin address (Fuzz Publishing, One Bitcoin Address Per Key).
+ADDRESS_TAG = "bitcoin:address:"
+
+
+@dataclass(frozen=True, slots=True)
+class Missed:
+    """What a read did not get in time: the chain server's genesis, tip or a
+    block's status; relays; the history of Bitcoin addresses; transactions a
+    patron proof names; and set items not followed."""
+
+    chain_server: bool = False
+    relays: tuple[str, ...] = ()
+    addresses: tuple[BitcoinAddress, ...] = ()
+    txids: tuple[Txid, ...] = ()
+    coordinates: tuple[Coordinate, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """What one read saw, as a View for the client's chain, and what it missed."""
+
+    view: View
+    missed: Missed
+
+
+def relay_list(given: object, name: str) -> tuple[str, ...]:
+    """The relays of a setting, each a ws or wss URL with no credentials, named
+    once; RefusedError otherwise. A string is refused, so one URL given as text
+    is never read letter by letter."""
+    if isinstance(given, str) or not isinstance(given, Sequence):
+        raise RefusedError(f"{name} is not a list of relay URLs")
+    seen: dict[str, int] = {}
+    for index, url in enumerate(given):
+        found = relay_url(url)
+        if found is None or url != url.strip():
+            raise RefusedError(f"{name}[{index}] is not a ws or wss relay URL with no credentials")
+        if found in seen:
+            raise RefusedError(f"{name}[{index}] is {name}[{seen[found]}] again")
+        seen[found] = index
+    return tuple(given)
+
+
+class Client:
+    """A Fuzz client's link to the relays and the chain server."""
+
+    def __init__(
+        self,
+        *,
+        chain: str,
+        chain_server: ChainSource,
+        read_relays: Sequence[str] = (),
+        write_relays: Sequence[str] = (),
+        live: bool = False,
+        loopback: bool = False,
+        user_agent: str = USER_AGENT,
+        relays: Relays | None = None,
+        blossom_servers: Sequence[str] = (),
+        blobs: BlobStore | None = None,
+    ) -> None:
+        self.chain: BitcoinNetwork = bitcoin_network(chain)
+        # By type, not by truth: a setting read as text, "false" or "0", is true.
+        for name, flag in (("live", live), ("loopback", loopback)):
+            if type(flag) is not bool:
+                raise RefusedError(f"{name} is not True or False")
+        if self.chain == "main" and not live:
+            raise RefusedError("mainnet is read only with live=True")
+        if live and self.chain != "main":
+            raise RefusedError(f"live=True is for mainnet alone, not {self.chain}")
+        self.live = live
+        self.loopback = loopback
+        # An Esplora given no User-Agent sends the client's.
+        if isinstance(chain_server, Esplora):
+            chain_server = chain_server.named(user_agent)
+        self.chain_server = chain_server
+        self.read_relays = relay_list(read_relays, "read_relays")
+        self.write_relays = relay_list(write_relays, "write_relays")
+        self.user_agent = user_agent
+        self.relays: Relays = relays if relays is not None else NostrRelays(loopback=loopback)
+        if isinstance(blossom_servers, str) or not isinstance(blossom_servers, Sequence):
+            raise RefusedError("blossom_servers is not a list of server URLs")
+        self.blossom_servers = tuple(blossom_servers)
+        self.blobs: BlobStore = (
+            blobs if blobs is not None else BlossomServers(loopback=loopback, user_agent=user_agent)
+        )
+
+    @property
+    def blossom(self) -> Blossom:
+        """The client's Blossom servers: upload, download and delete a file."""
+        return Blossom(self)
+
+    def check_genesis(self, timeout: float) -> None:
+        """RefusedError unless the chain server's first block is GENESIS[chain];
+        FuzzError when it cannot be read."""
+        found = self.chain_server.genesis(timeout)
+        if found != GENESIS[self.chain]:
+            raise RefusedError(f"the chain server serves another chain than {self.chain}")
+
+    def read(
+        self,
+        *,
+        publishers: Iterable[str] = (),
+        patrons: Iterable[str] = (),
+        sets: Iterable[str] = (),
+        kept: Iterable[Mapping[str, object]] = (),
+        timeout: float = 8.0,
+    ) -> Reading:
+        """What the relays and the chain server hold of the publishers, the
+        patrons and the sets named, as a View for the client's chain, with
+        kept, the copies the caller keeps, merged in. RefusedError when the
+        chain server serves another chain."""
+        named = {"publishers": publishers, "patrons": patrons, "sets": sets}
+        for name, given in named.items():
+            if isinstance(given, str):
+                raise RefusedError(f"{name} is a list, not one string")
+        return _Read(self, timeout).run(
+            [key(text) for text in publishers],
+            [key(text) for text in patrons],
+            [coordinate(text) for text in sets],
+            list(kept),
+        )
+
+    def send(
+        self, signed: Mapping[str, object], *, named: Sequence[str] = (), timeout: float = 8.0
+    ) -> tuple[Outcome, ...]:
+        """Send a signed event to the write relays and to the relays named,
+        never to a relay the event names; one Outcome per relay. RefusedError
+        for an event whose id or signature does not hold, or of a kind Fuzz
+        reads that Fuzz would not read (an address record whose signature
+        names another key, a patron proof without one d tag)."""
+        why = problem(dict(signed))
+        if why is not None:
+            raise RefusedError(f"the event does not hold: {why}")
+        event(signed, self.chain)
+        targets = list(dict.fromkeys([*self.write_relays, *relay_list(named, "named")]))
+        return self.relays.send(signed, targets, timeout=timeout)
+
+    def publish(
+        self,
+        draft: Draft,
+        signer: Signer,
+        *,
+        created_at: int | None = None,
+        named: Sequence[str] = (),
+        timeout: float = 8.0,
+    ) -> tuple[Outcome, ...]:
+        """Sign a draft with signer, which the client does not keep, and send
+        it as send() does: draft.unsigned(signer.key, created_at), now unless
+        given, then signer.sign, then send."""
+        at = Seconds(int(time.time()) if created_at is None else created_at)
+        return self.send(signer.sign(draft.unsigned(signer.key, at)), named=named, timeout=timeout)
+
+    def broadcast(self, signed: bytes, *, timeout: float = 8.0) -> Txid:
+        """Send a transaction the caller's own Wallet signed, given as a
+        finalized PSBT or as raw bytes, through the chain server; its txid.
+        A PSBT is extracted through bdkpython's Psbt.extract_tx, which checks
+        its fee rate. The chain server's genesis is checked
+        first. Mainnet takes live=True, which the client already holds."""
+        raw = extracted(signed)
+        wire.read(raw)
+        until = time.monotonic() + timeout
+        self.check_genesis(left(until))
+        return self.chain_server.broadcast(raw, left(until), live=self.live)
+
+
+@dataclass(frozen=True, slots=True)
+class Uploaded:
+    """A file uploaded: its hash, and what each Blossom server made of it."""
+
+    file: FileHash
+    outcomes: tuple[Outcome, ...]
+
+
+class NoFileError(FuzzError):
+    """No server asked gave the bytes of the file named."""
+
+
+class Blossom:
+    """client.blossom: the client's Blossom servers, through its BlobStore.
+    A Signer signs each upload's and delete's authorization, and the client
+    keeps none."""
+
+    def __init__(self, client: Client) -> None:
+        self.client = client
+
+    def upload(self, data: bytes, signer: Signer, *, timeout: float = 30.0) -> Uploaded:
+        """Upload data to each of the client's Blossom servers."""
+        file = FileHash(hashlib.sha256(data).hexdigest())
+        servers = self.client.blossom_servers
+        outcomes = self.client.blobs.upload(data, servers, signer, timeout=timeout)
+        return Uploaded(file, outcomes)
+
+    def download(
+        self, file: FileHash, *, servers: Sequence[str] = (), timeout: float = 30.0
+    ) -> bytes:
+        """The bytes of file from the servers named, or the client's own,
+        checked against its hash: bytes that are not the file are never
+        returned. NoFileError when no server gives them."""
+        asked = servers or self.client.blossom_servers
+        found = self.client.blobs.download(file, asked, timeout=timeout)
+        if found is None or not is_the_file(found, file):
+            raise NoFileError(f"no Blossom server asked gave the file {file}")
+        return found
+
+    def delete(
+        self, file: FileHash, signer: Signer, *, timeout: float = 8.0
+    ) -> tuple[Outcome, ...]:
+        """Delete file from each of the client's Blossom servers."""
+        servers = self.client.blossom_servers
+        return self.client.blobs.delete(file, servers, signer, timeout=timeout)
+
+
+PSBT_MAGIC = b"psbt\xff"
+
+
+def extracted(signed: bytes) -> bytes:
+    """The raw transaction of a finalized PSBT, or signed itself when it is
+    raw; RefusedError for a PSBT that does not extract, or one with an input
+    that holds neither a scriptSig nor a witness: it is not signed."""
+    if not signed.startswith(PSBT_MAGIC):
+        return signed
+    try:
+        transaction = bdkpython.Psbt(base64.b64encode(signed).decode()).extract_tx()
+    except (bdkpython.PsbtParseError, bdkpython.ExtractTxError) as error:
+        raise RefusedError(f"the PSBT does not extract: {type(error).__name__}") from None
+    for spent in transaction.input():
+        if not spent.witness and not bytes(spent.script_sig.to_bytes()):
+            raise RefusedError("the PSBT has an input that is not signed and finalized")
+    return bytes(transaction.serialize())
+
+
+def left(until: float) -> float:
+    return max(0.0, until - time.monotonic())
+
+
+class _Read:
+    """The steps of one Client.read, within its timeout."""
+
+    def __init__(self, client: Client, timeout: float) -> None:
+        self.client = client
+        self.until = time.monotonic() + timeout
+        self.raws: list[Mapping[str, object]] = []
+        self.missed_relays: list[str] = []
+
+    def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
+        """Read filters from the read relays and the outbox's write relays."""
+        if not filters or left(self.until) <= 0:
+            return
+        answer = self.client.relays.query(
+            filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
+        )
+        self.raws += answer.events
+        self.missed_relays += answer.missed
+
+    def signed(self) -> list[SignedEvent]:
+        found = (held(raw, self.client.chain) for raw in self.raws)
+        return [e for e in found if e is not None]
+
+    def run(
+        self,
+        publishers: list[Key],
+        patrons: list[Key],
+        sets: list[Coordinate],
+        kept: list[Mapping[str, object]],
+    ) -> Reading:
+        chain = self.client.chain
+        # Step 2: the publishers' and patrons' events, and each set asked.
+        filters = []
+        if publishers:
+            kinds = (fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, DELETION_REQUEST)
+            filters.append(Filter(kinds=kinds, authors=tuple(publishers)))
+        if patrons:
+            filters.append(Filter(kinds=(fuzz.PATRON_PROOF_KIND,), authors=tuple(patrons)))
+        filters += set_filters(sets)
+        owners = [parts_of(at)[1] for at in sets]
+        self.query(filters, list(dict.fromkeys([*publishers, *patrons, *owners])))
+        # Step 3: every record naming a publisher's Bitcoin address (Fuzz
+        # Publishing, One Bitcoin Address Per Key), then each set's items, a
+        # level at a time (Fuzz Publishing, Publication List).
+        named = {
+            r.bitcoin_address
+            for r in self.signed()
+            if isinstance(r, AddressRecord) and r.key in publishers
+        }
+        self.query(records_naming(named, chain))
+        unfollowed = self.follow_sets(sets)
+        # Step 4: the chain.
+        missed_chain = False
+        transactions: dict[Txid, ChainTx] = {}
+        missed_addresses: list[BitcoinAddress] = []
+        missed_txids: list[Txid] = []
+        tip: BlockHash | None = None
+        try:
+            self.client.check_genesis(left(self.until))
+            tip = self.client.chain_server.tip(left(self.until))
+        except RefusedError:
+            raise
+        except FuzzError, OSError:
+            missed_chain = True
+        seen = self.view(transactions.values(), None)
+        if tip is not None:
+            for key in publishers:
+                address = terms.bitcoin_address_of(seen, key)
+                if address is None:
+                    continue
+                try:
+                    history = self.client.chain_server.history(address, tip, left(self.until))
+                except FuzzError, OSError:
+                    missed_addresses.append(address)
+                    continue
+                if not history.complete:
+                    missed_addresses.append(address)
+                for found in history.transactions:
+                    transactions[found.transaction.txid] = found
+            for proof in seen.patron_proofs:
+                if proof.key not in patrons or proof.txid in transactions:
+                    continue
+                try:
+                    found_tx = self.client.chain_server.transaction(proof.txid, left(self.until))
+                except FuzzError, OSError:
+                    missed_txids.append(proof.txid)
+                    continue
+                if found_tx is not None:
+                    transactions[proof.txid] = found_tx
+        # Step 5: the records naming each Bitcoin address a patron's
+        # transactions pay, and those keys' publications and withdrawals.
+        paid = {
+            BitcoinAddress(output.script)
+            for tx in transactions.values()
+            for output in tx.transaction.outputs
+            if script_type(BitcoinAddress(output.script)) is not None
+        } - named
+        before = {id(raw) for raw in self.raws}
+        self.query(records_naming(paid, chain))
+        keys = {
+            r.key
+            for raw in self.raws
+            if id(raw) not in before and isinstance(r := held(raw, chain), AddressRecord)
+        }
+        if keys:
+            published = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
+            self.query([Filter(kinds=published, authors=tuple(sorted(keys)))])
+        # Steps 6 and 7: the kept copies, then the View, with the blocks on
+        # the best chain confirming.
+        self.raws += kept
+        confirmed: set[Txid] | None = set()
+        if tip is None:
+            confirmed = None
+        else:
+            statuses: dict[BlockHash, bool] = {}
+            for found in transactions.values():
+                block = found.block
+                if block is None or block in statuses:
+                    continue
+                try:
+                    statuses[block] = self.client.chain_server.in_best_chain(
+                        block, left(self.until)
+                    )
+                except FuzzError, OSError:
+                    confirmed = None
+                    missed_chain = True
+                    break
+            if confirmed is not None:
+                confirmed = {
+                    txid
+                    for txid, found in transactions.items()
+                    if found.block is not None and statuses.get(found.block, False)
+                }
+        missed = Missed(
+            chain_server=missed_chain,
+            relays=tuple(dict.fromkeys(self.missed_relays)),
+            addresses=tuple(missed_addresses),
+            txids=tuple(missed_txids),
+            coordinates=tuple(unfollowed),
+        )
+        return Reading(self.view(transactions.values(), confirmed), missed)
+
+    def view(self, found: Iterable[ChainTx], confirmed: set[Txid] | None) -> View:
+        unique: dict[str, SignedEvent] = {}
+        for signed in self.signed():
+            unique.setdefault(signed.id, signed)
+        transactions = [tx.transaction for tx in found]
+        return view(self.client.chain, unique.values(), transactions, confirmed)
+
+    def follow_sets(self, sets: list[Coordinate]) -> list[Coordinate]:
+        """Read each set's items a level at a time, skipping coordinates
+        already read (Fuzz Publishing, Publication List); the coordinates left unread in time."""
+        read = set(sets)
+        while True:
+            items = [
+                item
+                for found in self.signed()
+                if isinstance(found, NostrSet)
+                for item in found.items
+                if item not in read
+            ]
+            wanted = list(dict.fromkeys(items))
+            if not wanted:
+                return []
+            if left(self.until) <= 0:
+                return wanted
+            read.update(wanted)
+            self.query(item_filters(wanted))
+
+
+def set_filters(sets: Iterable[Coordinate]) -> list[Filter]:
+    """For each set coordinate, the set and its key's deletion requests naming it."""
+    found = []
+    for at in sets:
+        kind, key, d = parts_of(at)
+        found.append(Filter(kinds=(kind,), authors=(key,), tags=(("d", (d,)),)))
+        found.append(Filter(kinds=(DELETION_REQUEST,), authors=(key,), tags=(("a", (at,)),)))
+    return found
+
+
+def item_filters(items: Iterable[Coordinate]) -> list[Filter]:
+    """The filter of each coordinate, by kind, author and d."""
+    return [
+        Filter(kinds=(kind,), authors=(key,), tags=(("d", (d,)),))
+        for kind, key, d in (parts_of(at) for at in items)
+    ]
+
+
+def records_naming(addresses: Iterable[BitcoinAddress], chain: BitcoinNetwork) -> list[Filter]:
+    """The filter of every address record whose i tag names one of addresses,
+    bech32 in lower case (Fuzz Publishing, One Bitcoin Address Per Key)."""
+    texts = sorted(ADDRESS_TAG + address_text(a, chain) for a in addresses)
+    if not texts:
+        return []
+    return [Filter(kinds=(fuzz.ADDRESS_KIND,), tags=(("i", tuple(texts)),))]

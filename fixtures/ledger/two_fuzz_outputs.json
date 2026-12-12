@@ -1,0 +1,64 @@
+{
+ "description": "Two Fuzz outputs void the attribution. The publisher is still paid 5000 sats.",
+ "network": "regtest",
+ "address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+ "txs": [
+  {
+   "txid": "c518c01369b2acf95e4d28f0c7b7e0f165ed449d6415b4e03c834c21f15d6306",
+   "version": 2,
+   "locktime": 0,
+   "vin": [
+    {
+     "txid": "c5d2295c6eee0f9b898b6035669505b63d3e3412870ba912a21aa4e475f55d74",
+     "vout": 0,
+     "prevout": {
+      "scriptpubkey": "0014bf75b675dda4853ef292bbc4c5fe4cf732c4329b",
+      "scriptpubkey_type": "v0_p2wpkh",
+      "scriptpubkey_address": "bcrt1qha6mvawa5jznau5jh0zvtljv7uevgv5mgadtp4",
+      "value": 5000000000
+     },
+     "scriptsig": "",
+     "witness": [
+      "304402202d2ed2c0976c48a0fc9739bb180b422d3b5d80ac71fee56e147abdeea53667eb02206f920f792c84d3c44ba1071bcdd6c00172d63a4c449818aa0d38478c5b7000f901",
+      "036b7a6f5d165903d52acbe1383b6e0673e7a31df63d0423a3b5968a03ed6c4f6e"
+     ],
+     "is_coinbase": false,
+     "sequence": 4294967293
+    }
+   ],
+   "vout": [
+    {
+     "scriptpubkey": "6a2446555a5a79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014d32998822148d16dfa09b25e276e8addf5fb8936",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkfxzfng",
+     "value": 5000
+    },
+    {
+     "scriptpubkey": "6a2446555a5ac6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+     "scriptpubkey_type": "op_return",
+     "value": 0
+    },
+    {
+     "scriptpubkey": "0014f7e30fe1d8a670d3b08ea1a6db937ed9feaff721",
+     "scriptpubkey_type": "v0_p2wpkh",
+     "scriptpubkey_address": "bcrt1q7l3slcwc5ecd8vyw5xndhym7m8l2laept4efa2",
+     "value": 4999994530
+    }
+   ],
+   "size": 316,
+   "weight": 937,
+   "fee": 470,
+   "status": {
+    "confirmed": true,
+    "block_height": 104,
+    "block_hash": "0b1410f1f33800146b183f1ab80cccb91d48764d7347d2aaf791b2ef0f2f33ac",
+    "block_time": 1791939155
+   }
+  }
+ ]
+}

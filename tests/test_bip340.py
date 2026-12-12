@@ -1,0 +1,189 @@
+"""BIP-340 verification against the official vectors and events signed by nak.
+
+fixtures/bip340/vectors.csv is bip-0340/test-vectors.csv from bitcoin/bips commit
+f98774a68c23269d9bfa78c8d9c4671ebf4ceb69, BSD-2-Clause, with the secret key and
+aux_rand columns removed. fixtures/bip340/nak_events.jsonl holds events signed by
+nak 0.21.2 with a throwaway key that was never written down.
+"""
+
+import csv
+import hashlib
+import json
+import time
+import unittest
+from pathlib import Path
+
+from loudpi.fuzz import bip340
+from loudpi.fuzz.events.nip01 import JsonObject
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "bip340"
+
+
+def vectors() -> list[JsonObject]:
+    with open(FIXTURES / "vectors.csv", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def events() -> list[JsonObject]:
+    lines = (FIXTURES / "nak_events.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines if line]
+
+
+def verify(row: JsonObject) -> bool:
+    return bip340.schnorr_verify(
+        bytes.fromhex(row["message"]),
+        bytes.fromhex(row["public key"]),
+        bytes.fromhex(row["signature"]),
+    )
+
+
+def flip(hex_string: str, index: int) -> str:
+    """hex_string with the low bit of one byte flipped."""
+    data = bytearray(bytes.fromhex(hex_string))
+    data[index] ^= 1
+    return data.hex()
+
+
+class Vectors(unittest.TestCase):
+    def test_fixture_holds_19_vectors_and_no_secret(self) -> None:
+        rows = vectors()
+        self.assertEqual(len(rows), 19)
+        self.assertEqual(
+            list(rows[0]),
+            ["index", "public key", "message", "signature", "verification result", "comment"],
+        )
+
+    def test_every_vector(self) -> None:
+        for row in vectors():
+            with self.subTest(index=row["index"], comment=row["comment"]):
+                self.assertEqual(verify(row), row["verification result"] == "TRUE")
+
+    def test_one_verify_takes_under_20_ms_of_cpu(self) -> None:
+        # CPU time, not wall time, which a busy machine slows.
+        row = vectors()[1]
+        times = []
+        for _ in range(10):
+            start = time.process_time()
+            self.assertTrue(verify(row))
+            times.append(time.process_time() - start)
+        self.assertLess(sorted(times)[len(times) // 2], 0.020)
+
+
+class Events(unittest.TestCase):
+    def test_nak_signatures_verify(self) -> None:
+        for event in events():
+            with self.subTest(kind=event["kind"]):
+                ok = bip340.schnorr_verify(
+                    bytes.fromhex(event["id"]),
+                    bytes.fromhex(event["pubkey"]),
+                    bytes.fromhex(event["sig"]),
+                )
+                self.assertTrue(ok)
+
+    def test_a_changed_id_fails(self) -> None:
+        event = events()[0]
+        ok = bip340.schnorr_verify(
+            bytes.fromhex(flip(event["id"], 0)),
+            bytes.fromhex(event["pubkey"]),
+            bytes.fromhex(event["sig"]),
+        )
+        self.assertFalse(ok)
+
+    def test_a_changed_signature_fails(self) -> None:
+        event = events()[0]
+        for index in (0, 63):
+            with self.subTest(byte=index):
+                ok = bip340.schnorr_verify(
+                    bytes.fromhex(event["id"]),
+                    bytes.fromhex(event["pubkey"]),
+                    bytes.fromhex(flip(event["sig"], index)),
+                )
+                self.assertFalse(ok)
+
+    def test_another_key_fails(self) -> None:
+        first, second = events()[0], vectors()[1]
+        ok = bip340.schnorr_verify(
+            bytes.fromhex(first["id"]),
+            bytes.fromhex(second["public key"]),
+            bytes.fromhex(first["sig"]),
+        )
+        self.assertFalse(ok)
+
+
+class Sizes(unittest.TestCase):
+    def test_rejects_a_short_key(self) -> None:
+        row = vectors()[1]
+        with self.assertRaises(ValueError):
+            bip340.schnorr_verify(
+                bytes.fromhex(row["message"]),
+                bytes.fromhex(row["public key"])[:31],
+                bytes.fromhex(row["signature"]),
+            )
+
+    def test_rejects_a_short_signature(self) -> None:
+        row = vectors()[1]
+        with self.assertRaises(ValueError):
+            bip340.schnorr_verify(
+                bytes.fromhex(row["message"]),
+                bytes.fromhex(row["public key"]),
+                bytes.fromhex(row["signature"])[:63],
+            )
+
+
+class Curve(unittest.TestCase):
+    def test_lift_x_of_the_generator(self) -> None:
+        self.assertEqual(bip340.lift_x(bip340.G[0]), bip340.G)
+
+    def test_lift_x_returns_the_even_y(self) -> None:
+        for row in vectors()[:4]:
+            point = bip340.lift_x(int(row["public key"], 16))
+            assert point is not None
+            self.assertEqual(point[1] % 2, 0)
+
+    def test_lift_x_rejects_off_curve_and_out_of_field(self) -> None:
+        self.assertIsNone(bip340.lift_x(int(vectors()[5]["public key"], 16)))
+        self.assertIsNone(bip340.lift_x(bip340.p))
+        self.assertIsNone(bip340.lift_x(int(vectors()[14]["public key"], 16)))
+
+    def test_point_mul_matches_point_add(self) -> None:
+        double = bip340.point_add(bip340.G, bip340.G)
+        triple = bip340.point_add(double, bip340.G)
+        self.assertEqual(bip340.point_mul(bip340.G, 2), double)
+        self.assertEqual(bip340.point_mul(bip340.G, 3), triple)
+
+    def test_order_times_g_is_infinity(self) -> None:
+        self.assertIsNone(bip340.point_mul(bip340.G, bip340.n))
+        self.assertEqual(bip340.point_mul(bip340.G, bip340.n + 1), bip340.G)
+
+    def test_point_plus_its_negation_is_infinity(self) -> None:
+        negation = (bip340.G[0], bip340.p - bip340.G[1])
+        self.assertIsNone(bip340.point_add(bip340.G, negation))
+
+    def test_tagged_hash(self) -> None:
+        # sha256 of the tag hash twice, then the message
+        tag = hashlib.sha256(b"BIP0340/challenge").digest()
+        expected = hashlib.sha256(tag + tag + b"msg").digest()
+        self.assertEqual(bip340.tagged_hash("BIP0340/challenge", b"msg"), expected)
+
+
+class NoSigning(unittest.TestCase):
+    """loudpi-fuzz holds no keys: the module keeps only verification."""
+
+    def test_no_sign_or_key_generation(self) -> None:
+        self.assertFalse(hasattr(bip340, "schnorr_sign"))
+        self.assertFalse(hasattr(bip340, "pubkey_gen"))
+
+    def test_no_name_mentions_a_secret(self) -> None:
+        names = [n for n in dir(bip340) if not n.startswith("__")]
+        for word in ("sign", "seckey", "secret", "nonce", "aux"):
+            self.assertEqual([n for n in names if word in n.lower()], [], word)
+
+    def test_header_names_the_commit_and_license(self) -> None:
+        doc = bip340.__doc__ or ""
+        self.assertIn("bitcoin/bips", doc)
+        self.assertIn("f98774a68c23269d9bfa78c8d9c4671ebf4ceb69", doc)
+        self.assertIn("BSD-2-Clause", doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

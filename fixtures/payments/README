@@ -1,0 +1,24 @@
+Payment fixtures for tests/test_psbt.py, recorded once on regtest on
+2026-12-02 and never recorded again. The version of Bitcoin Core used is not
+known. The Esplora bodies came from a small adapter that serves Esplora's
+routes from the regtest bitcoind's RPC, not from Esplora itself.
+
+index.json
+    The three spenders, a P2WPKH, a P2TR and a P2SH-P2WPKH address of one
+    Bitcoin Core wallet, each with the public key it signs with (the
+    internal key for P2TR); the two addresses A and B the payment pays,
+    10,000 and 5,000 sats; and the patron key its Fuzz output names.
+
+esplora/utxo-<spender>.json
+    The /address/:a/utxo body for each spender, as served. Each coin is
+    confirmed at height 106.
+
+esplora/tx-<txid>.txt
+    The /tx/:txid/hex body for each of those coins.
+
+psbt.json
+    For each spender: the PSBT psbt.build() wrote from its coins at 2
+    sat/vB with a cap of 100, its fee and estimated vsize, and what Bitcoin
+    Core said of it: decodepsbt, analyzepsbt, whether walletprocesspsbt
+    signed it complete, testmempoolaccept of the signed transaction, and
+    that transaction's vsize.

@@ -1,0 +1,76 @@
+[project]
+name = "loudpi-fuzz"
+# The library's own MAJOR.MINOR.PATCH, from 0.1.0. The Fuzz it speaks is
+# FUZZ_VERSION in the package; a new Fuzz major always brings a new major here.
+# A development release until its first release: the pinned test vectors
+# are "Fuzz 3.0.0", so tests/test_package.py lets a final version pass.
+version = "0.1.0.dev0"
+# The summary PyPI shows: the Fuzz the library speaks, fuzz.FUZZ_VERSION. How
+# many test vectors of that Fuzz it passes is in the README's table and the
+# release notes, not here.
+description = "Speaks Fuzz 3.0.0"
+readme = "README.md"
+authors = [
+    { name = "cassius66" }
+]
+requires-python = ">=3.14"
+license = "Unlicense"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+# One install, no extras: the library stands on
+# nostr-sdk and bdkpython, from the versions checked to the next that may
+# break them.
+dependencies = [
+    "bdkpython>=3.2.0,<4",
+    "nostr-sdk>=0.45.2,<0.46",
+]
+
+[project.urls]
+# The text of the Fuzz the library speaks, labelled with FUZZ_VERSION, so the
+# link PyPI lists says which Fuzz too.
+"Fuzz 3.0.0" = "https://cassius66.com/posts/fuzz/"
+# The library's own repository.
+Source = "https://github.com/loudpi/fuzz"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "ruff>=0.17.0",
+]
+
+[build-system]
+# As `uv init --lib` writes it under uv 0.13.1.
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# loudpi is a namespace package (PEP 420): the wheel holds loudpi/fuzz/ and
+# no loudpi/__init__.py, so other distributions can add modules under loudpi.
+module-name = "loudpi.fuzz"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = [".", "src"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B"]
+
+# Strict type checking of every file, the tests among them.
+[tool.mypy]
+files = ["src", "tests", "itests"]
+mypy_path = ["src"]
+# The oldest Python requires-python admits, as .python-version pins it for uv,
+# so mypy flags anything newer whatever Python runs it.
+python_version = "3.14"
+# src/loudpi has no __init__.py, so mypy names each module from mypy_path:
+# src/loudpi/fuzz/test_vectors.py is loudpi.fuzz.test_vectors, not fuzz.test_vectors.
+explicit_package_bases = true
+strict = true
+follow_imports = "silent"
+
+# nostr-sdk and bdkpython ship no py.typed, but their generated bindings are
+# annotated: mypy reads those annotations instead of taking every name as
+# Any. follow_imports = "silent" keeps their own errors out of the report.
+[[tool.mypy.overrides]]
+module = ["nostr_sdk", "nostr_sdk.*", "bdkpython", "bdkpython.*"]
+follow_untyped_imports = true

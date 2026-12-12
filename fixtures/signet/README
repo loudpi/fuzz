@@ -1,0 +1,107 @@
+Signet fixtures, recorded once from public Esplora and never refetched.
+The files are the response bodies as served, unchanged. The first two date
+from 2026-10-12; the bodies of the other Esplora routes the client reads
+from 2026-10-13.
+
+address_txs_chain.json
+    The confirmed history page of signet address
+    tb1qcdgmq9fs3lzukvref3z7v0qd2tpu5l9xat8xxm. It holds one transaction,
+    c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346, at
+    height 326091. Output 0 is an OP_RETURN with a 63 byte push that is not
+    a Fuzz script. Output 1 pays the address.
+
+block_height_0.txt
+    The signet genesis block hash.
+
+Commands, run from this folder:
+
+    curl -sSf -o address_txs_chain.json https://mempool.space/signet/api/address/tb1qcdgmq9fs3lzukvref3z7v0qd2tpu5l9xat8xxm/txs/chain
+    curl -sSf -o block_height_0.txt https://mempool.space/signet/api/block-height/0
+
+Bodies of the other Esplora routes the client reads, recorded 2026-10-13.
+The transaction and block are those of address_txs_chain.json: block
+326091, hash 00000013d9add6d5c488552b4fdd7746a5240025ff1e278361d8f3008930387a.
+
+tx.json
+    /tx/:txid of c3d13c47..., the same transaction as address_txs_chain.json.
+
+tx_hex.txt
+    /tx/:txid/hex of the same transaction.
+
+tx_not_found.txt
+    The 404 body of /tx/:txid for a txid no block holds (ab repeated 32 times).
+
+address_utxo.json
+    /address/:a/utxo of tb1p007mztvqhjmuss3mjyq8slmu8zjy50f7y9xpsrr3m99knz8u4njs5qa9wj,
+    a taproot address with 31 unspent outputs. The output of
+    address_txs_chain.json is spent, so its utxo list is empty.
+
+fee_estimates.json
+    /fee-estimates: targets 1 to 25, 144, 504 and 1008, in sat/vB.
+
+blocks_tip_hash.txt
+    /blocks/tip/hash at the time of recording.
+
+block_height_326091.txt
+    /block-height/326091, the block of tx.json.
+
+block_txids.json
+    /block/:hash/txids of block 326091, 645 txids, coinbase first.
+
+block_header.txt
+    /block/:hash/header of block 326091, 80 bytes as hex.
+
+Commands, run from this folder:
+
+    B=https://mempool.space/signet/api
+    T=c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346
+    H=00000013d9add6d5c488552b4fdd7746a5240025ff1e278361d8f3008930387a
+    U=tb1p007mztvqhjmuss3mjyq8slmu8zjy50f7y9xpsrr3m99knz8u4njs5qa9wj
+    curl -sSf -o tx.json $B/tx/$T
+    curl -sSf -o tx_hex.txt $B/tx/$T/hex
+    curl -sS -o tx_not_found.txt $B/tx/abababababababababababababababababababababababababababababababab
+    curl -sSf -o address_utxo.json $B/address/$U/utxo
+    curl -sSf -o fee_estimates.json $B/fee-estimates
+    curl -sSf -o blocks_tip_hash.txt $B/blocks/tip/hash
+    curl -sSf -o block_height_326091.txt $B/block-height/326091
+    curl -sSf -o block_txids.json $B/block/$H/txids
+    curl -sSf -o block_header.txt $B/block/$H/header
+
+Bodies of /block/:hash/status, recorded 2026-10-27 for the check of
+whether a block is on the best chain. blockstream.info sent the same
+bodies. Each holds all three keys: what a block does not have is null, not left out.
+
+block_status.json
+    Block 326091, the block of tx.json, on the best chain, with the block
+    above it as next_best.
+
+block_status_tip.json
+    The tip at the time of recording, block 328267,
+    0000000aed90806700e4a5bddf6955c6f16b6ab0079e51d1210f9a78c18c9715. No
+    block is above it, so next_best is null.
+
+block_status_unknown.json
+    A hash no block has (ab repeated 32 times): in_best_chain false, height
+    and next_best null. electrs builds the same body for a block it holds
+    off its best chain.
+
+Commands, run from this folder, with B and H as above:
+
+    T=0000000aed90806700e4a5bddf6955c6f16b6ab0079e51d1210f9a78c18c9715
+    curl -sSf -o block_status.json $B/block/$H/status
+    curl -sSf -o block_status_tip.json $B/block/$T/status
+    curl -sSf -o block_status_unknown.json $B/block/abababababababababababababababababababababababababababababababab/status
+
+The fee estimates as mempool.space answered them on 2026-11-12, with HTTP
+203 and the header x-warning-from-mempool, which calls the route deprecated
+in favour of /api/v1/fees/precise. esplora.checked() reads a 203 as a 200.
+
+fee_estimates_203.json
+    /fee-estimates, the body as served.
+
+fee_estimates_203.headers
+    Its status line and headers.
+
+Command, run from this folder, with B as above:
+
+    curl -sS -D fee_estimates_203.headers -o fee_estimates_203.json $B/fee-estimates

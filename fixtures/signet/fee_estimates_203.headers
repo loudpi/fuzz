@@ -1,0 +1,13 @@
+HTTP/2 203 
+server: nginx
+date: Thu, 12 Nov 2026 19:05:07 GMT
+content-type: application/json; charset=utf-8
+content-length: 244
+x-powered-by: Express
+access-control-allow-origin: *
+access-control-allow-methods: GET, POST, PUT, DELETE, OPTIONS
+access-control-allow-headers: Accept,Authorization,Cache-Control,Content-Type,DNT,If-Modified-Since,Keep-Alive,Origin,User-Agent,X-Requested-With
+access-control-expose-headers: X-Total-Count,X-Mempool-Auth
+x-warning-from-mempool: This endpoint is deprecated and will be removed in a future release. Please use /api/v1/fees/precise instead.
+etag: W/"f4-kuobxAb2GDqrmU6Vx72uHHS72dA"
+

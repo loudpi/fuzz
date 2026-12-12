@@ -1,0 +1,16 @@
+Proofs of key for the proof of key's check in tests/test_keyproof.py.
+
+events.json maps a fixture name to one kind 27235 event. nak 0.22.3 signed
+each on 2026-12-05 (`nak event --sec <key> -k 27235 -t u=<url> -t method=GET
+-c <statement> --created-at 1794628700`). Each key came from `nak key
+generate`, lived only in memory while it signed and was discarded. No secret
+key was written to disk. Both name the same URL, with method GET:
+
+    https://example.com/proof/
+
+- `proof`: signed by the key the tests check for,
+  22118e0d4acf97fb98ec2acf2454942bd54ce64057737651f4f914f2053cce59, with
+  the statement "This key is mine.".
+- `proof-by-another-key`: signed by another key,
+  80796e57668bafa9d2bfb28ce84bd9716be4f20ccc2ebc6e9fec9bb1ba4f97ff, with
+  the statement "Not mine.".

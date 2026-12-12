@@ -1,0 +1,38 @@
+{
+  "proof": {
+    "content": "This key is mine.",
+    "created_at": 1794628700,
+    "id": "65db43e1e91aa7e5592294f17ebadefa7f5b070d3dd9a13ab7f6d4117f02e447",
+    "kind": 27235,
+    "pubkey": "22118e0d4acf97fb98ec2acf2454942bd54ce64057737651f4f914f2053cce59",
+    "sig": "ab6414b8882554e16988e6f42da024d35cccd70123233da08c36970b360939774ad48dc1e01a3914ba8cede2ca8884476afd3b179038f1340a98e66aa935d0c5",
+    "tags": [
+      [
+        "u",
+        "https://example.com/proof/"
+      ],
+      [
+        "method",
+        "GET"
+      ]
+    ]
+  },
+  "proof-by-another-key": {
+    "content": "Not mine.",
+    "created_at": 1794628700,
+    "id": "1da4651e756a933a42eb04b7e79e0ddfa3f830c215c0622eeb98131ddf00302e",
+    "kind": 27235,
+    "pubkey": "80796e57668bafa9d2bfb28ce84bd9716be4f20ccc2ebc6e9fec9bb1ba4f97ff",
+    "sig": "7245600a9e9258e6c9547a6251e95fef0145cd53365478cef1f63d9e5ee59a6a90398f168a615fde608ef99da2bd33afc4e0e88017fd4a142203580da72902dd",
+    "tags": [
+      [
+        "u",
+        "https://example.com/proof/"
+      ],
+      [
+        "method",
+        "GET"
+      ]
+    ]
+  }
+}

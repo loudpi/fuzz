@@ -1,0 +1,14 @@
+"""The I/O shell, level 6: the adapters that reach a chain server, relays
+and the hosts events name. The pure core never imports them.
+
+- esplora: an Esplora chain server.
+- outbound: the host guard, and HTTP within one deadline.
+- _outbox: NIP-65 and NIP-17 relay lists, the outbox a key writes to.
+"""
+
+from importlib.metadata import version
+from typing import Final
+
+# The User-Agent an adapter sends unless the caller names their own
+#: the library and its version.
+USER_AGENT: Final[str] = f"loudpi-fuzz/{version('loudpi-fuzz')}"

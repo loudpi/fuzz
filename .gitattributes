@@ -1,0 +1,5 @@
+# The pinned test vectors are checked byte for byte by their SHA-256, so git
+# must never change their line endings on checkout (core.autocrlf on Windows
+# would). The cost is none on Linux and macOS. To revert, delete these lines.
+tests/test-vectors/test-vectors.json -text
+tests/test-vectors/test-vectors.md -text

@@ -1,0 +1,270 @@
+"""The relay adapter: Nostr relays on nostr-sdk, a ports.Relays.
+
+NostrRelays reads with filters from the relays named and, for each outbox
+key, from the write relays of its newest relay list (NIP-65), at most
+MAX_OUTBOX of them; and sends an event to the relays named alone, never to
+one an event names. Each call runs one nostr-sdk client in a loop of its own
+(adapters._loop), shut down before the call returns.
+
+Every relay passes the host guard (adapters.outbound) before nostr-sdk is
+given it: a ws or wss URL with no credentials, whose name resolves to public
+addresses only, or to loopback ones when the adapter is made with
+loopback=True. nostr-sdk connects only to the relays added, so the guard
+holds for every connection. nostr-sdk looks the name up again itself, so a
+DNS answer can change between the check and the connect: a limit written
+down, not hidden. The guard is not nostr-sdk's AdmitPolicy, the first
+choice: nostr-sdk 0.45.2 calls a Python AdmitPolicy from its own
+threads, where it finds no event loop unless uniffi_set_event_loop sets one
+for the whole process, which the library's one loop per call rules
+out.
+
+A query gives every event seen whose id and signature hold (NIP-01) and that
+matches a filter asked, each once, kind 5 included, so only the View applies
+withdrawals; and the relays not read in time or refused by the guard.
+"""
+
+import asyncio
+import datetime
+import json
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import cast
+
+from nostr_sdk import (
+    Client,
+    ClientBuilder,
+    Event,
+    NostrSdkError,
+    RelayStatus,
+    RelayUrl,
+    ReqExitPolicy,
+    SendEventTarget,
+)
+from nostr_sdk import Filter as SdkFilter
+
+from ..events.nip01 import JsonObject, problem
+from ..model.values import Key, RefusedError
+from ..network import relay_url
+from ..ports import Filter, Outcome, OutcomeStatus, RelayAnswer
+from . import _outbox, outbound
+from ._loop import run_call
+
+# A read ends at each relay's EOSE: its stored events, no live subscription.
+# nostr-sdk's generated binding leaves this constructor unannotated.
+EXIT_ON_EOSE = cast(Callable[[], ReqExitPolicy], ReqExitPolicy.EXIT_ON_EOSE)
+# The write relays read for one outbox key: the first of its newest list.
+MAX_OUTBOX = 20
+# The prefixes NIP-01 gives a relay's reason for refusing an event.
+REFUSALS = (
+    "duplicate:",
+    "pow:",
+    "blocked:",
+    "rate-limited:",
+    "invalid:",
+    "restricted:",
+    "mute:",
+    "error:",
+)
+AUTH = "auth-required:"
+
+
+def outcome(server: str, message: str) -> Outcome:
+    """The Outcome of a relay that did not accept an event, from the reason
+    nostr-sdk gives: a NIP-01 refusal, a NIP-42 request, a timeout, or a
+    failure to reach the relay."""
+    reason = message.strip()
+    status: OutcomeStatus = "failed"
+    if reason.startswith(AUTH):
+        status = "auth"
+    elif reason.startswith(REFUSALS):
+        status = "refused"
+    elif "timeout" in reason.lower() or "timed out" in reason.lower():
+        status = "timeout"
+    return Outcome(server, status, reason)
+
+
+class NostrRelays:
+    """Nostr relays on nostr-sdk: the relay adapter of fuzz.Client."""
+
+    def __init__(self, *, loopback: bool = False) -> None:
+        # Whether the guard admits relays on 127.0.0.1, ::1 and the like.
+        self.loopback = loopback
+
+    def admitted(self, relays: Iterable[str], until: float) -> tuple[list[str], list[str]]:
+        """The relays past the host guard, each once in its normal form, and
+        those refused, as given."""
+        passed: list[str] = []
+        refused: list[str] = []
+        for url in relays:
+            normal = relay_url(url)
+            try:
+                if normal is None:
+                    raise RefusedError("not a ws or wss relay URL")
+                outbound.guard(normal, outbound.RELAY_SCHEMES, self.loopback, until)
+            except RefusedError, outbound.OutOfTimeError:
+                refused.append(url)
+                continue
+            if normal not in passed:
+                passed.append(normal)
+        return passed, refused
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+    ) -> RelayAnswer:
+        until = inner(timeout)
+        passed, refused = self.admitted(relays, until)
+        return run_call(
+            lambda: self._query(filters, passed, refused, outbox, until), max(0.0, timeout)
+        )
+
+    async def _query(
+        self,
+        filters: Sequence[Filter],
+        passed: list[str],
+        refused: list[str],
+        outbox: Sequence[Key],
+        until: float,
+    ) -> RelayAnswer:
+        client = new_client()
+        missed = list(refused)
+        try:
+            found = await fetch(client, passed, filters, until, missed)
+            if outbox:
+                lists = Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(outbox))
+                listed = await fetch(client, passed, [lists], until, missed)
+                write = _outbox.outboxes(listed)
+                named = [url for key in outbox for url in write.get(key, ())[:MAX_OUTBOX]]
+                extra, guarded = self.admitted([url for url in named if url not in passed], until)
+                missed += guarded
+                found += await fetch(client, extra, filters, until, missed)
+        finally:
+            await client.shutdown()
+        return RelayAnswer(tuple(unique(found)), tuple(dict.fromkeys(missed)))
+
+    def send(
+        self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
+    ) -> tuple[Outcome, ...]:
+        try:
+            signed = Event.from_json(json.dumps(dict(event)))
+        except NostrSdkError:
+            raise RefusedError("the event does not read as a NIP-01 event") from None
+        until = inner(timeout)
+        passed, refused = self.admitted(relays, until)
+        guarded = tuple(Outcome(url, "failed", "refused by the host guard") for url in refused)
+        sent = run_call(lambda: self._send(signed, passed, until), max(0.0, timeout))
+        return guarded + sent
+
+    async def _send(self, signed: Event, passed: list[str], until: float) -> tuple[Outcome, ...]:
+        if not passed:
+            return ()
+        client = new_client()
+        try:
+            urls = [RelayUrl.parse(name) for name in passed]
+            for parsed in urls:
+                await client.add_relay(parsed)
+            await client.try_connect(left(halfway(until)))
+            reached = [parsed for parsed in urls if await connected(client, parsed)]
+            output = None
+            if reached:
+                target = SendEventTarget.to(reached)
+                output = await client.send_event(signed, target, ok_timeout=left(until))
+        finally:
+            await client.shutdown()
+        if output is None:
+            return tuple(Outcome(name, "failed", "not reached") for name in passed)
+        # nostr-sdk names a relay by its own RelayUrl; each is read back here
+        # by its place among those sent to.
+        accepted = {str(parsed) for parsed in output.success}
+        failed = {str(parsed): reason for parsed, reason in output.failed.items()}
+        outcomes = []
+        sent = {str(parsed) for parsed in reached}
+        for name, parsed in zip(passed, urls, strict=True):
+            if str(parsed) not in sent:
+                outcomes.append(Outcome(name, "failed", "not reached"))
+            elif str(parsed) in accepted:
+                outcomes.append(Outcome(name, "accepted", ""))
+            else:
+                outcomes.append(outcome(name, failed.get(str(parsed), "no answer")))
+        return tuple(outcomes)
+
+
+def new_client() -> Client:
+    """A nostr-sdk client with its defaults: no gossip, so it connects only to
+    the relays added. nostr-sdk's generated binding leaves ClientBuilder's
+    constructor unannotated."""
+    builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
+    return builder.build()
+
+
+async def connected(client: Client, url: RelayUrl) -> bool:
+    """Whether the client holds an open connection to the relay at url."""
+    relay = await client.relay(url)
+    return relay is not None and relay.status() == RelayStatus.CONNECTED
+
+
+def inner(timeout: float) -> float:
+    """The monotonic time a call's relay work ends by: its timeout, less a
+    reserve in which the call shuts its client down and answers."""
+    return time.monotonic() + timeout - min(1.0, timeout / 10)
+
+
+def halfway(until: float) -> float:
+    """Halfway from now to until: connecting gets at most half the time left,
+    so a relay that never answers still leaves time to read or send."""
+    now = time.monotonic()
+    return now + max(0.0, until - now) / 2
+
+
+def left(until: float) -> datetime.timedelta:
+    """The time left before until, never below zero."""
+    return datetime.timedelta(seconds=max(0.0, until - time.monotonic()))
+
+
+async def fetch(
+    client: Client, relays: list[str], filters: Sequence[Filter], until: float, missed: list[str]
+) -> list[JsonObject]:
+    """The events each relay sends for the filters, each relay read at once,
+    within until; a relay not read whole in time joins missed."""
+    if not relays or not filters:
+        return []
+    urls = [RelayUrl.parse(url) for url in relays]
+    for url in urls:
+        await client.add_relay(url)
+    await client.try_connect(left(halfway(until)))
+    asked = [(f, SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
+
+    async def one(url: RelayUrl, name: str) -> list[JsonObject]:
+        found: list[JsonObject] = []
+        try:
+            relay = await client.relay(url)
+            if relay is None or relay.status() != RelayStatus.CONNECTED:
+                missed.append(name)
+                return found
+            for _, sdk_filter in asked:
+                for event in await relay.fetch_events(sdk_filter, left(until), EXIT_ON_EOSE()):
+                    if sdk_filter.match_event(event):
+                        found.append(json.loads(event.as_json()))
+        except NostrSdkError:
+            missed.append(name)
+        return found
+
+    reads = (one(url, name) for url, name in zip(urls, relays, strict=True))
+    answers = await asyncio.gather(*reads)
+    return [event for answer in answers for event in answer]
+
+
+def unique(events: Iterable[JsonObject]) -> list[JsonObject]:
+    """The events whose id and signature hold, each id once, in order."""
+    seen: set[str] = set()
+    kept = []
+    for event in events:
+        if problem(event) is not None or event["id"] in seen:
+            continue
+        seen.add(event["id"])
+        kept.append(event)
+    return kept

@@ -1,0 +1,39 @@
+NIP-03 timestamps for tests/test_timestamps.py, recorded once on regtest on
+2026-12-02 and never recorded again. The versions of Bitcoin Core and nak
+used are not known. The Esplora bodies came from a small adapter that serves
+Esplora's routes from the regtest bitcoind's RPC, not from Esplora itself.
+
+The .ots files were made the way an OpenTimestamps calendar makes one: the
+digest, with a random 16 byte nonce appended, was hashed into one OP_RETURN
+output of a wallet transaction, and one block was mined. Each proof replays
+from the digest to that block's merkle root with append, prepend and sha256
+only, and ends in a Bitcoin block header attestation, written in the .ots
+format of python-opentimestamps. Only the chain is regtest. The code that
+wrote them does not use loudpi-fuzz, so the reader meets bytes it did not write.
+
+events.json maps a fixture name to one event, signed by nak with throwaway
+keys, which were discarded. Kind 39741, the publications:
+
+- `A.publication`, `B.publication`: two publications by two keys.
+
+The content, titles and URLs of these events are the recording's placeholder
+data, and every URL is on 127.0.0.1.
+
+Kind 1040, the timestamps, each naming `A.publication` in its e tag:
+
+- `A.timestamp`: a proof of A.publication's id, attested at height 105.
+- `forked-stamp`: the same proof with a fork whose first branch ends in a
+  pending calendar attestation.
+- `pending-stamp`: a proof whose only attestation is pending.
+- `digest-stamp`: a proof of another event's id.
+- `unknown-op-stamp`: a proof with operation 0x02, which no reader follows.
+- `wrong-height-stamp`: a proof that names height 104, whose header holds
+  another merkle root.
+
+index.json names the stamped height, 105, and another height, 106.
+
+esplora/block-height-<height>.txt
+    The /block-height/:height body for heights 104 to 106.
+
+esplora/header-<height>.txt
+    The /block/:hash/header body for the block of each height.

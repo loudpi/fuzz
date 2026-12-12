@@ -1,0 +1,153 @@
+"""The levels: a module imports only from its own level and below.
+
+A module's level is the highest of the words it holds:
+values at 0; what was seen, the events, the chain and the View, at 1;
+publishing at 2; patronage at 3; conventions at 4; the test vectors and the version
+at 5; and at 6 the I/O shell, which reaches relays, chain servers and hosts.
+LEVELS maps each module of today's tree to its level, and the test reads
+every import of every module with ast, so a module that reaches above its
+level, or a module the map does not name, fails.
+"""
+
+import ast
+import unittest
+from pathlib import Path
+from typing import Final
+
+SOURCE = Path(__file__).resolve().parent.parent / "src"
+PACKAGE = "loudpi.fuzz"
+
+LEVELS: Final[dict[int, tuple[str, ...]]] = {
+    # Values: one type per thing, its parser, and the encodings and curve
+    # arithmetic under them. network is the value a program makes from its
+    # settings.
+    0: (
+        "bip340",
+        "_canonicaljson",
+        "events.nip01",
+        "events.tags",
+        "model.bip322",
+        "model.ecdsa",
+        "model.script",
+        "model.values",
+        "network",
+        "_timestamps",
+        "wire",
+    ),
+    # What was seen: signed events, transactions and the View, the Fuzz
+    # output, the chain reads' shapes, and a payment.
+    1: (
+        "bitcoin",
+        "events",
+        "events.deletion",
+        "events.proofs",
+        "_fuzz",
+        "model.chain",
+        "model.events",
+        "model.view",
+        "ports",
+        "psbt",
+    ),
+    # Patronage: the patron proof, and the outputs that pay a publisher.
+    3: (
+        "events.patron_proof",
+        "_ledger",
+    ),
+    # Every derived term, to the conventions: the publication list.
+    4: (
+        "drafts",
+        "model.terms",
+    ),
+    # The test vectors, the client that sits them, and the version.
+    5: (
+        "test_vectors",
+        "model",
+        "model.client",
+    ),
+    # The I/O shell, and the package's public face, which names it.
+    6: (
+        "",
+        "adapters",
+        "adapters._held",
+        "adapters.blossom",
+        "adapters._loop",
+        "adapters._outbox",
+        "adapters.esplora",
+        "adapters.outbound",
+        "adapters.relays",
+        "blossom",
+        "client",
+        "signers",
+        "testing",
+        "testing._esplora",
+        "testing._reference",
+        "testing._rpc",
+        "testing._sandbox",
+        "wallets",
+        "_keyproof",
+    ),
+}
+
+
+def name_of(path: Path) -> str:
+    """The module a file under src/loudpi/fuzz is, below the package: '' for
+    the package itself, model for model/__init__.py."""
+    parts = path.relative_to(SOURCE / "loudpi" / "fuzz").with_suffix("").parts
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def modules() -> dict[str, Path]:
+    """Every module of the library by its name below the package."""
+    return {name_of(path): path for path in sorted((SOURCE / "loudpi" / "fuzz").rglob("*.py"))}
+
+
+def level_of() -> dict[str, int]:
+    return {name: level for level, names in LEVELS.items() for name in names}
+
+
+def imported(name: str, path: Path, known: set[str]) -> set[str]:
+    """The library's modules a module imports, by name below the package: a
+    name imported from a module counts as that module, and a submodule
+    imported from a package as the submodule."""
+    package = [part for part in name.split(".") if part]
+    if path.name != "__init__.py":
+        package = package[:-1]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(), str(path))):
+        if isinstance(node, ast.Import):
+            stems = [alias.name.removeprefix(PACKAGE + ".") for alias in node.names]
+            found |= {stem for stem in stems if stem in known}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package[: len(package) - (node.level - 1)]
+                stem = ".".join(parts + ([node.module] if node.module else []))
+            elif node.module == PACKAGE or (node.module or "").startswith(PACKAGE + "."):
+                stem = (node.module or "").removeprefix(PACKAGE).removeprefix(".")
+            else:
+                continue
+            for alias in node.names:
+                inner = f"{stem}.{alias.name}" if stem else alias.name
+                found.add(inner if inner in known else stem)
+    found.discard(name)
+    return found
+
+
+class Levels(unittest.TestCase):
+    def test_each_module_has_one_level(self) -> None:
+        named = [name for names in LEVELS.values() for name in names]
+        self.assertEqual(len(named), len(set(named)), "a module named twice")
+        self.assertEqual(sorted(named), sorted(modules()))
+
+    def test_no_module_imports_from_a_level_above_its_own(self) -> None:
+        levels = level_of()
+        found = modules()
+        for name, path in found.items():
+            for target in sorted(imported(name, path, set(found))):
+                with self.subTest(module=name, imports=target):
+                    self.assertLessEqual(levels[target], levels[name])
+
+
+if __name__ == "__main__":
+    unittest.main()
