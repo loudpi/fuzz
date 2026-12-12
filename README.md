@@ -27,10 +27,9 @@ uv run python -m unittest discover -s tests -t .
 uv run ruff check && uv run ruff format --check && uv run mypy
 ```
 
-This is version 0.1.0.dev0, imported as `from loudpi import fuzz`: a
-development release of 0.1.0; not on PyPI yet. Once
-released, another project installs it from PyPI, with no extras: the library
-stands on nostr-sdk and bdkpython, plain dependencies:
+This is version 0.1.0, imported as `from loudpi import fuzz`. Another
+project installs it from PyPI, with no extras: the library stands on
+nostr-sdk and bdkpython, plain dependencies:
 
 ```bash
 uv add loudpi-fuzz
