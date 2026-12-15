@@ -322,7 +322,10 @@ class _Read:
             filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
         )
         self.raws += answer.events
+        # A capped relay may hold more than it gave, whether or not the
+        # Relays filling the slot counts it missed.
         self.missed_relays += answer.missed
+        self.missed_relays += [report.relay for report in answer.reports if report.capped]
 
     def signed(self) -> list[SignedEvent]:
         found = (held(raw, self.client.chain) for raw in self.raws)

@@ -4,14 +4,15 @@ the chain server, tested on the recorded Esplora server. Its relay reads
 and sends run in itests/, against real relays."""
 
 import unittest
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import cast
 
 from loudpi.fuzz import psbt
 from loudpi.fuzz.adapters import esplora
 from loudpi.fuzz.client import Client
-from loudpi.fuzz.model.values import BITCOIN_NETWORKS, BitcoinNetwork, RefusedError
+from loudpi.fuzz.model.values import BITCOIN_NETWORKS, BitcoinNetwork, Key, RefusedError
 from loudpi.fuzz.network import GENESIS
+from loudpi.fuzz.ports import CAP, Filter, Outcome, RelayAnswer, RelayReport
 
 from .test_esplora import TXID, Served, recorded
 
@@ -248,6 +249,42 @@ class ReadsTheChain(unittest.TestCase):
         found = made("signet", server=base).read(timeout=5.0)
         self.assertTrue(found.missed.chain_server)
         self.assertIsNone(found.view.confirmed)
+
+
+class CappedRelays:
+    """Relays that answer every query with one relay that sent EOSE at the
+    cap, which a store that keeps the old meaning of missed leaves out."""
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
+    ) -> RelayAnswer:
+        report = RelayReport(READ[0], eose=True, capped=True)
+        return RelayAnswer(events=(), missed=(), reports=(report,))
+
+    def send(
+        self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
+    ) -> tuple[Outcome, ...]:
+        return ()
+
+
+class ReadsTheRelays(unittest.TestCase):
+    def test_a_relay_that_hit_the_cap_is_missed(self) -> None:
+        base = SERVED[0].base("signet")
+        client = Client(
+            chain="signet",
+            chain_server=esplora.Esplora(base),
+            read_relays=READ,
+            relays=CappedRelays(),
+        )
+        found = client.read(publishers=[Key("a" * 64)], timeout=5.0)
+        self.assertEqual(found.missed.relays, READ)
 
 
 class ReadParses(unittest.TestCase):
