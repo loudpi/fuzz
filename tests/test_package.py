@@ -92,6 +92,14 @@ FROM_FUZZ = (
     "PUBLICATION_KIND",
     "PATRON_PROOF_KIND",
     "KINDS",
+    "VECTORS",
+    "encode",
+    "patron",
+    "payload",
+)
+# The decoder's other names stay private: each public name is API that only a
+# new minor may change. Verdict holds the private Output, so it stays with it.
+STAY_PRIVATE = (
     "KIND_NAMES",
     "FUZZ_KINDS",
     "MARK",
@@ -100,11 +108,8 @@ FROM_FUZZ = (
     "OUTCOMES",
     "PAYLOAD_SIZE",
     "SCRIPT_SIZE",
-    "VECTORS",
+    "Output",
     "Verdict",
-    "encode",
-    "patron",
-    "payload",
     "verdict",
 )
 FROM_OUTBOX = (
@@ -144,6 +149,14 @@ class Public(unittest.TestCase):
         for name in FROM_TIMESTAMPS:
             with self.subTest(name=name):
                 self.assertIs(getattr(timestamps, name), getattr(_timestamps, name))
+
+    def test_the_decoder_s_other_names_stay_private(self) -> None:
+        for name in STAY_PRIVATE:
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(decoder, name))
+                self.assertNotIn(name, fuzz.__all__)
+                self.assertFalse(hasattr(fuzz, name))
+                self.assertNotIn(f"`{name}`", README)
 
     def test_the_decoder_s_version_is_fuzz_version(self) -> None:
         # The decoder's VERSION stays private: FUZZ_VERSION names the same Fuzz,

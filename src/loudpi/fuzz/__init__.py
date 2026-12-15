@@ -21,23 +21,13 @@ if TYPE_CHECKING:
     from . import drafts as drafts
     from . import timestamps as timestamps
     from ._fuzz import ADDRESS_KIND as ADDRESS_KIND
-    from ._fuzz import FUZZ_KINDS as FUZZ_KINDS
-    from ._fuzz import KIND_NAMES as KIND_NAMES
     from ._fuzz import KINDS as KINDS
-    from ._fuzz import MARK as MARK
-    from ._fuzz import MARK_STATUS as MARK_STATUS
-    from ._fuzz import OUTCOMES as OUTCOMES
     from ._fuzz import PATRON_PROOF_KIND as PATRON_PROOF_KIND
-    from ._fuzz import PAYLOAD_SIZE as PAYLOAD_SIZE
     from ._fuzz import PUBLICATION_KIND as PUBLICATION_KIND
-    from ._fuzz import RULES as RULES
-    from ._fuzz import SCRIPT_SIZE as SCRIPT_SIZE
     from ._fuzz import VECTORS as VECTORS
-    from ._fuzz import Verdict as Verdict
     from ._fuzz import encode as encode
     from ._fuzz import patron as patron
     from ._fuzz import payload as payload
-    from ._fuzz import verdict as verdict
     from .adapters._outbox import INBOX as INBOX
     from .adapters._outbox import RELAY_LIST as RELAY_LIST
     from .adapters._outbox import inbox_relays as inbox_relays
@@ -126,25 +116,15 @@ PUBLIC: Final[dict[str, str]] = {
     "file_hash": ".model.values",
     "key": ".model.values",
     "txid": ".model.values",
-    # The Fuzz output's rules and the Fuzz kinds.
+    # The Fuzz kinds and the Fuzz output.
     "ADDRESS_KIND": "._fuzz",
     "PUBLICATION_KIND": "._fuzz",
     "PATRON_PROOF_KIND": "._fuzz",
     "KINDS": "._fuzz",
-    "KIND_NAMES": "._fuzz",
-    "FUZZ_KINDS": "._fuzz",
-    "MARK": "._fuzz",
-    "MARK_STATUS": "._fuzz",
-    "RULES": "._fuzz",
-    "OUTCOMES": "._fuzz",
-    "PAYLOAD_SIZE": "._fuzz",
-    "SCRIPT_SIZE": "._fuzz",
     "VECTORS": "._fuzz",
-    "Verdict": "._fuzz",
     "encode": "._fuzz",
     "patron": "._fuzz",
     "payload": "._fuzz",
-    "verdict": "._fuzz",
     # The reads of NIP-65 and NIP-17 relay lists.
     "RELAY_LIST": ".adapters._outbox",
     "INBOX": ".adapters._outbox",

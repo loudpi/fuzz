@@ -131,12 +131,10 @@ table above says.
 - `src/loudpi/fuzz/`: the pure core, and the adapters beside it.
   `src/loudpi/` has no `__init__.py`, so `loudpi` is a namespace package that
   other packages can add modules to. `__init__.py` holds `FUZZ_VERSION` and
-  the public names. Among them are the Fuzz kinds and the rules of the
-  Fuzz output, from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`,
-  `PATRON_PROOF_KIND`, `KINDS`, `KIND_NAMES`, `FUZZ_KINDS`, `MARK`,
-  `MARK_STATUS`, `RULES`, `OUTCOMES`, `PAYLOAD_SIZE`, `SCRIPT_SIZE`,
-  `VECTORS` (the decoder vectors), `Verdict`, `verdict`, `patron`, `encode`
-  and `payload`; and the reads of relay lists, from `adapters/_outbox.py`:
+  the public names. Among them are the Fuzz kinds and the Fuzz output,
+  from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`, `PATRON_PROOF_KIND`,
+  `KINDS`, `VECTORS` (the decoder vectors), `patron`, `encode` and
+  `payload`; and the reads of relay lists, from `adapters/_outbox.py`:
   `RELAY_LIST`, `INBOX`, `outboxes`, `inboxes`, `write_relays`,
   `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:
   `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the
