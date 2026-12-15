@@ -4,6 +4,7 @@ and the hosts events name. The pure core never imports them.
 - esplora: an Esplora chain server.
 - outbound: the host guard, and HTTP within one deadline.
 - _outbox: NIP-65 and NIP-17 relay lists, the outbox a key writes to.
+  Its reads are public at loudpi.fuzz.
 """
 
 from importlib.metadata import version

@@ -18,7 +18,8 @@ from pathlib import Path
 import loudpi
 from loudpi import fuzz
 from loudpi.fuzz import _fuzz as decoder
-from loudpi.fuzz import test_vectors
+from loudpi.fuzz import _timestamps, test_vectors
+from loudpi.fuzz.adapters import _outbox
 
 from .test_test_vectors import VECTORS
 
@@ -82,6 +83,90 @@ def admits(versions: str, version: str) -> bool:
     if not (low.startswith(">=") and high.startswith("<")):
         raise ValueError(f"not a range of the form >=A.B,<C.D: {versions}")
     return numbers(low[2:]) <= numbers(version) < numbers(high[1:])
+
+
+# The names a Fuzz client reads Fuzz with that live in private modules, each
+# made public at fuzz under the same name.
+FROM_FUZZ = (
+    "ADDRESS_KIND",
+    "PUBLICATION_KIND",
+    "PATRON_PROOF_KIND",
+    "KINDS",
+    "VECTORS",
+    "encode",
+    "patron",
+    "payload",
+)
+# The decoder's other names stay private: each public name is API that only a
+# new minor may change. Verdict holds the private Output, so it stays with it.
+STAY_PRIVATE = (
+    "KIND_NAMES",
+    "FUZZ_KINDS",
+    "MARK",
+    "MARK_STATUS",
+    "RULES",
+    "OUTCOMES",
+    "PAYLOAD_SIZE",
+    "SCRIPT_SIZE",
+    "Output",
+    "Verdict",
+    "verdict",
+)
+FROM_OUTBOX = (
+    "RELAY_LIST",
+    "INBOX",
+    "outboxes",
+    "inboxes",
+    "write_relays",
+    "read_relays",
+    "inbox_relays",
+)
+# The names of the public module fuzz.timestamps, from _timestamps.
+FROM_TIMESTAMPS = ("Attestation", "Proof", "ProofError", "Stamp", "check", "read")
+
+
+class Public(unittest.TestCase):
+    """Names that were private load from a public place and are the same objects."""
+
+    def test_fuzz_names_the_decoder_s_own_objects(self) -> None:
+        for name in FROM_FUZZ:
+            with self.subTest(name=name):
+                self.assertIs(getattr(fuzz, name), getattr(decoder, name))
+                self.assertIn(name, fuzz.__all__)
+
+    def test_fuzz_names_the_outbox_s_own_objects(self) -> None:
+        for name in FROM_OUTBOX:
+            with self.subTest(name=name):
+                self.assertIs(getattr(fuzz, name), getattr(_outbox, name))
+                self.assertIn(name, fuzz.__all__)
+
+    def test_timestamps_names_the_private_module_s_own_objects(self) -> None:
+        from loudpi.fuzz import timestamps
+
+        self.assertIs(fuzz.timestamps, timestamps)
+        self.assertIn("timestamps", fuzz.__all__)
+        self.assertEqual(sorted(timestamps.__all__), sorted(FROM_TIMESTAMPS))
+        for name in FROM_TIMESTAMPS:
+            with self.subTest(name=name):
+                self.assertIs(getattr(timestamps, name), getattr(_timestamps, name))
+
+    def test_the_decoder_s_other_names_stay_private(self) -> None:
+        for name in STAY_PRIVATE:
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(decoder, name))
+                self.assertNotIn(name, fuzz.__all__)
+                self.assertFalse(hasattr(fuzz, name))
+                self.assertNotIn(f"`{name}`", README)
+
+    def test_the_decoder_s_version_is_fuzz_version(self) -> None:
+        # The decoder's VERSION stays private: FUZZ_VERSION names the same Fuzz,
+        # and a second public name for it could be read as the library's version.
+        self.assertNotIn("VERSION", fuzz.__all__)
+
+    def test_the_readme_lists_each_public_name(self) -> None:
+        for name in (*FROM_FUZZ, *FROM_OUTBOX, *FROM_TIMESTAMPS, "timestamps.py"):
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", README)
 
 
 class Namespace(unittest.TestCase):
