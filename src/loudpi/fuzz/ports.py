@@ -18,7 +18,15 @@ from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from .model.chain import Transaction
-from .model.values import BitcoinAddress, BlockHash, FileHash, Key, RefusedError, Txid
+from .model.values import (
+    HEX64,
+    BitcoinAddress,
+    BlockHash,
+    FileHash,
+    Key,
+    RefusedError,
+    Txid,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +76,9 @@ CAP = 500
 class Filter:
     """A NIP-01 filter: kinds, authors, tag values by tag letter, event ids,
     the oldest and newest created_at, and the events a relay gives at most.
-    A field left empty or None asks nothing of it."""
+    A field left empty or None asks nothing of it. It checks itself when
+    made: RefusedError for an id that is not 64 lowercase hex characters, a
+    since or until below zero, or a limit below one."""
 
     kinds: tuple[int, ...]
     authors: tuple[Key, ...] = ()
@@ -77,6 +87,16 @@ class Filter:
     since: int | None = None
     until: int | None = None
     limit: int | None = None
+
+    def __post_init__(self) -> None:
+        for id in self.ids:
+            if not HEX64.fullmatch(id):
+                raise RefusedError("a filter's ids are each 64 lowercase hex characters")
+        for name, number in (("since", self.since), ("until", self.until)):
+            if number is not None and number < 0:
+                raise RefusedError(f"a filter's {name} is at least zero, not {number}")
+        if self.limit is not None and self.limit < 1:
+            raise RefusedError(f"a filter's limit is at least one event, not {self.limit}")
 
     def as_json(self) -> dict[str, object]:
         """The filter as NIP-01's JSON writes it."""
@@ -103,11 +123,13 @@ class Filter:
 @dataclass(frozen=True, slots=True)
 class RelayReport:
     """What one relay did in one query. eose: it sent EOSE for every filter
-    asked, so it gave all it holds of them. capped: it gave as many events as
-    a filter's limit allows, so it may hold more, or more, and was read no
-    further. error: why it failed, as the relay or the library says it, or
-    None; a relay with no EOSE, no error and no cap was late. ids: the
-    events of the answer it sent, each once, in the order sent."""
+    asked, within its limit, and no CLOSED. capped: it sent as many events as
+    a filter's limit allows, or more, so it may hold more than it gave.
+    error: why it failed, as the relay or the library says it, or None; a
+    relay that sends CLOSED has its reason, whatever its prefix, and a
+    relay with no EOSE, no error and no cap was late. ids: the events of the
+    answer it sent, each once, in the order sent, at most each filter's
+    limit."""
 
     relay: str
     eose: bool
@@ -120,9 +142,9 @@ class RelayReport:
 class RelayAnswer:
     """The events the relays sent, verified and matching a filter asked,
     each once, kind 5 included, nothing hidden; the relays not read whole in
-    time, those without EOSE; one report per relay tried, in the order
-    tried; and each outbox key with the write relays asked for it, from
-    its newest relay list."""
+    time: those without EOSE and those capped; one report per relay tried,
+    in the order tried; and each outbox key with the write relays asked for
+    it, from its newest relay list."""
 
     events: tuple[Mapping[str, object], ...]
     missed: tuple[str, ...]

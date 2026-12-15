@@ -54,6 +54,21 @@ class Filters(unittest.TestCase):
             with self.subTest(cap=cap), self.assertRaises(RefusedError):
                 Filter(kinds=(1,)).capped(cap)
 
+    def test_a_limit_below_one_is_refused(self) -> None:
+        for limit in (0, -1):
+            with self.subTest(limit=limit), self.assertRaises(RefusedError):
+                Filter(kinds=(1,), limit=limit)
+
+    def test_a_since_or_until_below_zero_is_refused(self) -> None:
+        for since, until in ((-1, None), (None, -1)):
+            with self.subTest(since=since, until=until), self.assertRaises(RefusedError):
+                Filter(kinds=(1,), since=since, until=until)
+
+    def test_an_id_that_is_not_64_lowercase_hex_characters_is_refused(self) -> None:
+        for id in ("B" * 64, "b" * 63, "z" * 64, ""):
+            with self.subTest(id=id), self.assertRaises(RefusedError):
+                Filter(kinds=(1,), ids=(ID, id))
+
 
 class Reports(unittest.TestCase):
     def test_an_answer_made_as_before_has_no_reports_and_no_outboxes(self) -> None:

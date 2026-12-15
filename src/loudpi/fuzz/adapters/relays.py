@@ -24,25 +24,32 @@ matches a filter asked, at most the filter's limit, and at most the cap, per
 relay, each once, kind 5 included, so only the View applies withdrawals; a
 report per relay tried, the guard's refusals among them; and the write relays
 read for each outbox key. Each filter is its own REQ, sent with its limit.
+A relay that sends CLOSED, with any reason, or no EOSE in time, or as many
+events as the limit, or more, is missed: it was not read whole.
 """
 
 import ast
 import asyncio
 import datetime
 import json
+import secrets
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import cast
 
 from nostr_sdk import (
     Client,
     ClientBuilder,
+    ClientNotification,
     Event,
     NostrSdkError,
+    RelayMessageEnum,
     RelayStatus,
     RelayUrl,
     ReqExitPolicy,
+    ReqTarget,
     SendEventTarget,
 )
 from nostr_sdk import Filter as SdkFilter
@@ -54,9 +61,12 @@ from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayRepor
 from . import _outbox, outbound
 from ._loop import run_call
 
-# A read ends at each relay's EOSE: its stored events, no live subscription.
-# nostr-sdk's generated binding leaves this constructor unannotated.
+# A REQ's stream ends at the relay's EOSE: its stored events, no live
+# subscription. nostr-sdk's generated binding leaves this constructor
+# unannotated.
 EXIT_ON_EOSE = cast(Callable[[], ReqExitPolicy], ReqExitPolicy.EXIT_ON_EOSE)
+# The messages that end a REQ.
+ENDS = (RelayMessageEnum.END_OF_STORED_EVENTS, RelayMessageEnum.CLOSED)
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
@@ -171,7 +181,7 @@ class NostrRelays:
                 events.setdefault(event["id"], event)
             ids = tuple(dict.fromkeys(event["id"] for event in kept))
             reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids))
-        missed = tuple(report.relay for report in reports if not report.eose)
+        missed = tuple(report.relay for report in reports if not report.eose or report.capped)
         return RelayAnswer(tuple(events.values()), missed, tuple(reports), tuple(outboxes))
 
     def tried(self, relays: Iterable[str], reads: dict[str, Read], until: float) -> list[str]:
@@ -266,9 +276,9 @@ def left(until: float) -> datetime.timedelta:
 
 @dataclass(frozen=True, slots=True)
 class Read:
-    """What one relay sent for the filters: its events, as sent; whether it
-    sent EOSE for each; whether it gave as many as a filter's limit allows;
-    and why it failed."""
+    """What one relay sent for the filters: its events, as sent, at most each
+    filter's limit; whether it sent EOSE for each, within the limit; whether
+    it sent as many as a filter's limit allows; and why it failed."""
 
     relay: str
     events: tuple[JsonObject, ...]
@@ -284,20 +294,66 @@ def joined(first: Read, then: Read) -> Read:
     return replace(first, eose=eose, capped=capped, error=first.error or then.error)
 
 
+class Answer:
+    """What one relay sends for one REQ: the events that match its filter,
+    the first limit of them kept and all counted; and how it ended, by EOSE,
+    by CLOSED with any reason, or by an error nostr-sdk gives."""
+
+    def __init__(self, sdk_filter: SdkFilter, limit: int) -> None:
+        self.filter = sdk_filter
+        self.limit = limit
+        self.events: list[JsonObject] = []
+        self.matched = 0
+        self.eose = False
+        self.error: str | None = None
+        self.end = asyncio.Event()
+
+    def take(self, event: Event) -> None:
+        if self.filter.match_event(event):
+            self.matched += 1
+            if len(self.events) < self.limit:
+                self.events.append(json.loads(event.as_json()))
+
+    def ended(self, message: RelayMessageEnum) -> None:
+        if self.end.is_set():
+            return
+        if isinstance(message, RelayMessageEnum.END_OF_STORED_EVENTS):
+            self.eose = True
+            self.end.set()
+        elif isinstance(message, RelayMessageEnum.CLOSED):
+            self.error = message.message or "closed with no reason"
+            self.end.set()
+
+
 async def fetch(
     client: Client, relays: list[str], filters: Sequence[Filter], until: float
 ) -> list[Read]:
-    """What each relay sends for the filters, each with its limit, each relay
-    read at once, within until. nostr-sdk ends a read at EOSE or at its
-    timeout and says neither, so a relay sent EOSE when its read ends before
-    until, within the limit, with the relay still connected."""
+    """What each relay sends for the filters, each relay read at once, within
+    until. Each filter is its own REQ, with its limit, one at a time per
+    relay. Its events come from nostr-sdk's stream of the REQ, which loses
+    none; its end, EOSE or CLOSED with any reason, from the client's
+    notifications, which can drop a message under a flood: a relay whose end
+    is lost is late. A relay that sends more than the limit is capped and
+    has no EOSE; the first limit of its events are kept."""
     if not relays or not filters:
         return []
+    # Taken before any REQ, so no end comes before it.
+    notifications = client.notifications()
     urls = [RelayUrl.parse(url) for url in relays]
     for url in urls:
         await client.add_relay(url)
     await client.try_connect(left(halfway(until)))
-    asked = [(f.limit or 0, SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
+    asked = [(limit_of(f), SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
+    answers: dict[tuple[str, str], Answer] = {}
+
+    async def listen() -> None:
+        while (note := await notifications.next()) is not None:
+            if isinstance(note, ClientNotification.MESSAGE):
+                message = note.message.as_enum()
+                if isinstance(message, ENDS):
+                    answer = answers.get((str(note.relay_url), message.subscription_id))
+                    if answer is not None:
+                        answer.ended(message)
 
     async def one(url: RelayUrl, name: str) -> Read:
         found: list[JsonObject] = []
@@ -307,24 +363,46 @@ async def fetch(
             return Read(name, (), False, error="not reached")
         try:
             for limit, sdk_filter in asked:
-                # One event past the limit is read, to tell a relay that ignores it.
-                sent = await relay.fetch_events(
-                    sdk_filter, left(until), EXIT_ON_EOSE(), max_events=limit + 1
-                )
-                ended = time.monotonic() < until and len(sent) <= limit
-                matching = [event for event in sent if sdk_filter.match_event(event)]
-                found += [json.loads(event.as_json()) for event in matching[:limit]]
-                capped = capped or len(matching) >= limit
-                if not ended:
-                    return Read(name, tuple(found), False, capped)
+                sub = secrets.token_hex(8)
+                answer = answers[(str(url), sub)] = Answer(sdk_filter, limit)
+                target = ReqTarget.manual({url: [sdk_filter]})
+                stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
+                while (item := await stream.next()) is not None:
+                    if item.event is not None:
+                        answer.take(item.event)
+                    if item.error is not None and answer.error is None:
+                        answer.error = item.error
+                # The stream ends at EOSE, CLOSED or until; the notification
+                # of which may come after it.
+                if answer.error is None:
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
+                found += answer.events
+                capped = capped or answer.matched >= limit
+                if answer.error is not None:
+                    return Read(name, tuple(found), False, capped, answer.error)
                 if relay.status() != RelayStatus.CONNECTED:
                     return Read(name, tuple(found), False, capped, "disconnected")
+                if not answer.eose or answer.matched > limit:
+                    return Read(name, tuple(found), False, capped)
         except NostrSdkError as error:
             return Read(name, tuple(found), False, capped, said(error))
         return Read(name, tuple(found), True, capped)
 
-    reads = (one(url, name) for url, name in zip(urls, relays, strict=True))
-    return list(await asyncio.gather(*reads))
+    listener = asyncio.create_task(listen())
+    try:
+        reads = (one(url, name) for url, name in zip(urls, relays, strict=True))
+        return list(await asyncio.gather(*reads))
+    finally:
+        listener.cancel()
+        with suppress(asyncio.CancelledError):
+            await listener
+
+
+def limit_of(asked: Filter) -> int:
+    """The limit of a filter a query has capped, which always holds one."""
+    assert asked.limit is not None, "a query caps every filter"
+    return asked.limit
 
 
 def said(error: NostrSdkError) -> str:

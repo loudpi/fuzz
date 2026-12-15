@@ -9,7 +9,7 @@ from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.model.values import RefusedError
 from loudpi.fuzz.ports import Filter, RelayReport, Relays
 
-from .processes import Key, free_port, relay, silent
+from .processes import Key, free_port, raw, relay, silent
 
 
 class Sends(unittest.TestCase):
@@ -105,7 +105,40 @@ class Reports(unittest.TestCase):
                     self.assertEqual((report.eose, report.capped), (True, capped))
                     self.assertEqual(len(report.ids), min(3, cap, limit or cap))
                     self.assertEqual([e["id"] for e in found.events], list(report.ids))
-                    self.assertEqual(found.missed, ())
+                    self.assertEqual(found.missed, (one,) if capped else ())
+
+    def test_a_relay_that_closes_with_any_reason_has_no_eose_and_is_missed(self) -> None:
+        for reason, error in (("", "closed with no reason"), ("no prefix here", None)):
+            with self.subTest(reason=reason):
+
+                def closes(asked: list[object], reason: str = reason) -> list[list[object]]:
+                    return [["CLOSED", asked[1], reason]] if asked[0] == "REQ" else []
+
+                with raw(closes) as shut:
+                    found = NostrRelays(loopback=True).query(
+                        [Filter(kinds=(1,))], [shut], outbox=(), timeout=4.0
+                    )
+                self.assertEqual(
+                    found.reports, (RelayReport(shut, eose=False, error=error or reason),)
+                )
+                self.assertEqual(found.missed, (shut,))
+
+    def test_a_relay_that_ignores_the_limit_is_capped_and_keeps_the_first(self) -> None:
+        key = Key()
+        notes = [key.sign(1, content=str(n)) for n in range(8)]
+
+        def floods(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            return [["EVENT", asked[1], note] for note in notes] + [["EOSE", asked[1]]]
+
+        with raw(floods) as loud:
+            found = NostrRelays(loopback=True).query(
+                [Filter(kinds=(1,))], [loud], outbox=(), timeout=4.0, cap=3
+            )
+        ids = tuple(str(note["id"]) for note in notes[:3])
+        self.assertEqual(found.reports, (RelayReport(loud, eose=False, capped=True, ids=ids),))
+        self.assertEqual(found.missed, (loud,))
 
     def test_ids_since_and_until_reach_the_relay(self) -> None:
         key = Key()

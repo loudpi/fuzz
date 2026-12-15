@@ -82,10 +82,14 @@ It trusts its one chain server for transactions, spent outputs, the tip and
 the best chain, and checks only its genesis. It sends to its write relays
 and the relays a call names, never to a relay an event names. A read
 through `Relays.query` takes at most a cap of events per filter and relay.
+A `Filter` refuses an id that is not 64 lowercase hex characters, a `since`
+or `until` below zero, and a `limit` below one.
 It answers a `RelayAnswer`: its events, the write relays asked for each
 outbox key, and one `RelayReport` per relay tried. A report says whether the
 relay sent EOSE, whether it hit the cap, its error, and the ids of the events
-it sent. A store that keeps events can fill the same report. Each call is
+it sent. A relay that sent CLOSED, with any reason, or no EOSE in time, or
+that hit the cap, is missed, in the answer and in `Reading.missed`. A store
+that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 

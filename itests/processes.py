@@ -15,7 +15,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 
 from loudpi.fuzz.events.nip01 import JsonObject
@@ -66,15 +66,28 @@ def relay(*, blossom: bool = False, auth: bool = False) -> Iterator[str]:
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
+# What a raw relay sends back for one message a client sends it.
+type Answer = Callable[[list[object]], list[list[object]]]
+
+
 @contextmanager
 def silent() -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and then never
     answers, its URL: a read of it is always late. Closed on exit."""
+    with raw(lambda _: []) as url:
+        yield url
+
+
+@contextmanager
+def raw(answer: Answer) -> Iterator[str]:
+    """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
+    each text message a client sends, the messages answer gives for it, its
+    URL. Closed on exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
     def hold(conn: socket.socket) -> None:
-        with suppress(OSError):  # a socket shut on exit ends the hold
+        with suppress(OSError):  # a socket shut or closed on exit ends the hold
             asked = b""
             while b"\r\n\r\n" not in asked:
                 chunk = conn.recv(4096)
@@ -94,8 +107,11 @@ def silent() -> Iterator[str]:
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                 f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
             )
-            while conn.recv(4096):
-                pass
+            while True:
+                opcode, payload = frame(conn)
+                if opcode == TEXT:
+                    for message in answer(json.loads(payload)):
+                        conn.sendall(text_frame(json.dumps(message)))
 
     def serve() -> None:
         while True:
@@ -115,6 +131,48 @@ def silent() -> Iterator[str]:
             with suppress(OSError):
                 open_socket.shutdown(socket.SHUT_RDWR)
             open_socket.close()
+
+
+# The websocket opcode of a text frame (RFC 6455).
+TEXT = 1
+
+
+def exactly(conn: socket.socket, size: int) -> bytes:
+    """size bytes from conn; ConnectionError when it closes first."""
+    found = b""
+    while len(found) < size:
+        chunk = conn.recv(size - len(found))
+        if not chunk:
+            raise ConnectionError("closed")
+        found += chunk
+    return found
+
+
+def frame(conn: socket.socket) -> tuple[int, bytes]:
+    """The opcode and payload of one websocket frame a client sends, which
+    RFC 6455 masks."""
+    head = exactly(conn, 2)
+    size = head[1] & 0x7F
+    if size == 126:
+        size = int.from_bytes(exactly(conn, 2))
+    elif size == 127:
+        size = int.from_bytes(exactly(conn, 8))
+    mask = exactly(conn, 4) if head[1] & 0x80 else b"\0\0\0\0"
+    payload = exactly(conn, size)
+    return head[0] & 0x0F, bytes(b ^ mask[n % 4] for n, b in enumerate(payload))
+
+
+def text_frame(text: str) -> bytes:
+    """One unmasked websocket text frame, as a server sends it."""
+    payload = text.encode()
+    size = len(payload)
+    if size < 126:
+        head = bytes([0x80 | TEXT, size])
+    elif size < 1 << 16:
+        head = bytes([0x80 | TEXT, 126]) + size.to_bytes(2)
+    else:
+        head = bytes([0x80 | TEXT, 127]) + size.to_bytes(8)
+    return head + payload
 
 
 class Key:
