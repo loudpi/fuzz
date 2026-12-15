@@ -2,7 +2,8 @@
 
 fuzz.Client talks to the relays and the chain server, fuzz.Esplora is the
 chain server of v1, fuzz.drafts drafts what a key is asked to sign and a
-payment, and every error derives from fuzz.FuzzError. Each name loads when
+payment, fuzz.timestamps reads NIP-03 proofs, and every error derives from
+fuzz.FuzzError. Each name loads when
 first read, and opens no connection; the pure core imports none of
 loudpi.fuzz.adapters. loudpi-fuzz imports nothing from
 the programs that use it, so it installs and runs alone.
@@ -18,6 +19,32 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 if TYPE_CHECKING:
     from . import drafts as drafts
+    from . import timestamps as timestamps
+    from ._fuzz import ADDRESS_KIND as ADDRESS_KIND
+    from ._fuzz import FUZZ_KINDS as FUZZ_KINDS
+    from ._fuzz import KIND_NAMES as KIND_NAMES
+    from ._fuzz import KINDS as KINDS
+    from ._fuzz import MARK as MARK
+    from ._fuzz import MARK_STATUS as MARK_STATUS
+    from ._fuzz import OUTCOMES as OUTCOMES
+    from ._fuzz import PATRON_PROOF_KIND as PATRON_PROOF_KIND
+    from ._fuzz import PAYLOAD_SIZE as PAYLOAD_SIZE
+    from ._fuzz import PUBLICATION_KIND as PUBLICATION_KIND
+    from ._fuzz import RULES as RULES
+    from ._fuzz import SCRIPT_SIZE as SCRIPT_SIZE
+    from ._fuzz import VECTORS as VECTORS
+    from ._fuzz import Verdict as Verdict
+    from ._fuzz import encode as encode
+    from ._fuzz import patron as patron
+    from ._fuzz import payload as payload
+    from ._fuzz import verdict as verdict
+    from .adapters._outbox import INBOX as INBOX
+    from .adapters._outbox import RELAY_LIST as RELAY_LIST
+    from .adapters._outbox import inbox_relays as inbox_relays
+    from .adapters._outbox import inboxes as inboxes
+    from .adapters._outbox import outboxes as outboxes
+    from .adapters._outbox import read_relays as read_relays
+    from .adapters._outbox import write_relays as write_relays
     from .adapters.blossom import BlossomServers as BlossomServers
     from .adapters.esplora import Esplora as Esplora
     from .adapters.relays import NostrRelays as NostrRelays
@@ -57,9 +84,13 @@ if TYPE_CHECKING:
 # in pyproject.toml, counts apart from it.
 FUZZ_VERSION: Final[str] = "3.0.0"
 
+# The public modules read as names of the package.
+MODULES: Final[tuple[str, ...]] = ("drafts", "timestamps")
+
 # Each public name, by the module that holds it. They load when first read
 # (PEP 562), so a program, or the test vectors' interpreter, that imports one part
-# of the library loads only that part.
+# of the library loads only that part. The names from _fuzz and
+# adapters._outbox are those modules' own objects.
 PUBLIC: Final[dict[str, str]] = {
     "Client": ".client",
     "Esplora": ".adapters.esplora",
@@ -95,14 +126,41 @@ PUBLIC: Final[dict[str, str]] = {
     "file_hash": ".model.values",
     "key": ".model.values",
     "txid": ".model.values",
+    # The Fuzz output's rules and the Fuzz kinds.
+    "ADDRESS_KIND": "._fuzz",
+    "PUBLICATION_KIND": "._fuzz",
+    "PATRON_PROOF_KIND": "._fuzz",
+    "KINDS": "._fuzz",
+    "KIND_NAMES": "._fuzz",
+    "FUZZ_KINDS": "._fuzz",
+    "MARK": "._fuzz",
+    "MARK_STATUS": "._fuzz",
+    "RULES": "._fuzz",
+    "OUTCOMES": "._fuzz",
+    "PAYLOAD_SIZE": "._fuzz",
+    "SCRIPT_SIZE": "._fuzz",
+    "VECTORS": "._fuzz",
+    "Verdict": "._fuzz",
+    "encode": "._fuzz",
+    "patron": "._fuzz",
+    "payload": "._fuzz",
+    "verdict": "._fuzz",
+    # The reads of NIP-65 and NIP-17 relay lists.
+    "RELAY_LIST": ".adapters._outbox",
+    "INBOX": ".adapters._outbox",
+    "outboxes": ".adapters._outbox",
+    "inboxes": ".adapters._outbox",
+    "write_relays": ".adapters._outbox",
+    "read_relays": ".adapters._outbox",
+    "inbox_relays": ".adapters._outbox",
 }
 
-__all__ = ["FUZZ_VERSION", "drafts", *PUBLIC]
+__all__ = ["FUZZ_VERSION", *MODULES, *PUBLIC]
 
 
 def __getattr__(name: str) -> object:
-    if name == "drafts":
-        return import_module(".drafts", __name__)
+    if name in MODULES:
+        return import_module(f".{name}", __name__)
     if name in PUBLIC:
         return getattr(import_module(PUBLIC[name], __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

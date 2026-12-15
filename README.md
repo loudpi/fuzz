@@ -131,7 +131,15 @@ table above says.
 - `src/loudpi/fuzz/`: the pure core, and the adapters beside it.
   `src/loudpi/` has no `__init__.py`, so `loudpi` is a namespace package that
   other packages can add modules to. `__init__.py` holds `FUZZ_VERSION` and
-  the public names. `client.py` holds `fuzz.Client`, and `ports.py` the
+  the public names. Among them are the Fuzz kinds and the rules of the
+  Fuzz output, from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`,
+  `PATRON_PROOF_KIND`, `KINDS`, `KIND_NAMES`, `FUZZ_KINDS`, `MARK`,
+  `MARK_STATUS`, `RULES`, `OUTCOMES`, `PAYLOAD_SIZE`, `SCRIPT_SIZE`,
+  `VECTORS` (the decoder vectors), `Verdict`, `verdict`, `patron`, `encode`
+  and `payload`; and the reads of relay lists, from `adapters/_outbox.py`:
+  `RELAY_LIST`, `INBOX`, `outboxes`, `inboxes`, `write_relays`,
+  `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:
+  `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the
   shapes each of its slots takes: `ChainSource`, `Relays`, `BlobStore`,
   `Signer` and `Wallet`. `network.py` holds each network's first block and
   the forms of a relay URL and an Esplora URL. The core: `model/` is the
@@ -144,7 +152,8 @@ table above says.
   self-checking `Spender` and its `Coin`s; `wire.py` reads and writes a
   transaction's bytes; `bitcoin.py` types what a chain server tells; and
   `blossom.py` holds what Blossom defines. The modules whose names start
-  with `_` are no public API. The adapters, which the core never imports:
+  with `_` are no public API, apart from the names `__init__.py` and
+  `timestamps.py` take from them, which are those modules' own objects. The adapters, which the core never imports:
   `adapters/esplora.py` is the chain server, `adapters/relays.py`, on
   nostr-sdk, reads and sends to relays, `adapters/blossom.py` uploads,
   downloads and deletes on Blossom servers, and `adapters/outbound.py` is

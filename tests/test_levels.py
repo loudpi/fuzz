@@ -32,6 +32,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "model.values",
         "network",
         "_timestamps",
+        "timestamps",
         "wire",
     ),
     # What was seen: signed events, transactions and the View, the Fuzz
