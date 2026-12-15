@@ -1,0 +1,20 @@
+{
+  "source": "https://github.com/nostr-protocol/nips/blob/7d9908018eabb260e794174349e834199030bfd1/19.md",
+  "npub": [
+    {
+      "text": "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6",
+      "key": "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
+    },
+    {
+      "text": "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg",
+      "key": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e"
+    }
+  ],
+  "nprofile": [
+    {
+      "text": "nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p",
+      "key": "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d",
+      "relays": ["wss://r.x.com", "wss://djbas.sadkb.com"]
+    }
+  ]
+}

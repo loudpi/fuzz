@@ -100,6 +100,14 @@ key alone, and pickling one is refused. `fuzz.key`, `fuzz.coordinate`,
 `fuzz.bitcoin_address` and the other parsers refuse what they cannot read,
 and never echo a secret key.
 
+`fuzz.nip19` writes and reads the text NIP-19 shows a key or an event as:
+`npub()` and `from_npub()` for a key, `note()` and `from_note()` for an
+event id, and `nprofile()`, `nevent()` and `naddr()`, with `from_nprofile()`,
+`from_nevent()` and `from_naddr()`, for an `Nprofile`, an `Nevent` and an
+`Naddr`, which add the relays where each is more likely found. A text that is
+not the form asked raises `fuzz.RefusedError`. It reads no nsec: the library
+holds no key.
+
 A Fuzz client sits the test vectors through `loudpi.fuzz.test_vectors`: `load()`
 reads a `test-vectors.json`, and `grade()` asks the client each question a test vector holds
 and returns each answer that differs. A client may lack a method only for the
@@ -142,9 +150,10 @@ table above says.
   proof, deletions and the event registry; `drafts.py` drafts the events a
   Nostr public key is asked to sign; `psbt.py` writes a payment from a
   self-checking `Spender` and its `Coin`s; `wire.py` reads and writes a
-  transaction's bytes; `bitcoin.py` types what a chain server tells; and
-  `blossom.py` holds what Blossom defines. The modules whose names start
-  with `_` are no public API. The adapters, which the core never imports:
+  transaction's bytes; `bitcoin.py` types what a chain server tells;
+  `blossom.py` holds what Blossom defines; and `nip19.py` writes and reads
+  NIP-19's npub, note, nprofile, nevent and naddr. The modules whose names
+  start with `_` are no public API. The adapters, which the core never imports:
   `adapters/esplora.py` is the chain server, `adapters/relays.py`, on
   nostr-sdk, reads and sends to relays, `adapters/blossom.py` uploads,
   downloads and deletes on Blossom servers, and `adapters/outbound.py` is
@@ -154,9 +163,10 @@ table above says.
   over it and nak, a relay and a Blossom server, all on 127.0.0.1, for a
   program's own itests.
 - `fixtures/`: the writer and key proof vectors, BIP-322's and BIP-340's own
-  vectors, the model's own situations in the test vectors' format
-  (`model/situations.json`, signed from the fixed secrets 1 to 6, so anyone
-  can sign them again), and the recorded bodies and events the tests read.
+  vectors, NIP-19's own examples, the model's own situations in the test
+  vectors' format (`model/situations.json`, signed from the fixed secrets 1
+  to 6, so anyone can sign them again), and the recorded bodies and events
+  the tests read.
 - `tests/`: the unit tests, which run offline with loudpi-fuzz and its dev
   group alone, and build no network client of nostr-sdk or bdkpython
   (`test_offline.py` checks it). The Esplora client's tests read

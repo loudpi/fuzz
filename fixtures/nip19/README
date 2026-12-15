@@ -1,0 +1,14 @@
+NIP-19's own examples for tests/test_nip19.py.
+
+examples.json holds each example string of NIP-19 and what it decodes to,
+copied from the NIP's text at the commit its source field names:
+
+    https://github.com/nostr-protocol/nips/blob/7d9908018eabb260e794174349e834199030bfd1/19.md
+
+- `npub`: the npub of "Bare keys and ids", and the npub of "Examples", each
+  with its key in hex.
+- `nprofile`: the nprofile of "Examples", with its key and its two relays in
+  the order the text lists them.
+
+The nsec example of "Examples" is left out: the library reads no secret key.
+NIP-19 gives no example of a note, an nevent or an naddr.

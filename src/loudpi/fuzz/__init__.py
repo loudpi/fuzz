@@ -2,7 +2,8 @@
 
 fuzz.Client talks to the relays and the chain server, fuzz.Esplora is the
 chain server of v1, fuzz.drafts drafts what a key is asked to sign and a
-payment, and every error derives from fuzz.FuzzError. Each name loads when
+payment, fuzz.nip19 reads and writes the npub, note, nprofile, nevent and
+naddr a Fuzz client shows, and every error derives from fuzz.FuzzError. Each name loads when
 first read, and opens no connection; the pure core imports none of
 loudpi.fuzz.adapters. loudpi-fuzz imports nothing from
 the programs that use it, so it installs and runs alone.
@@ -18,6 +19,7 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 if TYPE_CHECKING:
     from . import drafts as drafts
+    from . import nip19 as nip19
     from .adapters.blossom import BlossomServers as BlossomServers
     from .adapters.esplora import Esplora as Esplora
     from .adapters.relays import NostrRelays as NostrRelays
@@ -97,12 +99,15 @@ PUBLIC: Final[dict[str, str]] = {
     "txid": ".model.values",
 }
 
-__all__ = ["FUZZ_VERSION", "drafts", *PUBLIC]
+# The public modules, which load when first read too.
+MODULES: Final[tuple[str, ...]] = ("drafts", "nip19")
+
+__all__ = ["FUZZ_VERSION", *MODULES, *PUBLIC]
 
 
 def __getattr__(name: str) -> object:
-    if name == "drafts":
-        return import_module(".drafts", __name__)
+    if name in MODULES:
+        return import_module(f".{name}", __name__)
     if name in PUBLIC:
         return getattr(import_module(PUBLIC[name], __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

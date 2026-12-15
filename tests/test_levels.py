@@ -20,7 +20,7 @@ PACKAGE = "loudpi.fuzz"
 LEVELS: Final[dict[int, tuple[str, ...]]] = {
     # Values: one type per thing, its parser, and the encodings and curve
     # arithmetic under them. network is the value a program makes from its
-    # settings.
+    # settings, and nip19 the text a key or an event is shown as.
     0: (
         "bip340",
         "_canonicaljson",
@@ -31,6 +31,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "model.script",
         "model.values",
         "network",
+        "nip19",
         "_timestamps",
         "wire",
     ),
