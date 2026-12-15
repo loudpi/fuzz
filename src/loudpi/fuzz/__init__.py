@@ -2,8 +2,9 @@
 
 fuzz.Client talks to the relays and the chain server, fuzz.Esplora is the
 chain server of v1, fuzz.drafts drafts what a key is asked to sign and a
-payment, fuzz.timestamps reads NIP-03 proofs, and every error derives from
-fuzz.FuzzError. Each name loads when
+payment, fuzz.timestamps reads NIP-03 proofs, fuzz.nip19 reads and writes
+the npub, note, nprofile, nevent and naddr a Fuzz client shows, and every
+error derives from fuzz.FuzzError. Each name loads when
 first read, and opens no connection; the pure core imports none of
 loudpi.fuzz.adapters. loudpi-fuzz imports nothing from
 the programs that use it, so it installs and runs alone.
@@ -19,6 +20,7 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 if TYPE_CHECKING:
     from . import drafts as drafts
+    from . import nip19 as nip19
     from . import timestamps as timestamps
     from ._fuzz import ADDRESS_KIND as ADDRESS_KIND
     from ._fuzz import KINDS as KINDS
@@ -75,7 +77,7 @@ if TYPE_CHECKING:
 FUZZ_VERSION: Final[str] = "3.0.0"
 
 # The public modules read as names of the package.
-MODULES: Final[tuple[str, ...]] = ("drafts", "timestamps")
+MODULES: Final[tuple[str, ...]] = ("drafts", "nip19", "timestamps")
 
 # Each public name, by the module that holds it. They load when first read
 # (PEP 562), so a program, or the test vectors' interpreter, that imports one part
