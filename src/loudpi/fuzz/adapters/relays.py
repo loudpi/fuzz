@@ -1,10 +1,11 @@
 """The relay adapter: Nostr relays on nostr-sdk, a ports.Relays.
 
-NostrRelays reads with filters from the relays named and, for each outbox
-key, from the write relays of its newest relay list (NIP-65), at most
-MAX_OUTBOX of them; and sends an event to the relays named alone, never to
-one an event names. Each call runs one nostr-sdk client in a loop of its own
-(adapters._loop), shut down before the call returns.
+NostrRelays reads with filters from the relays given and the relays named
+for the call and, for each outbox key, from the write relays of its newest
+relay list (NIP-65), at most MAX_OUTBOX of them; and sends an event to the
+relays named alone, never to one an event names. Each call runs one
+nostr-sdk client in a loop of its own (adapters._loop), shut down before the
+call returns.
 
 Every relay passes the host guard (adapters.outbound) before nostr-sdk is
 given it: a ws or wss URL with no credentials, whose name resolves to public
@@ -19,15 +20,19 @@ for the whole process, which the library's one loop per call rules
 out.
 
 A query gives every event seen whose id and signature hold (NIP-01) and that
-matches a filter asked, each once, kind 5 included, so only the View applies
-withdrawals; and the relays not read in time or refused by the guard.
+matches a filter asked, at most the filter's limit, and at most the cap, per
+relay, each once, kind 5 included, so only the View applies withdrawals; a
+report per relay tried, the guard's refusals among them; and the write relays
+read for each outbox key. Each filter is its own REQ, sent with its limit.
 """
 
+import ast
 import asyncio
 import datetime
 import json
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import cast
 
 from nostr_sdk import (
@@ -45,7 +50,7 @@ from nostr_sdk import Filter as SdkFilter
 from ..events.nip01 import JsonObject, problem
 from ..model.values import Key, RefusedError
 from ..network import relay_url
-from ..ports import Filter, Outcome, OutcomeStatus, RelayAnswer
+from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
 from . import _outbox, outbound
 from ._loop import run_call
 
@@ -115,36 +120,70 @@ class NostrRelays:
         *,
         outbox: Sequence[Key],
         timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
     ) -> RelayAnswer:
+        asked = [f.capped(cap) for f in filters]
+        lists = Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(outbox)).capped(cap)
+        if not asked:
+            return RelayAnswer((), ())
         until = inner(timeout)
-        passed, refused = self.admitted(relays, until)
+        reads: dict[str, Read] = {}
+        given = self.tried(relays, reads, until)
+        extra = self.tried(named, reads, until)
         return run_call(
-            lambda: self._query(filters, passed, refused, outbox, until), max(0.0, timeout)
+            lambda: self._query(asked, given, extra, outbox, lists, reads, until),
+            max(0.0, timeout),
         )
 
     async def _query(
         self,
-        filters: Sequence[Filter],
-        passed: list[str],
-        refused: list[str],
+        asked: list[Filter],
+        given: list[str],
+        extra: list[str],
         outbox: Sequence[Key],
+        lists: Filter,
+        reads: dict[str, Read],
         until: float,
     ) -> RelayAnswer:
         client = new_client()
-        missed = list(refused)
+        outboxes: list[tuple[Key, tuple[str, ...]]] = []
         try:
-            found = await fetch(client, passed, filters, until, missed)
+            for read in await fetch(client, given + extra, asked, until):
+                reads[read.relay] = read
             if outbox:
-                lists = Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(outbox))
-                listed = await fetch(client, passed, [lists], until, missed)
-                write = _outbox.outboxes(listed)
-                named = [url for key in outbox for url in write.get(key, ())[:MAX_OUTBOX]]
-                extra, guarded = self.admitted([url for url in named if url not in passed], until)
-                missed += guarded
-                found += await fetch(client, extra, filters, until, missed)
+                listed = await fetch(client, given, [lists], until)
+                for read in listed:
+                    reads[read.relay] = joined(reads[read.relay], read)
+                write = _outbox.outboxes(e for read in listed for e in verified(read.events))
+                keys = dict.fromkeys(outbox)
+                outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
+                more = self.tried((url for _, urls in outboxes for url in urls), reads, until)
+                for read in await fetch(client, more, asked, until):
+                    reads[read.relay] = read
         finally:
             await client.shutdown()
-        return RelayAnswer(tuple(unique(found)), tuple(dict.fromkeys(missed)))
+        events: dict[str, JsonObject] = {}
+        reports = []
+        for read in reads.values():
+            kept = verified(read.events)
+            for event in kept:
+                events.setdefault(event["id"], event)
+            ids = tuple(dict.fromkeys(event["id"] for event in kept))
+            reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids))
+        missed = tuple(report.relay for report in reports if not report.eose)
+        return RelayAnswer(tuple(events.values()), missed, tuple(reports), tuple(outboxes))
+
+    def tried(self, relays: Iterable[str], reads: dict[str, Read], until: float) -> list[str]:
+        """The relays past the host guard and not yet tried, each once in its
+        normal form; each the guard refuses joins reads as such."""
+        passed, refused = self.admitted(relays, until)
+        for url in refused:
+            reads.setdefault(url, Read(url, (), False, error="refused by the host guard"))
+        fresh = [url for url in passed if url not in reads]
+        for url in fresh:
+            reads[url] = Read(url, (), False, error="not read")
+        return fresh
 
     def send(
         self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
@@ -225,46 +264,80 @@ def left(until: float) -> datetime.timedelta:
     return datetime.timedelta(seconds=max(0.0, until - time.monotonic()))
 
 
+@dataclass(frozen=True, slots=True)
+class Read:
+    """What one relay sent for the filters: its events, as sent; whether it
+    sent EOSE for each; whether it gave as many as a filter's limit allows;
+    and why it failed."""
+
+    relay: str
+    events: tuple[JsonObject, ...]
+    eose: bool
+    capped: bool = False
+    error: str | None = None
+
+
+def joined(first: Read, then: Read) -> Read:
+    """first, with what then says of the same relay's EOSE, cap and error."""
+    eose = first.eose and then.eose
+    capped = first.capped or then.capped
+    return replace(first, eose=eose, capped=capped, error=first.error or then.error)
+
+
 async def fetch(
-    client: Client, relays: list[str], filters: Sequence[Filter], until: float, missed: list[str]
-) -> list[JsonObject]:
-    """The events each relay sends for the filters, each relay read at once,
-    within until; a relay not read whole in time joins missed."""
+    client: Client, relays: list[str], filters: Sequence[Filter], until: float
+) -> list[Read]:
+    """What each relay sends for the filters, each with its limit, each relay
+    read at once, within until. nostr-sdk ends a read at EOSE or at its
+    timeout and says neither, so a relay sent EOSE when its read ends before
+    until, within the limit, with the relay still connected."""
     if not relays or not filters:
         return []
     urls = [RelayUrl.parse(url) for url in relays]
     for url in urls:
         await client.add_relay(url)
     await client.try_connect(left(halfway(until)))
-    asked = [(f, SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
+    asked = [(f.limit or 0, SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
 
-    async def one(url: RelayUrl, name: str) -> list[JsonObject]:
+    async def one(url: RelayUrl, name: str) -> Read:
         found: list[JsonObject] = []
+        capped = False
+        relay = await client.relay(url)
+        if relay is None or relay.status() != RelayStatus.CONNECTED:
+            return Read(name, (), False, error="not reached")
         try:
-            relay = await client.relay(url)
-            if relay is None or relay.status() != RelayStatus.CONNECTED:
-                missed.append(name)
-                return found
-            for _, sdk_filter in asked:
-                for event in await relay.fetch_events(sdk_filter, left(until), EXIT_ON_EOSE()):
-                    if sdk_filter.match_event(event):
-                        found.append(json.loads(event.as_json()))
-        except NostrSdkError:
-            missed.append(name)
-        return found
+            for limit, sdk_filter in asked:
+                # One event past the limit is read, to tell a relay that ignores it.
+                sent = await relay.fetch_events(
+                    sdk_filter, left(until), EXIT_ON_EOSE(), max_events=limit + 1
+                )
+                ended = time.monotonic() < until and len(sent) <= limit
+                matching = [event for event in sent if sdk_filter.match_event(event)]
+                found += [json.loads(event.as_json()) for event in matching[:limit]]
+                capped = capped or len(matching) >= limit
+                if not ended:
+                    return Read(name, tuple(found), False, capped)
+                if relay.status() != RelayStatus.CONNECTED:
+                    return Read(name, tuple(found), False, capped, "disconnected")
+        except NostrSdkError as error:
+            return Read(name, tuple(found), False, capped, said(error))
+        return Read(name, tuple(found), True, capped)
 
     reads = (one(url, name) for url, name in zip(urls, relays, strict=True))
-    answers = await asyncio.gather(*reads)
-    return [event for answer in answers for event in answer]
+    return list(await asyncio.gather(*reads))
 
 
-def unique(events: Iterable[JsonObject]) -> list[JsonObject]:
-    """The events whose id and signature hold, each id once, in order."""
-    seen: set[str] = set()
-    kept = []
-    for event in events:
-        if problem(event) is not None or event["id"] in seen:
-            continue
-        seen.add(event["id"])
-        kept.append(event)
-    return kept
+def said(error: NostrSdkError) -> str:
+    """The text of a nostr-sdk error, such as a relay's CLOSED reason, which
+    the binding gives as the repr of a string."""
+    text = str(error)
+    try:
+        found = ast.literal_eval(text)
+    except ValueError, SyntaxError:
+        return text
+    return found if isinstance(found, str) else text
+
+
+def verified(events: Iterable[JsonObject]) -> list[JsonObject]:
+    """The events whose id and signature hold, in order."""
+    return [event for event in events if problem(event) is None]

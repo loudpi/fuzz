@@ -3,7 +3,7 @@ slot of fuzz.Client (everything the library plugs in is a slot).
 
 - ChainSource, the chain server, and what it answers: ChainTx and History.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
-  and an Outcome per relay sent to.
+  with a RelayReport per relay read, and an Outcome per relay sent to.
 - Signer, which signs Nostr events with a key, and Wallet, which signs for
   a Bitcoin address: the only way the library signs anything. The caller passes
   one in per call; the library keeps none.
@@ -14,11 +14,11 @@ Each timeout is the seconds the call has left.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from .model.chain import Transaction
-from .model.values import BitcoinAddress, BlockHash, FileHash, Key, Txid
+from .model.values import BitcoinAddress, BlockHash, FileHash, Key, RefusedError, Txid
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,32 +59,75 @@ class ChainSource(Protocol):
         ...
 
 
+# The events one relay gives per filter in one query, at most, unless the
+# call names another cap: the default limit strfry gives.
+CAP = 500
+
+
 @dataclass(frozen=True, slots=True)
 class Filter:
-    """A NIP-01 filter: kinds, authors, and tag values by tag letter."""
+    """A NIP-01 filter: kinds, authors, tag values by tag letter, event ids,
+    the oldest and newest created_at, and the events a relay gives at most.
+    A field left empty or None asks nothing of it."""
 
     kinds: tuple[int, ...]
     authors: tuple[Key, ...] = ()
     tags: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    ids: tuple[str, ...] = ()
+    since: int | None = None
+    until: int | None = None
+    limit: int | None = None
 
     def as_json(self) -> dict[str, object]:
         """The filter as NIP-01's JSON writes it."""
         found: dict[str, object] = {"kinds": list(self.kinds)}
+        if self.ids:
+            found["ids"] = list(self.ids)
         if self.authors:
             found["authors"] = list(self.authors)
         for letter, values in self.tags:
             found["#" + letter] = list(values)
+        for name, number in (("since", self.since), ("until", self.until), ("limit", self.limit)):
+            if number is not None:
+                found[name] = number
         return found
+
+    def capped(self, cap: int) -> Filter:
+        """The filter with its limit at most cap, and cap when it has none;
+        RefusedError for a cap below one."""
+        if cap < 1:
+            raise RefusedError(f"a cap is at least one event, not {cap}")
+        return replace(self, limit=cap if self.limit is None else min(self.limit, cap))
+
+
+@dataclass(frozen=True, slots=True)
+class RelayReport:
+    """What one relay did in one query. eose: it sent EOSE for every filter
+    asked, so it gave all it holds of them. capped: it gave as many events as
+    a filter's limit allows, so it may hold more, or more, and was read no
+    further. error: why it failed, as the relay or the library says it, or
+    None; a relay with no EOSE, no error and no cap was late. ids: the
+    events of the answer it sent, each once, in the order sent."""
+
+    relay: str
+    eose: bool
+    capped: bool = False
+    error: str | None = None
+    ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class RelayAnswer:
     """The events the relays sent, verified and matching a filter asked,
-    each once, kind 5 included, nothing hidden; and the relays not read in
-    time."""
+    each once, kind 5 included, nothing hidden; the relays not read whole in
+    time, those without EOSE; one report per relay tried, in the order
+    tried; and each outbox key with the write relays asked for it, from
+    its newest relay list."""
 
     events: tuple[Mapping[str, object], ...]
     missed: tuple[str, ...]
+    reports: tuple[RelayReport, ...] = ()
+    outboxes: tuple[tuple[Key, tuple[str, ...]], ...] = ()
 
 
 # What became of an event sent to one server: accepted; refused, with the
@@ -103,9 +146,10 @@ class Outcome:
 
 
 class Relays(Protocol):
-    """Nostr relays: read with filters, from the relays named and the write
-    relays (NIP-65) of the outbox keys; and sent to the relays named, never
-    one an event names."""
+    """Nostr relays: read with filters, from the relays given, the relays
+    named for the one call and the write relays (NIP-65) of the outbox keys,
+    at most cap events per filter and relay; and sent to the relays named,
+    never one an event names."""
 
     def query(
         self,
@@ -114,6 +158,8 @@ class Relays(Protocol):
         *,
         outbox: Sequence[Key],
         timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
     ) -> RelayAnswer: ...
 
     def send(

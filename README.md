@@ -80,7 +80,12 @@ Bitcoin network named, and mainnet only with `live=True`; a broadcast to
 mainnet is refused without it, by the client and by `fuzz.Esplora` itself.
 It trusts its one chain server for transactions, spent outputs, the tip and
 the best chain, and checks only its genesis. It sends to its write relays
-and the relays a call names, never to a relay an event names. Each call is
+and the relays a call names, never to a relay an event names. A read
+through `Relays.query` takes at most a cap of events per filter and relay.
+It answers a `RelayAnswer`: its events, the write relays asked for each
+outbox key, and one `RelayReport` per relay tried. A report says whether the
+relay sent EOSE, whether it hit the cap, its error, and the ids of the events
+it sent. A store that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 

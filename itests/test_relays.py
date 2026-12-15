@@ -7,9 +7,9 @@ import unittest
 from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.model.values import RefusedError
-from loudpi.fuzz.ports import Filter, Relays
+from loudpi.fuzz.ports import Filter, RelayReport, Relays
 
-from .processes import Key, free_port, relay
+from .processes import Key, free_port, relay, silent
 
 
 class Sends(unittest.TestCase):
@@ -48,6 +48,105 @@ class TheGuard(unittest.TestCase):
             self.assertEqual(found.missed, (one,))
 
 
+class Reports(unittest.TestCase):
+    """One report per relay tried: its EOSE, its cap, its error and the ids
+    it sent, against a relay that answers, one that refuses, one that is
+    late and one that hits the cap."""
+
+    def test_a_relay_that_answers_sends_eose_and_its_ids(self) -> None:
+        key = Key()
+        note = key.sign(1, content="answered")
+        relays = NostrRelays(loopback=True)
+        with relay() as one, relay() as two:
+            for url in (one, two):
+                self.assertEqual(relays.send(note, [url], timeout=10.0)[0].status, "accepted")
+            asked = Filter(kinds=(1,), authors=(PublicKey(str(note["pubkey"])),))
+            found = relays.query([asked], [one, two], outbox=(), timeout=10.0)
+            ids = (str(note["id"]),)
+            self.assertEqual(
+                found.reports,
+                (RelayReport(one, eose=True, ids=ids), RelayReport(two, eose=True, ids=ids)),
+            )
+            self.assertEqual(found.missed, ())
+
+    def test_a_relay_that_refuses_has_no_eose_and_its_reason(self) -> None:
+        with relay(auth=True) as shut:
+            found = NostrRelays(loopback=True).query(
+                [Filter(kinds=(1,))], [shut], outbox=(), timeout=10.0
+            )
+        (report,) = found.reports
+        self.assertEqual((report.relay, report.eose, report.ids), (shut, False, ()))
+        self.assertTrue(str(report.error).startswith("auth-required:"), report.error)
+        self.assertEqual(found.missed, (shut,))
+
+    def test_a_late_relay_has_no_eose_and_no_error(self) -> None:
+        with silent() as late, relay() as one:
+            found = NostrRelays(loopback=True).query(
+                [Filter(kinds=(1,))], [late, one], outbox=(), timeout=4.0
+            )
+        self.assertEqual(
+            found.reports, (RelayReport(late, eose=False), RelayReport(one, eose=True))
+        )
+        self.assertEqual(found.missed, (late,))
+
+    def test_a_relay_that_hits_the_cap_says_so(self) -> None:
+        key = Key()
+        notes = [key.sign(1, content=str(n)) for n in range(3)]
+        relays = NostrRelays(loopback=True)
+        author = PublicKey(str(notes[0]["pubkey"]))
+        with relay() as one:
+            for note in notes:
+                self.assertEqual(relays.send(note, [one], timeout=10.0)[0].status, "accepted")
+            for cap, limit, capped in ((2, None, True), (5, 1, True), (5, None, False)):
+                with self.subTest(cap=cap, limit=limit):
+                    asked = Filter(kinds=(1,), authors=(author,), limit=limit)
+                    found = relays.query([asked], [one], outbox=(), timeout=10.0, cap=cap)
+                    (report,) = found.reports
+                    self.assertEqual((report.eose, report.capped), (True, capped))
+                    self.assertEqual(len(report.ids), min(3, cap, limit or cap))
+                    self.assertEqual([e["id"] for e in found.events], list(report.ids))
+                    self.assertEqual(found.missed, ())
+
+    def test_ids_since_and_until_reach_the_relay(self) -> None:
+        key = Key()
+        note = key.sign(1, content="one of two")
+        other = key.sign(1, content="two of two")
+        relays = NostrRelays(loopback=True)
+        with relay() as one:
+            for sent in (note, other):
+                self.assertEqual(relays.send(sent, [one], timeout=10.0)[0].status, "accepted")
+            at = int(str(note["created_at"]))
+            by_id = Filter(kinds=(1,), ids=(str(note["id"]),), since=at - 60, until=at + 60)
+            found = relays.query([by_id], [one], outbox=(), timeout=10.0)
+            self.assertEqual([e["id"] for e in found.events], [note["id"]])
+            later = Filter(kinds=(1,), ids=(str(note["id"]),), since=at + 60)
+            self.assertEqual(relays.query([later], [one], outbox=(), timeout=10.0).events, ())
+
+    def test_a_relay_not_reached_or_refused_by_the_guard_says_why(self) -> None:
+        dead = f"ws://127.0.0.1:{free_port()}"
+        found = NostrRelays(loopback=True).query(
+            [Filter(kinds=(1,))], [dead], outbox=(), timeout=4.0
+        )
+        self.assertEqual(found.reports, (RelayReport(dead, eose=False, error="not reached"),))
+        with relay() as one:
+            guarded = NostrRelays().query([Filter(kinds=(1,))], [one], outbox=(), timeout=4.0)
+        self.assertEqual(
+            guarded.reports, (RelayReport(one, eose=False, error="refused by the host guard"),)
+        )
+
+    def test_relays_named_for_the_call_are_read_and_reported(self) -> None:
+        key = Key()
+        note = key.sign(1, content="on the named relay")
+        relays = NostrRelays(loopback=True)
+        with relay() as given, relay() as named:
+            self.assertEqual(relays.send(note, [named], timeout=10.0)[0].status, "accepted")
+            asked = Filter(kinds=(1,), authors=(PublicKey(str(note["pubkey"])),))
+            found = relays.query([asked], [given], outbox=(), timeout=10.0, named=[named])
+            self.assertEqual([e["id"] for e in found.events], [note["id"]])
+            self.assertEqual([r.relay for r in found.reports], [given, named])
+            self.assertEqual(found.reports[1].ids, (str(note["id"]),))
+
+
 class Outbox(unittest.TestCase):
     def test_the_write_relays_of_an_outbox_key_are_read(self) -> None:
         key = Key()
@@ -63,6 +162,9 @@ class Outbox(unittest.TestCase):
             self.assertEqual(plain.events, ())
             found = relays.query([asked], [read], outbox=(author,), timeout=10.0)
             self.assertEqual([e["id"] for e in found.events], [note["id"]])
+            self.assertEqual(found.outboxes, ((author, (write,)),))
+            self.assertEqual([r.relay for r in found.reports], [read, write])
+            self.assertTrue(all(r.eose for r in found.reports))
 
 
 class OneLoopPerCall(unittest.TestCase):

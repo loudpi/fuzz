@@ -6,14 +6,17 @@ the environment of each nak it starts, never on argv, where ps shows it ·
 read by the test run alone, gone at exit.
 """
 
+import base64
+import hashlib
 import json
 import os
 import secrets
 import socket
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from loudpi.fuzz.events.nip01 import JsonObject
 
@@ -38,11 +41,13 @@ def wait_for(port: int, seconds: float = 10.0) -> None:
 
 
 @contextmanager
-def relay(*, blossom: bool = False) -> Iterator[str]:
+def relay(*, blossom: bool = False, auth: bool = False) -> Iterator[str]:
     """A nak relay on 127.0.0.1, its URL, stopped on exit; with blossom, a
-    Blossom server too, on the same port over http."""
+    Blossom server too, on the same port over http; with auth, one that
+    refuses every read and write without NIP-42 authentication."""
     port = free_port()
     extra = ["--blossom"] if blossom else []
+    extra += ["--auth"] if auth else []
     process = subprocess.Popen(
         ["nak", "serve", "--hostname", "127.0.0.1", "--port", str(port), *extra],
         stdin=subprocess.DEVNULL,
@@ -55,6 +60,61 @@ def relay(*, blossom: bool = False) -> Iterator[str]:
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+# The GUID RFC 6455 adds to a websocket key for its accept value.
+WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+@contextmanager
+def silent() -> Iterator[str]:
+    """A relay on 127.0.0.1 that takes the websocket handshake and then never
+    answers, its URL: a read of it is always late. Closed on exit."""
+    server = socket.create_server(("127.0.0.1", 0))
+    held: list[socket.socket] = []
+
+    def hold(conn: socket.socket) -> None:
+        with suppress(OSError):  # a socket shut on exit ends the hold
+            asked = b""
+            while b"\r\n\r\n" not in asked:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                asked += chunk
+            lines = asked.decode().split("\r\n")
+            key = next(
+                line.split(":", 1)[1].strip()
+                for line in lines
+                if line.lower().startswith("sec-websocket-key:")
+            )
+            accept = base64.b64encode(
+                hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest()
+            ).decode()
+            conn.sendall(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode()
+            )
+            while conn.recv(4096):
+                pass
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            held.append(conn)
+            threading.Thread(target=hold, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield f"ws://127.0.0.1:{server.getsockname()[1]}"
+    finally:
+        # A shutdown wakes the threads blocked in accept and recv.
+        for open_socket in (server, *held):
+            with suppress(OSError):
+                open_socket.shutdown(socket.SHUT_RDWR)
+            open_socket.close()
 
 
 class Key:
