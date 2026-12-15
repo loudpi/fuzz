@@ -10,10 +10,13 @@ library holds no key, and a secret key's text is refused by its shape alone,
 before nostr-sdk sees it. No message holds the text given.
 
 A reader takes the text as NIP-19 writes it: lower case, with no nostr:
-before it (NIP-21), and at most 5000 characters, the limit NIP-19 sets. A
-relay that is not a relay URL, and a TLV NIP-19 does not define, are
-skipped. A relay reads back in nostr-sdk's normal form, so an Nprofile
-written with wss://Relay.Example reads back with wss://relay.example.
+before it (NIP-21), and at most 1023 characters, the most nostr-sdk reads
+and writes, below the 5000 NIP-19 asks. A writer refuses a value whose text
+would be longer. A TLV NIP-19 does not define is skipped, and so is a relay
+that is not a relay URL in an nprofile or an naddr, but nostr-sdk refuses an
+nevent that holds one. A relay reads back in nostr-sdk's normal form, so an
+Nprofile written with wss://Relay.Example reads back with
+wss://relay.example.
 """
 
 from collections.abc import Callable
@@ -48,8 +51,12 @@ from .model.values import (
     refused,
 )
 
-# The longest text NIP-19 reads or writes.
-LONGEST: Final[int] = 5000
+# The longest text nostr-sdk reads or writes.
+LONGEST: Final[int] = 1023
+
+# The bytes of a TLV that holds a key or an event id, and of one that holds a kind.
+KEY_TLV: Final[int] = 34
+KIND_TLV: Final[int] = 6
 
 
 @dataclass(frozen=True)
@@ -82,19 +89,20 @@ class Naddr:
 
 def npub(key: Key) -> str:
     """The npub of a key, or RefusedError."""
-    return written("npub", lambda: public_key(key).to_bech32())
+    return written("npub", 32, lambda: public_key(key).to_bech32())
 
 
 def note(id: EventId) -> str:
     """The note of an event id, or RefusedError."""
-    return written("note", lambda: SdkEventId.parse(event_id(id)).to_bech32())
+    return written("note", 32, lambda: SdkEventId.parse(event_id(id)).to_bech32())
 
 
 def nprofile(profile: Nprofile) -> str:
     """The nprofile of a profile, or RefusedError."""
+    key = public_key(profile.key)
+    relays = relay_urls(profile.relays)
     return written(
-        "nprofile",
-        lambda: Nip19Profile(public_key(profile.key), relay_urls(profile.relays)).to_bech32(),
+        "nprofile", KEY_TLV + size_of(relays), lambda: Nip19Profile(key, relays).to_bech32()
     )
 
 
@@ -104,11 +112,13 @@ def nevent(event: Nevent) -> str:
         raise RefusedError(f"nevent: the kind is not a whole number from 0 to {LARGEST_KIND}")
     author = None if event.author is None else public_key(event.author)
     kind = None if event.kind is None else Kind(event.kind)
+    relays = relay_urls(event.relays)
+    size = KEY_TLV + size_of(relays)
+    size += (0 if author is None else KEY_TLV) + (0 if kind is None else KIND_TLV)
     return written(
         "nevent",
-        lambda: Nip19Event(
-            SdkEventId.parse(event_id(event.id)), author, kind, relay_urls(event.relays)
-        ).to_bech32(),
+        size,
+        lambda: Nip19Event(SdkEventId.parse(event_id(event.id)), author, kind, relays).to_bech32(),
     )
 
 
@@ -117,8 +127,11 @@ def naddr(address: Naddr) -> str:
     kind, signer, d = parts_of(coordinate(address.coordinate))
     author = public_key(signer)
     relays = relay_urls(address.relays)
+    size = 2 + len(d.encode()) + KEY_TLV + KIND_TLV + size_of(relays)
     return written(
-        "naddr", lambda: Nip19Coordinate(SdkCoordinate(Kind(kind), author, d), relays).to_bech32()
+        "naddr",
+        size,
+        lambda: Nip19Coordinate(SdkCoordinate(Kind(kind), author, d), relays).to_bech32(),
     )
 
 
@@ -179,16 +192,18 @@ def read[T](text: str, prefix: str, variant: type[T]) -> T:
     raise refused(prefix, text, form_of(prefix)) from None
 
 
-def written(prefix: str, write: Callable[[], str]) -> str:
-    """The text write gives, or RefusedError when nostr-sdk cannot write it
-    or it is longer than NIP-19 reads."""
+def written(prefix: str, size: int, write: Callable[[], str]) -> str:
+    """The text write gives of size bytes, or RefusedError when it would be
+    longer than nostr-sdk reads or nostr-sdk cannot write it. nostr-sdk's own
+    error for a text too long does not say so, so its length is counted
+    first: the prefix, the 1, a character for each 5 bits and the 6 of the
+    checksum."""
+    if len(prefix) + 1 + (8 * size + 4) // 5 + 6 > LONGEST:
+        raise RefusedError(f"{prefix}: longer than {LONGEST} characters, the most nostr-sdk reads")
     try:
-        text = write()
+        return write()
     except NostrSdkError:
         raise RefusedError(f"{prefix}: not a value {form_of(prefix)} holds") from None
-    if len(text) > LONGEST:
-        raise RefusedError(f"{prefix}: longer than {LONGEST} characters")
-    return text
 
 
 def public_key(key: Key) -> PublicKey:
@@ -203,6 +218,11 @@ def relay_urls(relays: tuple[str, ...]) -> list[RelayUrl]:
         return [RelayUrl.parse(relay) for relay in relays]
     except NostrSdkError:
         raise RefusedError("relay: not a relay URL") from None
+
+
+def size_of(relays: list[RelayUrl]) -> int:
+    """The bytes the TLVs of relays take."""
+    return sum(2 + len(str(relay).encode()) for relay in relays)
 
 
 def relay_texts(relays: list[RelayUrl]) -> tuple[str, ...]:

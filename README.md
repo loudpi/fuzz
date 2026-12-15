@@ -105,8 +105,9 @@ and never echo a secret key.
 event id, and `nprofile()`, `nevent()` and `naddr()`, with `from_nprofile()`,
 `from_nevent()` and `from_naddr()`, for an `Nprofile`, an `Nevent` and an
 `Naddr`, which add the relays where each is more likely found. A text that is
-not the form asked raises `fuzz.RefusedError`. It reads no nsec: the library
-holds no key.
+not the form asked, or longer than `nip19.LONGEST`, the 1023 characters
+nostr-sdk reads and writes, raises `fuzz.RefusedError`, and so does a value
+whose text would be longer. It reads no nsec: the library holds no key.
 
 A Fuzz client sits the test vectors through `loudpi.fuzz.test_vectors`: `load()`
 reads a `test-vectors.json`, and `grade()` asks the client each question a test vector holds

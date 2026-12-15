@@ -41,6 +41,20 @@ def tlv(type_: int, value: bytes) -> bytes:
     return bytes([type_, len(value)]) + value
 
 
+# The TLVs of NADDRS[0], with no relay.
+NADDR = tlv(0, ID.encode()) + tlv(2, bytes.fromhex(KEY)) + tlv(3, (39741).to_bytes(4))
+
+
+def padded(prefix: str, data: bytes, length: int) -> str:
+    """The text of prefix with data and then unknown TLVs, near length
+    characters long."""
+    left = (length - len(prefix) - 7) * 5 // 8 - len(data)
+    while left > 257:
+        data += tlv(9, bytes(200))
+        left -= 202
+    return bech32(prefix, data + tlv(9, bytes(left - 2)))
+
+
 # One text of each form, and the reader of each.
 TEXTS = {
     "npub": nip19.npub(KEY),
@@ -155,7 +169,7 @@ class Refused(unittest.TestCase):
                 f"nostr:{text}",
                 KEY,
                 ID,
-                f"{form}1{'q' * 5000}",
+                f"{form}1{'q' * nip19.LONGEST}",
                 text.replace("1", "2", 1),
             )
             for each in given:
@@ -192,6 +206,34 @@ class Refused(unittest.TestCase):
         text = bech32("nprofile", tlv(0, bytes.fromhex(KEY)) + tlv(9, b"later"))
         self.assertEqual(nip19.from_nprofile(text), nip19.Nprofile(KEY))
 
+    def test_a_text_longer_than_nostr_sdk_reads(self) -> None:
+        self.assertEqual(nip19.LONGEST, 1023)
+        cases = {
+            "nprofile": (tlv(0, bytes.fromhex(KEY)), 1023, 1025),
+            "nevent": (tlv(0, bytes.fromhex(ID)), 1023, 1025),
+            "naddr": (NADDR, 1022, 1024),
+        }
+        for form, (data, longest, longer) in cases.items():
+            with self.subTest(form=form):
+                text = padded(form, data, longest)
+                self.assertEqual(len(text), longest)
+                READERS[form](text)
+                text = padded(form, data, longer)
+                self.assertEqual(len(text), longer)
+                self.assert_refused(READERS[form], text)
+
+    def test_a_relay_that_is_not_a_relay_url(self) -> None:
+        """nostr-sdk skips such a relay in an nprofile and an naddr, and
+        refuses an nevent that holds one."""
+        for bad in (b"https://relay.example", b"relay.example", b"wss://", b"\xff\xfe"):
+            with self.subTest(given=bad):
+                text = bech32("nprofile", tlv(0, bytes.fromhex(KEY)) + tlv(1, bad))
+                self.assertEqual(nip19.from_nprofile(text), nip19.Nprofile(KEY))
+                text = bech32("naddr", NADDR + tlv(1, bad))
+                self.assertEqual(nip19.from_naddr(text), nip19.Naddr(NADDRS[0].coordinate))
+                text = bech32("nevent", tlv(0, bytes.fromhex(ID)) + tlv(1, bad))
+                self.assert_refused(nip19.from_nevent, text)
+
 
 class Writing(unittest.TestCase):
     """A value whose fields hold no form is refused, never written."""
@@ -224,6 +266,32 @@ class Writing(unittest.TestCase):
         for kind in (-1, 65536):
             with self.subTest(kind=kind), self.assertRaises(RefusedError):
                 nip19.nevent(nip19.Nevent(ID, (), None, kind))
+
+    def test_a_text_longer_than_nostr_sdk_reads(self) -> None:
+        """Each relay more makes a longer text: each is written up to the
+        longest nostr-sdk reads, and refused past it, with a message that
+        says so."""
+        values: dict[str, Callable[[tuple[str, ...]], str]] = {
+            "nprofile": lambda relays: nip19.nprofile(nip19.Nprofile(KEY, relays)),
+            "nevent": lambda relays: nip19.nevent(nip19.Nevent(ID, relays, KEY, 1)),
+            "naddr": lambda relays: nip19.naddr(nip19.Naddr(NADDRS[0].coordinate, relays)),
+        }
+        for form, write in values.items():
+            with self.subTest(form=form):
+                relays = ("wss://relay.example/" + "x" * 200,) * 2
+                written = 0
+                for more in range(250):
+                    try:
+                        text = write((*relays, "wss://relay.example/" + "x" * more))
+                    except RefusedError as error:
+                        self.assertEqual(
+                            str(error),
+                            f"{form}: longer than 1023 characters, the most nostr-sdk reads",
+                        )
+                        break
+                    self.assertLessEqual(len(text), nip19.LONGEST)
+                    written = len(text)
+                self.assertGreaterEqual(written, nip19.LONGEST - 1)
 
     def test_a_coordinate_that_is_not_one(self) -> None:
         for bad in ("", f"65536:{KEY}:d", f"1:{KEY}", "1:zz:d"):
