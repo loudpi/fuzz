@@ -168,8 +168,10 @@ table above says.
   shapes each of its slots takes: `ChainSource`, `Relays`, `BlobStore`,
   `Signer` and `Wallet`, and `Store`, the kept mode's slot, which holds
   its events. `keep.py` holds the rules each store keeps events by, under its
-  `Caps`, and `memory.py` holds `MemoryStore`. `network.py` holds each network's first block and
-  the forms of a relay URL and an Esplora URL. The core: `model/` is the
+  `Caps`; `memory.py` holds `MemoryStore`, and `file.py` holds `FileStore`,
+  the same rules in one `sqlite3` file that holds its events across a
+  restart. `network.py` holds each network's first block and the forms of
+  a relay URL and an Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,
   signed events, the view of one Fuzz client on one network, and one
   function per derived term; `test_vectors.py` reads the test vectors and grades a Fuzz
