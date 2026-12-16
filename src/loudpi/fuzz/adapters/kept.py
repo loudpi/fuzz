@@ -1,22 +1,36 @@
 """The kept loop on relays: one thread, fuzz-kept, runs one asyncio.Runner
 and one nostr-sdk client for as long as the loop runs, follows items on
-each relay and stores the events its live REQs bring.
+each relay and keeps the store current with them.
 
 - Each relay has its own task. It connects the relay itself, nostr-sdk's
   reconnect off, after the host guard passes it: at once, then after a drop
   or failure FIRST_RETRY seconds, doubling to LAST_RETRY until the relay is
-  caught up. It reads the relay's NIP-11 max_subscriptions once, again
+  caught up again. It reads the relay's NIP-11 max_subscriptions once, again
   at the next connect when the fetch fails.
 - The items followed on a relay are merged into live REQs, limit 0, within
   the REQ budget (adapters._reqs). Items over the budget are not followed
-  there, counted in Status.unfollowed. A change of filters swaps one REQ
-  at a time: the new one is opened and its EOSE awaited, then the old one
-  closed. A new REQ with no EOSE in WAIT seconds, or CLOSED, is closed and
-  the old one kept. A live REQ the relay closes is opened again. nostr-sdk
-  sends the live REQs again on its own after each connect.
-- A failure of a REQ or the store is put in Status.error, and the step
-  tried again after FIRST_RETRY seconds, doubling to LAST_RETRY until the
-  relay is caught up.
+  there: not caught up, not marked, counted in Status.unfollowed. A change
+  of filters swaps one REQ at a time: the new one is opened and its EOSE
+  awaited, then the old one closed; an item the old one held that no open
+  REQ with its EOSE holds is caught up again. A new REQ with no EOSE in
+  WAIT seconds, or CLOSED, is closed and the old one kept. A live REQ the
+  relay closes is opened again and its items caught up. nostr-sdk sends the
+  live REQs again on its own after each connect.
+- After each connect, for each item newly followed, and for each item that
+  was in no live REQ for a time, the relay is caught up: by negentropy
+  (NIP-77), direction down and dry run, against the store's items for each
+  merged filter, the ids missing read 500 at a time; a relay whose
+  negentropy fails once is read by REQ, and tried with negentropy again a
+  day later. By REQ an item with a mark is read since its mark less MARGIN
+  seconds, one with none whole, each paged back by until (_reqs.paged),
+  each page stored as it comes.
+- A failure of a REQ, a catch-up or the store is put in Status.error, and
+  the step tried again after FIRST_RETRY seconds, doubling to LAST_RETRY
+  until the relay is caught up again. A store failure on a live event puts
+  its REQ's items to be caught up again.
+- A mark is the local clock at the start of an item's last completed
+  catch-up. While a relay stays caught up its marks move to the local clock
+  once every MARKS seconds.
 - Every event is checked as it comes: it must match a filter asked, its id
   and signature must hold, then Fuzz must read it (model.events.held), a
   relay list (NIP-65) apart. One that Fuzz does not read goes to the store's
@@ -30,6 +44,7 @@ through call_soon_threadsafe and read Status under a lock.
 """
 
 import asyncio
+import datetime
 import json
 import logging
 import secrets
@@ -37,7 +52,8 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import cast
 
 from nostr_sdk import (
@@ -45,12 +61,17 @@ from nostr_sdk import (
     ClientBuilder,
     ClientNotification,
     ClientNotificationStream,
+    EventId,
+    NegentropyItem,
     NostrSdkError,
     RelayMessageEnum,
     RelayOptions,
     RelayStatus,
     RelayUrl,
     ReqTarget,
+    SyncDirection,
+    SyncOptions,
+    Timestamp,
 )
 from nostr_sdk import Filter as SdkFilter
 
@@ -59,27 +80,37 @@ from ..events.nip01 import JsonObject, problem
 from ..model.events import held
 from ..model.values import BitcoinNetwork, FuzzError, RefusedError
 from ..network import relay_url
-from ..ports import Filter, Store
+from ..ports import CAP, Filter, Store
 from . import USER_AGENT, _reqs, outbound
-from .relays import ENDS, said
+from .relays import ENDS, EXIT_ON_EOSE, Answer, said
 
 logger = logging.getLogger(__name__)
 
 FIRST_RETRY = 5.0
 LAST_RETRY = 300.0
-# Seconds to wait for a connect, a guard or an EOSE.
+# Seconds a since read reaches back before a mark, for clocks that differ.
+MARGIN = 600
+MARKS = 60.0
+NEGENTROPY_AGAIN = 86400.0
+SYNC_TIMEOUT = 3.0
+BY_ID = 500
+# Seconds to wait for a connect, a guard, an EOSE or a REQ's stream.
 WAIT = 10.0
 # The client's notification buffer, in messages.
 NOTES = 16384
 # nostr-sdk's generated binding leaves these constructors unannotated.
 NO_RECONNECT = cast(Callable[[], RelayOptions], RelayOptions)().reconnect(False)
+DOWN = cast(Callable[[], SyncOptions], SyncOptions)().direction(SyncDirection.DOWN).dry_run()
 
 
 @dataclass(frozen=True, slots=True)
 class Status:
-    """What the loop knows of one relay. caught_up: connected, and every
-    live REQ has had its EOSE. last: the local time it was last caught up,
-    None if never. unfollowed: items over its REQ budget. error: the last
+    """What the loop knows of one relay. caught_up: connected, every item
+    followed there caught up since the last connect, and every live REQ has
+    had its EOSE. last: the local time it was last caught up, None if never.
+    negentropy: its last catch-up used NIP-77. unfollowed: items over its
+    REQ budget. unsure: each item and second whose events paging could not
+    read whole, until a negentropy catch-up reads them. error: the last
     failure since it was last caught up, such as why it is not connected or
     the reason of a REQ it closed."""
 
@@ -87,17 +118,20 @@ class Status:
     connected: bool = False
     caught_up: bool = False
     last: float | None = None
+    negentropy: bool = False
     unfollowed: int = 0
+    unsure: tuple[tuple[str, int], ...] = ()
     error: str | None = None
 
 
 class Sub:
-    """One live REQ: its id, its filters, whether its EOSE came, and the
-    reason of a CLOSED."""
+    """One live REQ: its id, its filters, the names of the items they hold,
+    whether its EOSE came, and the reason of a CLOSED."""
 
     def __init__(self, filters: tuple[Filter, ...]) -> None:
         self.id = secrets.token_hex(8)
         self.filters = filters
+        self.names = frozenset(_reqs.name(item) for item in _reqs.items(filters))
         self.eose = False
         self.reason: str | None = None
         self.ended = asyncio.Event()
@@ -117,12 +151,20 @@ class Watch:
         self.subscriptions: int | None = None
         self.plan = _reqs.plan((), _reqs.budget(None))
         self.live: list[Sub] = []
+        self.pending: set[str] = set()
+        # The items a catch-up running reads.
+        self.catching: set[str] = set()
         self.up = False
         self.read_nip11 = False
         self.delay = FIRST_RETRY
         self.pause = FIRST_RETRY
         self.retry = 0.0
+        self.failed: float | None = None
+        self.negentropy = False
+        self.unsure: dict[str, tuple[int, ...]] = {}
+        self.largest = 0
         self.last: float | None = None
+        self.marked = 0.0
         self.error: str | None = None
         self.wake = asyncio.Event()
         self.task: asyncio.Task[None] | None = None
@@ -130,6 +172,9 @@ class Watch:
         self.after: asyncio.Task[None] | None = None
         # The follow() call it serves.
         self.asked = 0
+
+    def followed(self) -> set[str]:
+        return {_reqs.name(item) for item in self.plan.followed}
 
 
 def no_running_loop(what: str) -> None:
@@ -156,6 +201,7 @@ class Loop:
         self.loopback = loopback
         self.watches: dict[str, Watch] = {}
         self.subs: dict[str, tuple[Watch, Sub]] = {}
+        self.answers: dict[str, Answer] = {}
         self.seen: dict[str, Status] = {}
         # The last follow() call of each relay, under lock.
         self.asks: dict[str, int] = {}
@@ -260,8 +306,11 @@ class Loop:
             task = self.drops[url] = asyncio.create_task(self.drop(watch))
             task.add_done_callback(lambda done: self.dropped(url, done))
             return
+        before = watch.followed()
         watch.items = items
         self.replan(watch)
+        if watch.up:
+            watch.pending |= watch.followed() - before
         self.publish(watch)
         watch.wake.set()
 
@@ -271,6 +320,8 @@ class Loop:
 
     def replan(self, watch: Watch) -> None:
         watch.plan = _reqs.plan(watch.items, _reqs.budget(watch.subscriptions))
+        watch.pending &= watch.followed()
+        watch.unsure = {n: s for n, s in watch.unsure.items() if n in watch.followed()}
 
     async def drop(self, watch: Watch) -> None:
         """Stop following watch's relay, after the drop of it before."""
@@ -291,7 +342,8 @@ class Loop:
                 self.heard(note.message.as_enum())
 
     def heard(self, message: RelayMessageEnum) -> None:
-        """One message of a relay: an event or the end of a live REQ."""
+        """One message of a relay: an event of a live REQ, or the end of a
+        REQ, live or read."""
         if isinstance(message, RelayMessageEnum.EVENT_MSG):
             found = self.subs.get(message.subscription_id)
             if found is None:
@@ -302,6 +354,9 @@ class Loop:
             except Exception as error:
                 logger.exception("kept: a live event of %s was not stored", watch.url)
                 watch.error = said(error) if isinstance(error, NostrSdkError) else repr(error)
+                if watch.up:
+                    watch.pending |= sub.names & watch.followed()
+                watch.wake.set()
         elif isinstance(message, ENDS):
             found = self.subs.get(message.subscription_id)
             if found is not None:
@@ -311,8 +366,12 @@ class Loop:
                     sub.reason = message.message or "closed with no reason"
                     if sub in watch.live and watch.up:
                         watch.error = f"a live REQ was closed: {sub.reason}"
+                        watch.pending |= sub.names & watch.followed()
                 sub.ended.set()
                 watch.wake.set()
+            answer = self.answers.get(message.subscription_id)
+            if answer is not None:
+                answer.ended(message)
 
     def take(self, raws: Sequence[JsonObject], filters: Sequence[Filter]) -> None:
         """Check each event and give the store those it keeps."""
@@ -357,15 +416,23 @@ class Loop:
                 else:
                     logger.exception("kept: a step on %s failed", watch.url)
                     text = repr(error)
+                if watch.up:
+                    watch.pending = watch.followed()
                 await self.fail(watch, text)
 
     async def step(self, watch: Watch) -> None:
-        """One step of a relay's task: connect, or swap a REQ."""
+        """One step of a relay's task: connect, swap a REQ, catch up, or mark."""
         if not await self.connect(watch) or await self.swap(watch):
+            return
+        if watch.pending and not await self.catch_up(watch):
+            await self.fail(watch, "a catch-up read was not answered whole")
             return
         if self.caught_up(watch):
             watch.last = time.time()
             watch.error, watch.delay, watch.pause = None, FIRST_RETRY, FIRST_RETRY
+            if time.monotonic() - watch.marked >= MARKS:
+                self.store.mark(watch.url, sorted(watch.followed()), int(watch.last))
+                watch.marked = time.monotonic()
         self.publish(watch)
         await self.rest(watch, 1.0)
 
@@ -373,9 +440,16 @@ class Loop:
         live = [sub.filters for sub in watch.live]
         eose = all(sub.eose for sub in watch.live)
         listening = self.listener is not None and not self.listener.done()
-        return listening and watch.up and live == list(watch.plan.reqs) and eose
+        return (
+            listening
+            and watch.up
+            and not (watch.pending or watch.catching)
+            and live == list(watch.plan.reqs)
+            and eose
+        )
 
     def publish(self, watch: Watch) -> None:
+        unsure = tuple((n, s) for n, seconds in watch.unsure.items() for s in seconds)
         error = watch.error
         if self.listener is not None and self.listener.done():
             error = "the loop's listener stopped"
@@ -384,7 +458,9 @@ class Loop:
             watch.up,
             self.caught_up(watch),
             watch.last,
+            watch.negentropy,
             len(watch.plan.left),
+            unsure,
             error,
         )
         with self.lock:
@@ -432,6 +508,7 @@ class Loop:
         watch.up, watch.error = True, None
         if not watch.read_nip11:
             await self.nip11(watch)
+        watch.pending = watch.followed()
         return True
 
     async def nip11(self, watch: Watch) -> None:
@@ -501,6 +578,120 @@ class Loop:
         return None
 
     async def close(self, watch: Watch, old: Sub) -> None:
+        """Close old, its items to be caught up when the relay closed it,
+        or when no open REQ with its EOSE holds them."""
         self.subs.pop(old.id, None)
+        held = frozenset[str]().union(*(sub.names for sub in watch.live if sub.eose))
+        if watch.up:
+            lost = old.names if old.closed() else old.names - held
+            watch.pending |= lost & watch.followed()
         with suppress(NostrSdkError):
             await self.client.unsubscribe(old.id)
+
+    async def catch_up(self, watch: Watch) -> bool:
+        """Catch up the pending items; whether every one was. An item put to
+        be caught up while it runs stays pending."""
+        names, watch.pending = watch.pending, set()
+        watch.catching = names
+        try:
+            chosen = [item for item in watch.plan.followed if _reqs.name(item) in names]
+            start = int(time.time())
+            done = None
+            if watch.failed is None or time.monotonic() - watch.failed > NEGENTROPY_AGAIN:
+                done = await self.negentropy(watch, chosen)
+            if done is False or (done is None and not await self.by_req(watch, chosen)):
+                watch.pending |= names & watch.followed()
+                return False
+            watch.negentropy = bool(done)
+            if done:
+                for name in names:
+                    watch.unsure.pop(name, None)
+            self.store.mark(watch.url, sorted(names), start)
+            watch.marked = time.monotonic()
+            return True
+        finally:
+            watch.catching = set()
+
+    async def negentropy(self, watch: Watch, chosen: Sequence[Filter]) -> bool | None:
+        """True when NIP-77 caught the items up, None when the relay does not
+        answer it, False when the relay dropped or a read failed."""
+        relay = await self.client.relay(watch.sdk)
+        if relay is None:
+            return False
+        timeout = datetime.timedelta(seconds=SYNC_TIMEOUT)
+        options = DOWN.initial_timeout(timeout)
+        for filter in _reqs.merged(chosen):
+            known = [
+                NegentropyItem(id=EventId.parse(id), timestamp=Timestamp.from_secs(at))
+                for id, at in self.store.items([filter])
+            ]
+            try:
+                summary = await relay.sync(sdk(filter), known, options)
+            except NostrSdkError:
+                if not await self.connected(watch):
+                    return False
+                watch.failed = time.monotonic()
+                return None
+            missing = [id.to_hex() for id in summary.remote]
+            for at in range(0, len(missing), BY_ID):
+                ids = tuple(missing[at : at + BY_ID])
+                if await self.page(watch, filter, replace(filter, ids=ids, limit=len(ids))) is None:
+                    return False
+        watch.failed = None
+        return True
+
+    async def by_req(self, watch: Watch, chosen: Sequence[Filter]) -> bool:
+        """Read the items by REQ: since each mark less MARGIN, or whole. The
+        seconds paging names unsure are added to those each item has."""
+        marks = self.store.marks(watch.url)
+        bands: dict[int | None, list[Filter]] = {}
+        for item in chosen:
+            mark = marks.get(_reqs.name(item))
+            bands.setdefault(None if mark is None else max(0, mark - MARGIN), []).append(item)
+        for since, items in bands.items():
+            for filter, held_items in _reqs.groups(items):
+                ask = partial(self.page, watch, filter)
+                found = await _reqs.paged(ask, replace(filter, since=since), None, watch.largest)
+                if found is None:
+                    return False
+                watch.largest = found.largest
+                for item in held_items:
+                    name = _reqs.name(item)
+                    unsure = {*watch.unsure.get(name, ()), *found.unsure}
+                    if unsure:
+                        watch.unsure[name] = tuple(sorted(unsure, reverse=True))
+        return True
+
+    async def page(self, watch: Watch, filter: Filter, asked: Filter) -> list[JsonObject] | None:
+        """One REQ to the relay, the events of filter among its answer stored."""
+        found = await self.ask(watch, asked)
+        if found is not None:
+            self.take(found, [filter])
+        return found
+
+    async def ask(self, watch: Watch, filter: Filter) -> list[JsonObject] | None:
+        """The events one REQ to the relay gives, or None when it gave no
+        EOSE in time, sent CLOSED, or dropped."""
+        asked = sdk(filter)
+        limit = filter.limit or CAP
+        id = secrets.token_hex(8)
+        answer = self.answers[id] = Answer(asked, limit)
+        try:
+            target = ReqTarget.manual({watch.sdk: [asked]})
+            wait = datetime.timedelta(seconds=WAIT)
+            stream = await self.client.stream_events(target, id, wait, EXIT_ON_EOSE())
+            while (item := await stream.next()) is not None:
+                if item.event is not None:
+                    answer.take(item.event)
+                if item.error is not None and answer.error is None:
+                    answer.error = item.error
+            if answer.error is None:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(answer.end.wait(), WAIT)
+        except NostrSdkError:
+            return None
+        finally:
+            del self.answers[id]
+        if not answer.eose or answer.matched > limit or not await self.connected(watch):
+            return None
+        return answer.events

@@ -1,7 +1,9 @@
 """The kept loop's steps against a fake nostr-sdk client: live REQs swapped
-when the relay closes one, a store that fails, and a start that fails."""
+when the followed items change or the relay closes one, a store that fails,
+catch-up by REQ page by page, and a start that fails."""
 
 import asyncio
+import json
 import sqlite3
 import unittest
 from collections.abc import Mapping, Sequence
@@ -22,14 +24,17 @@ from nostr_sdk import (
     Timestamp,
 )
 
+from loudpi.fuzz import keep
 from loudpi.fuzz.adapters import _reqs as reqs
 from loudpi.fuzz.adapters import kept
+from loudpi.fuzz.events.nip01 import JsonObject
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key
 from loudpi.fuzz.ports import Added, Filter, Refused
 
 URL = "ws://127.0.0.1:1"
 P = Key("a" * 64)
+PUB = 39741
 
 
 def kinds(*numbers: int) -> list[Filter]:
@@ -98,22 +103,24 @@ class Rig:
         self.loop.watches[URL] = self.watch
 
     def plan(self, items: Sequence[Filter]) -> None:
-        """The items followed, as Loop.followed does."""
+        """The items followed, the new ones pending, as Loop.followed does."""
+        before = self.watch.followed()
         self.watch.items = tuple(items)
         self.loop.replan(self.watch)
-
-    def followed(self) -> set[str]:
-        return {reqs.name(item) for item in self.watch.plan.followed}
+        self.watch.pending |= self.watch.followed() - before
 
     def held(self) -> set[str]:
         """The names of the items an open REQ that had its EOSE holds."""
         live = [sub for sub in self.watch.live if sub.eose and sub.id in self.fake.open]
         return {reqs.name(item) for sub in live for item in reqs.items(sub.filters)}
 
-    async def swaps(self) -> None:
-        """Each swap until none differs."""
+    async def swaps(self) -> list[set[str]]:
+        """Each swap until none differs: the followed items then held by no
+        open REQ and not pending."""
+        lost = []
         while await self.loop.swap(self.watch):
-            pass
+            lost.append(self.watch.followed() - self.held() - self.watch.pending)
+        return lost
 
     async def settle(self) -> None:
         for _ in range(5):
@@ -121,6 +128,18 @@ class Rig:
 
 
 class Swap(unittest.TestCase):
+    def test_an_item_a_swap_moves_out_of_every_open_req_is_pending(self) -> None:
+        async def main() -> list[set[str]]:
+            rig = Rig()
+            rig.plan(kinds(*range(1, 21)))
+            await rig.swaps()
+            rig.watch.pending.clear()
+            rig.plan(kinds(100, *range(1, 21)))
+            self.assertEqual(len(rig.watch.plan.reqs), 3)
+            return await rig.swaps()
+
+        self.assertEqual(asyncio.run(main()), [set(), set(), set()])
+
     def test_a_new_req_the_relay_closes_leaves_the_old_one_open(self) -> None:
         async def main() -> None:
             rig = Rig()
@@ -136,18 +155,20 @@ class Swap(unittest.TestCase):
 
         asyncio.run(main())
 
-    def test_a_live_req_the_relay_closes_is_opened_again(self) -> None:
+    def test_a_live_req_the_relay_closes_is_opened_again_and_its_items_caught_up(self) -> None:
         async def main() -> None:
             rig = Rig()
             rig.plan(kinds(1, 2))
             await rig.swaps()
+            rig.watch.pending.clear()
             old = rig.watch.live[0]
             rig.fake.open.discard(old.id)
             rig.notes.put(RelayMessage.closed(old.id, "error: shutting down"))
             await rig.settle()
             self.assertIn("shutting down", rig.watch.error or "")
+            self.assertEqual(rig.watch.pending, rig.watch.followed())
             self.assertTrue(await rig.loop.swap(rig.watch))
-            self.assertEqual(rig.held(), rig.followed())
+            self.assertEqual(rig.held(), rig.watch.followed())
             self.assertFalse(await rig.loop.swap(rig.watch))
 
         asyncio.run(main())
@@ -163,16 +184,20 @@ K = Key(KEYS.public_key().to_hex())
 
 
 class Failing(unittest.TestCase):
-    def test_a_store_error_on_a_live_event_keeps_the_listener(self) -> None:
+    def test_a_store_error_on_a_live_event_keeps_the_listener_and_catches_the_items_up(
+        self,
+    ) -> None:
         async def main() -> None:
             rig = Rig(Broken())
             rig.plan([Filter(kinds=(1,), authors=(K,))])
             await rig.swaps()
+            rig.watch.pending.clear()
             sub = rig.watch.live[0]
             rig.notes.put(RelayMessage.event(sub.id, signed(1, 1000)))
             await rig.settle()
             self.assertFalse(rig.listener.done())
             self.assertIn("disk I/O error", rig.watch.error or "")
+            self.assertEqual(rig.watch.pending, rig.watch.followed())
 
         asyncio.run(main())
 
@@ -196,6 +221,58 @@ class Failing(unittest.TestCase):
                 task.cancel()
 
         asyncio.run(main())
+
+
+class Pages:
+    """A fake relay for Loop.ask: at most limit events per REQ, newest
+    first; None for each REQ after the first fail ones."""
+
+    def __init__(self, events: list[JsonObject], limit: int, fail: int | None = None) -> None:
+        self.events, self.limit, self.fail, self.asked = events, limit, fail, 0
+
+    async def ask(self, watch: kept.Watch, filter: Filter) -> list[JsonObject] | None:
+        self.asked += 1
+        if self.fail is not None and self.asked > self.fail:
+            return None
+        found = keep.ranked([e for e in self.events if keep.matches(filter, e)])
+        return found[: min(self.limit, filter.limit or self.limit)]
+
+
+def publication(d: str, at: int) -> JsonObject:
+    found: JsonObject = json.loads(signed(PUB, at, d).as_json())
+    return found
+
+
+class ByReq(unittest.TestCase):
+    def test_each_page_is_stored_as_it_comes(self) -> None:
+        events = [publication(f"{n:064x}", 1000 + n) for n in range(5)]
+        store = MemoryStore()
+        item = Filter(kinds=(PUB,), authors=(K,))
+
+        async def main() -> bool:
+            rig = Rig(store)
+            pages = Pages(events, limit=3, fail=1)
+            with mock.patch.object(rig.loop, "ask", pages.ask):
+                return await rig.loop.by_req(rig.watch, [item])
+
+        self.assertFalse(asyncio.run(main()))
+        self.assertEqual(len(store.events([item])), 3)
+
+    def test_unsure_seconds_stay_until_negentropy_reads_them(self) -> None:
+        item = Filter(kinds=(PUB,), authors=(K,))
+        name = reqs.name(item)
+        store = MemoryStore()
+        store.mark(URL, [name], 5000)
+
+        async def main() -> tuple[int, ...]:
+            rig = Rig(store)
+            rig.watch.unsure[name] = (900,)
+            pages = Pages([publication("0" * 64, 4800)], limit=500)
+            with mock.patch.object(rig.loop, "ask", pages.ask):
+                self.assertTrue(await rig.loop.by_req(rig.watch, [item]))
+            return rig.watch.unsure[name]
+
+        self.assertEqual(asyncio.run(main()), (900,))
 
 
 class Start(unittest.TestCase):

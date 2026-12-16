@@ -1,7 +1,8 @@
 """The kept loop on relays against nak relays the sandbox runs on
-127.0.0.1: live events after EOSE, a follow change across REQs, a relay
-followed again at once, the REQ budget, the host guard, and fuzz.Client
-beside it on the main thread."""
+127.0.0.1: live events after EOSE, a drop and its catch-up with and without
+NIP-77, a backdated event, a key followed later, a set of 500 items, a
+follow change across REQs, a relay followed again at once, the REQ budget,
+the host guard, and fuzz.Client beside it on the main thread."""
 
 import hashlib
 import json
@@ -103,6 +104,73 @@ class Live(unittest.TestCase):
             new = publication(keys, file(1))
             send(relay.url, new)
             self.assertTrue(until(lambda: held(store, new), 10.0))
+
+
+class Drop(unittest.TestCase):
+    def drop(self, negentropy: bool) -> tuple[Status, Store, dict[str, object], dict[str, object]]:
+        keys = Keys.generate()
+        first = publication(keys, file(1))
+        relay = SANDBOX[0].restartable([first], negentropy=negentropy)
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(keys)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertTrue(held(store, first))
+            self.assertEqual(status(loop, relay.url).unsure, ())
+            relay.stop()
+            self.assertTrue(until(lambda: not status(loop, relay.url).connected, 10.0))
+            after = publication(keys, file(2))
+            # Dated an hour back: older than the mark less 10 minutes.
+            backdated = publication(keys, file(3), int(time.time()) - 3600)
+            relay.start([first, after, backdated])
+            self.assertTrue(until(caught_up(loop, relay.url), 60.0))
+            self.assertTrue(held(store, after))
+            return status(loop, relay.url), store, after, backdated
+
+    def test_a_drop_is_caught_up_with_negentropy_backdated_events_among_them(self) -> None:
+        found, store, _, backdated = self.drop(negentropy=True)
+        self.assertTrue(found.negentropy)
+        self.assertTrue(held(store, backdated))
+
+    def test_a_drop_is_caught_up_since_the_mark_without_negentropy(self) -> None:
+        found, store, _, backdated = self.drop(negentropy=False)
+        self.assertFalse(found.negentropy)
+        # The limit the design writes: older than the mark less 10 minutes.
+        self.assertFalse(held(store, backdated))
+
+
+class Later(unittest.TestCase):
+    def test_a_key_followed_later_on_a_relay_without_nip77_gets_all_its_old_events(self) -> None:
+        first, later = Keys.generate(), Keys.generate()
+        now = int(time.time())
+        # More than nak gives for one REQ, three to a second.
+        old = [publication(later, file(n), now - 5000 + n // 3) for n in range(1200)]
+        relay = SANDBOX[0].restartable(old)
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(first)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            loop.follow(relay.url, [publications(first), publications(later)])
+            self.assertTrue(until(lambda: held(store, *old), 60.0))
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertEqual(status(loop, relay.url).unsure, ())
+
+
+class Sets(unittest.TestCase):
+    def test_a_set_of_500_items_is_followed_and_kept_current(self) -> None:
+        keys = Keys.generate()
+        now = int(time.time())
+        ds = [file(n) for n in range(500)]
+        items = [publication(keys, d, now - 1000) for d in ds]
+        relay = SANDBOX[0].restartable(items, negentropy=True)
+        followed = Filter(kinds=(PUB,), authors=(key(keys),), tags=(("d", tuple(ds)),))
+        with running() as (loop, store):
+            loop.follow(relay.url, [followed])
+            self.assertTrue(until(lambda: held(store, *items), 60.0))
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertEqual(status(loop, relay.url).unfollowed, 0)
+            newer = publication(keys, ds[7])
+            send(relay.url, newer)
+            self.assertTrue(until(lambda: held(store, newer), 10.0))
+            self.assertFalse(held(store, items[7]))
 
 
 class Change(unittest.TestCase):
