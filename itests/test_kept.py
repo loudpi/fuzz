@@ -1,0 +1,258 @@
+"""The kept loop on relays against nak relays the sandbox runs on
+127.0.0.1: live events after EOSE, a drop and its catch-up with and without
+NIP-77, a backdated event, a key followed later, a set of 500 items, a
+follow change across REQs, a relay followed again at once, the REQ budget,
+the host guard, and fuzz.Client beside it on the main thread."""
+
+import hashlib
+import json
+import socket
+import time
+import unittest
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from functools import partial
+
+from nostr_sdk import EventBuilder, Keys, Kind, Tag, Timestamp
+
+from loudpi.fuzz import _fuzz as fuzz
+from loudpi.fuzz import testing
+from loudpi.fuzz.adapters.kept import Loop, Status
+from loudpi.fuzz.adapters.relays import NostrRelays
+from loudpi.fuzz.memory import MemoryStore
+from loudpi.fuzz.model.terms import is_publication
+from loudpi.fuzz.model.values import Coordinate, Key
+from loudpi.fuzz.ports import Filter, Store
+
+PUB = fuzz.PUBLICATION_KIND
+SANDBOX: list[testing.Sandbox] = []
+
+
+def setUpModule() -> None:
+    stack = ExitStack()
+    SANDBOX.append(stack.enter_context(testing.sandbox()))
+    unittest.addModuleCleanup(stack.close)
+
+
+def file(n: int, salt: str = "") -> str:
+    return hashlib.sha256(f"{salt}{n}".encode()).hexdigest()
+
+
+def publication(keys: Keys, d: str, at: int | None = None) -> dict[str, object]:
+    """A publication of d by keys, dated at, or now."""
+    builder = EventBuilder(Kind(PUB), "").tags([Tag.parse(["d", d])])
+    if at is not None:
+        builder = builder.custom_created_at(Timestamp.from_secs(at))
+    found: dict[str, object] = json.loads(builder.finalize(keys).as_json())
+    return found
+
+
+def key(keys: Keys) -> Key:
+    return Key(keys.public_key().to_hex())
+
+
+def publications(keys: Keys) -> Filter:
+    return Filter(kinds=(PUB, 5), authors=(key(keys),))
+
+
+def held(store: Store, *events: Mapping[str, object]) -> bool:
+    ids = {str(e["id"]) for e in events}
+    found = store.events([Filter(kinds=(), ids=tuple(ids))])
+    return {str(e["id"]) for e in found} == ids
+
+
+def until(check: Callable[[], bool], seconds: float = 30.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.1)
+    return check()
+
+
+def status(loop: Loop, url: str) -> Status:
+    return next(found for found in loop.status() if found.relay == url)
+
+
+def caught_up(loop: Loop, url: str) -> Callable[[], bool]:
+    return lambda: status(loop, url).caught_up
+
+
+@contextmanager
+def running(*, loopback: bool = True) -> Iterator[tuple[Loop, Store]]:
+    store = MemoryStore()
+    loop = Loop(store, "regtest", loopback=loopback)
+    loop.start()
+    try:
+        yield loop, store
+    finally:
+        loop.stop()
+
+
+def send(url: str, event: Mapping[str, object]) -> None:
+    outcomes = NostrRelays(loopback=True).send(event, [url], timeout=10.0)
+    assert [o.status for o in outcomes] == ["accepted"], outcomes
+
+
+class Live(unittest.TestCase):
+    def test_an_event_sent_after_eose_arrives_live(self) -> None:
+        relay = SANDBOX[0].restartable()
+        keys = Keys.generate()
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(keys)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            new = publication(keys, file(1))
+            send(relay.url, new)
+            self.assertTrue(until(lambda: held(store, new), 10.0))
+
+
+class Drop(unittest.TestCase):
+    def drop(self, negentropy: bool) -> tuple[Status, Store, dict[str, object], dict[str, object]]:
+        keys = Keys.generate()
+        first = publication(keys, file(1))
+        relay = SANDBOX[0].restartable([first], negentropy=negentropy)
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(keys)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertTrue(held(store, first))
+            self.assertEqual(status(loop, relay.url).unsure, ())
+            relay.stop()
+            self.assertTrue(until(lambda: not status(loop, relay.url).connected, 10.0))
+            after = publication(keys, file(2))
+            # Dated an hour back: older than the mark less 10 minutes.
+            backdated = publication(keys, file(3), int(time.time()) - 3600)
+            relay.start([first, after, backdated])
+            self.assertTrue(until(caught_up(loop, relay.url), 60.0))
+            self.assertTrue(held(store, after))
+            return status(loop, relay.url), store, after, backdated
+
+    def test_a_drop_is_caught_up_with_negentropy_backdated_events_among_them(self) -> None:
+        found, store, _, backdated = self.drop(negentropy=True)
+        self.assertTrue(found.negentropy)
+        self.assertTrue(held(store, backdated))
+
+    def test_a_drop_is_caught_up_since_the_mark_without_negentropy(self) -> None:
+        found, store, _, backdated = self.drop(negentropy=False)
+        self.assertFalse(found.negentropy)
+        # The limit the design writes: older than the mark less 10 minutes.
+        self.assertFalse(held(store, backdated))
+
+
+class Later(unittest.TestCase):
+    def test_a_key_followed_later_on_a_relay_without_nip77_gets_all_its_old_events(self) -> None:
+        first, later = Keys.generate(), Keys.generate()
+        now = int(time.time())
+        # More than nak gives for one REQ, three to a second.
+        old = [publication(later, file(n), now - 5000 + n // 3) for n in range(1200)]
+        relay = SANDBOX[0].restartable(old)
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(first)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            loop.follow(relay.url, [publications(first), publications(later)])
+            self.assertTrue(until(lambda: held(store, *old), 60.0))
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertEqual(status(loop, relay.url).unsure, ())
+
+
+class Sets(unittest.TestCase):
+    def test_a_set_of_500_items_is_followed_and_kept_current(self) -> None:
+        keys = Keys.generate()
+        now = int(time.time())
+        ds = [file(n) for n in range(500)]
+        items = [publication(keys, d, now - 1000) for d in ds]
+        relay = SANDBOX[0].restartable(items, negentropy=True)
+        followed = Filter(kinds=(PUB,), authors=(key(keys),), tags=(("d", tuple(ds)),))
+        with running() as (loop, store):
+            loop.follow(relay.url, [followed])
+            self.assertTrue(until(lambda: held(store, *items), 60.0))
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertEqual(status(loop, relay.url).unfollowed, 0)
+            newer = publication(keys, ds[7])
+            send(relay.url, newer)
+            self.assertTrue(until(lambda: held(store, newer), 10.0))
+            self.assertFalse(held(store, items[7]))
+
+
+class Change(unittest.TestCase):
+    def test_items_a_follow_change_moves_to_another_req_stay_live(self) -> None:
+        keys = Keys.generate()
+        relay = SANDBOX[0].restartable()
+        # One item per kind, none merged: 10 to a REQ. The coordinate is
+        # the 20th, in the second REQ, and in the third after the change.
+        kinds = [Filter(kinds=(n,), authors=(key(keys),)) for n in range(30000, 30019)]
+        kinds += [Filter(kinds=(PUB, 5), authors=(key(keys),), tags=(("d", (file(0),)),))]
+        with running() as (loop, store):
+            loop.follow(relay.url, kinds)
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            front = Filter(kinds=(30100,), authors=(key(keys),))
+            loop.follow(relay.url, [front, *kinds])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            moved = publication(keys, file(0))
+            send(relay.url, moved)
+            self.assertTrue(until(lambda: held(store, moved), 10.0))
+
+    def test_a_relay_followed_again_at_once_after_none_is_caught_up_and_live(self) -> None:
+        keys = Keys.generate()
+        relay = SANDBOX[0].restartable()
+        with running() as (loop, store):
+            loop.follow(relay.url, [publications(keys)])
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            again = time.time()
+            loop.follow(relay.url, [])
+            loop.follow(relay.url, [publications(keys)])
+
+            def caught_up_again() -> bool:
+                found = status(loop, relay.url)
+                return found.caught_up and (found.last or 0) > again
+
+            self.assertTrue(until(caught_up_again))
+            new = publication(keys, file(1))
+            send(relay.url, new)
+            self.assertTrue(until(lambda: held(store, new), 10.0))
+
+    def test_items_over_the_req_budget_are_counted_unfollowed(self) -> None:
+        keys = Keys.generate()
+        relay = SANDBOX[0].restartable()
+        # 8 REQs of 10 filters, one item to a filter: 81 leaves one out.
+        items = [Filter(kinds=(n,), authors=(key(keys),)) for n in range(30000, 30081)]
+        with running() as (loop, _):
+            loop.follow(relay.url, items)
+            self.assertTrue(until(caught_up(loop, relay.url)))
+            self.assertEqual(status(loop, relay.url).unfollowed, 1)
+
+
+class Guard(unittest.TestCase):
+    def test_a_relay_the_guard_refuses_is_never_connected(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(4.0)
+            url = f"ws://127.0.0.1:{server.getsockname()[1]}"
+            with running(loopback=False) as (loop, _):
+                loop.follow(url, [publications(Keys.generate())])
+                with self.assertRaises(TimeoutError):
+                    server.accept()
+                found = status(loop, url)
+                self.assertFalse(found.connected)
+                self.assertIn("host guard", found.error or "")
+
+
+class Beside(unittest.TestCase):
+    def test_fuzz_client_reads_and_sends_on_the_main_thread_while_it_runs(self) -> None:
+        sandbox = SANDBOX[0]
+        client = sandbox.client()
+        keys = Keys.generate()
+        with running() as (loop, store):
+            loop.follow(sandbox.relay_url, [publications(keys)])
+            self.assertTrue(until(caught_up(loop, sandbox.relay_url)))
+            for n in range(5):
+                d = file(n, "beside")
+                sent = publication(keys, d)
+                outcomes = client.send(sent, timeout=10.0)
+                self.assertEqual([o.status for o in outcomes], ["accepted"])
+                reading = client.read(publishers=[key(keys)], timeout=10.0)
+                at = Coordinate(f"{PUB}:{key(keys)}:{d}")
+                self.assertTrue(is_publication(reading.view, at))
+                self.assertTrue(until(partial(held, store, sent), 10.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
