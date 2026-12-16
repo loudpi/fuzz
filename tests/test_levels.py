@@ -37,13 +37,16 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "wire",
     ),
     # What was seen: signed events, transactions and the View, the Fuzz
-    # output, the chain reads' shapes, and a payment.
+    # output, the chain reads' shapes, a payment, and the events the kept
+    # mode holds in memory and its rules.
     1: (
         "bitcoin",
         "events",
         "events.deletion",
         "events.proofs",
         "_fuzz",
+        "keep",
+        "memory",
         "model.chain",
         "model.events",
         "model.view",
