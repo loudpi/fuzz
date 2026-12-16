@@ -100,6 +100,15 @@ class Held(Protocol):
         """The held events of kind by key."""
         ...
 
+    def count(self, kind: int, key: str) -> int:
+        """How many events of kind by key are held."""
+        ...
+
+    def oldest(self, kind: int, key: str) -> Event:
+        """The held event of kind by key that ranked() puts last, of a kind
+        and key that has one held."""
+        ...
+
     def refused(self, id: str) -> bool: ...
 
 
@@ -195,9 +204,11 @@ def dropping(event: Event, *, key: bool = False, at: bool = False) -> Change:
 
 
 def record(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
-    names = {named(found) for found in held.of(fuzz.ADDRESS_KIND, event["pubkey"])}
-    address = named(event)
-    if address not in follows.addresses and len(names) >= caps.addresses:
+    """A record of an address no held record of its key names. Each held
+    record of the key names an address of its own, so their count is the
+    count of addresses."""
+    full = held.count(fuzz.ADDRESS_KIND, event["pubkey"]) >= caps.addresses
+    if full and named(event) not in follows.addresses:
         return dropping(event)
     return Change(add=(event,))
 
@@ -205,10 +216,9 @@ def record(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
 def newest(held: Held, event: Event, cap: int) -> Change:
     """A new coordinate of a key whose coordinates of that kind are capped:
     the oldest goes, the arriving one when it is the oldest."""
-    versions = held.of(event["kind"], event["pubkey"])
-    if len(versions) < cap:
+    if held.count(event["kind"], event["pubkey"]) < cap:
         return Change(add=(event,))
-    oldest = ranked(versions)[-1]
+    oldest = held.oldest(event["kind"], event["pubkey"])
     if not newer(event, oldest):
         return dropping(event, at=True)
     return replace(dropping(oldest, at=True), add=(event,), remove=(oldest["id"],))
@@ -225,9 +235,9 @@ def names_held(held: Held, deletion: Event) -> bool:
 
 
 def deletion(held: Held, event: Event, caps: Caps) -> Change:
-    mine = held.of(DELETION, event["pubkey"])
-    if len(mine) < caps.deletions:
+    if held.count(DELETION, event["pubkey"]) < caps.deletions:
         return Change(add=(event,))
+    mine = held.of(DELETION, event["pubkey"])
     free = [found for found in (*mine, event) if not names_held(held, found)]
     if not free:
         return dropping(event, key=True)

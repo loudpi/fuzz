@@ -1,16 +1,22 @@
-"""The keep rules and MemoryStore: the newest version per coordinate, every
-kind 5 kept, each cap, the whole store filled, the ids negentropy is given,
-and the marks. A store takes events already checked, so these events carry
-only the fields a store reads and no signature."""
+"""The keep rules, MemoryStore and FileStore: the newest version per
+coordinate, every kind 5 kept, each cap, the ids negentropy is given, and
+the marks, each class run against both stores; and a file reopened. A
+store takes events already checked, so these events carry only the fields
+a store reads and no signature."""
 
 import hashlib
+import json
+import sqlite3
+import tempfile
 import threading
 import unittest
 from dataclasses import fields
+from pathlib import Path
 from unittest import mock
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import keep
+from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.keep import Caps, Event
 from loudpi.fuzz.memory import MemoryStore, Tables
 from loudpi.fuzz.model.values import Coordinate, Key, RefusedError
@@ -45,13 +51,34 @@ def publication(key: str, d: str, at: int = 1, salt: str = "") -> Event:
     return event(PUB, key, at, ("d", d), salt=salt)
 
 
+class InMemory(unittest.TestCase):
+    """Runs its tests against a MemoryStore."""
+
+    def store(self, caps: Caps | None = None) -> Store:
+        return MemoryStore(caps)
+
+
+class InFile(InMemory):
+    """Runs its tests against a FileStore in a new folder."""
+
+    def folder(self) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def store(self, caps: Caps | None = None) -> Store:
+        store = FileStore(self.folder() / "kept.db", caps)
+        self.addCleanup(store.close)
+        return store
+
+
 def ids(store: Store, *filters: Filter) -> set[object]:
     return {e["id"] for e in store.events(filters or (Filter(kinds=()),))}
 
 
-class Newest(unittest.TestCase):
+class Newest(InMemory):
     def test_the_newest_version_per_coordinate_stays_and_a_tie_goes_to_the_lowest_id(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         old = publication(P, "f" * 64, 1)
         ties = sorted((publication(P, "f" * 64, 2, salt=s) for s in "xy"), key=lambda e: e["id"])
         store.add([ties[1], old, ties[0]])
@@ -60,28 +87,28 @@ class Newest(unittest.TestCase):
         self.assertEqual(found, {(str(e["id"]), int(str(e["created_at"]))) for e in (old, *ties)})
 
     def test_an_older_version_after_a_newer_one_is_refused(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         new, old = publication(P, "f" * 64, 2), publication(P, "f" * 64, 1)
         self.assertEqual(store.add([new]).kept, (new["id"],))
         self.assertEqual(store.add([old]), Added())
         self.assertEqual(ids(store), {new["id"]})
 
     def test_one_relay_list_per_author(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         lists = [event(RELAY_LIST, P, at, ("r", RELAY)) for at in (1, 3, 2)]
         store.add(lists)
         self.assertEqual(ids(store), {lists[1]["id"]})
 
     def test_an_event_held_again_is_not_kept_twice(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         one = publication(P, "f" * 64)
         store.add([one])
         self.assertEqual(store.add([one]), Added())
 
 
-class Deletions(unittest.TestCase):
+class Deletions(InMemory):
     def test_every_kind_5_stays_and_hides_nothing_the_store_holds(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         held = publication(P, "f" * 64, 1)
         at = f"{PUB}:{P}:{'f' * 64}"
         rec = record(P, X)
@@ -94,7 +121,7 @@ class Deletions(unittest.TestCase):
         self.assertEqual(ids(store), {held["id"], rec["id"], *(e["id"] for e in kinds_5)})
 
     def test_over_its_cap_a_kind_5_naming_nothing_held_goes_first(self) -> None:
-        store = MemoryStore(Caps(deletions=2))
+        store = self.store(Caps(deletions=2))
         held = publication(P, "f" * 64)
         naming = event(DELETION, P, 1, ("e", str(held["id"])))
         free = event(DELETION, P, 2, ("e", "0" * 64))
@@ -106,7 +133,7 @@ class Deletions(unittest.TestCase):
         self.assertEqual(ids(store), {held["id"], naming["id"], late["id"]})
 
     def test_over_its_cap_a_kind_5_is_dropped_when_every_one_names_a_held_event(self) -> None:
-        store = MemoryStore(Caps(deletions=1))
+        store = self.store(Caps(deletions=1))
         held = publication(P, "f" * 64)
         naming = event(DELETION, P, 1, ("a", f"{PUB}:{P}:{'f' * 64}"))
         late = event(DELETION, P, 2, ("e", "1" * 64))
@@ -115,9 +142,9 @@ class Deletions(unittest.TestCase):
         self.assertEqual(ids(store), {held["id"], naming["id"]})
 
 
-class Capped(unittest.TestCase):
+class Capped(InMemory):
     def test_over_the_publication_cap_the_newest_coordinates_stay_and_one_is_named(self) -> None:
-        store = MemoryStore(Caps(publications=2))
+        store = self.store(Caps(publications=2))
         first, second, third = (
             publication(P, c * 64, at) for c, at in (("a", 1), ("b", 3), ("c", 2))
         )
@@ -130,20 +157,20 @@ class Capped(unittest.TestCase):
         self.assertEqual(store.add([older]).coordinates, (f"{PUB}:{P}:{'d' * 64}",))
 
     def test_over_the_proof_cap_the_newest_coordinates_stay(self) -> None:
-        store = MemoryStore(Caps(proofs=1))
+        store = self.store(Caps(proofs=1))
         old, new = (event(PROOF, Q, at, ("d", c * 64)) for c, at in (("a", 1), ("b", 2)))
         store.add([old, new])
         self.assertEqual(ids(store), {new["id"]})
 
     def test_only_followed_sets_are_kept(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         store.follow(Follows(sets=frozenset({Coordinate(f"{SET}:{P}:mine")})))
         mine, other = (event(SET, P, 1, ("d", d)) for d in ("mine", "other"))
         store.add([mine, other])
         self.assertEqual(ids(store), {mine["id"]})
 
     def test_a_key_with_three_addresses_is_kept_with_two(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         records = [record(P, a) for a in (X, Y, Z)]
         added = store.add(records)
         self.assertEqual(added.dropped, (records[2]["id"],))
@@ -151,19 +178,19 @@ class Capped(unittest.TestCase):
         self.assertEqual(ids(store), {records[0]["id"], records[1]["id"]})
 
     def test_a_record_naming_a_followed_address_is_kept_beyond_two_addresses(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         store.follow(Follows(addresses=frozenset({Z})))
         records = [record(P, a) for a in (X, Y, Z)]
         self.assertEqual(store.add(records).dropped, ())
 
     def test_the_newest_record_per_key_and_address_stays(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         old, new = record(P, X, 1), record(P, X.upper(), 2)
         store.add([old, new])
         self.assertEqual(ids(store), {new["id"]})
 
     def test_the_refused_table_forgets_the_oldest_recorded_first(self) -> None:
-        store = MemoryStore(Caps(refused=2))
+        store = self.store(Caps(refused=2))
         entries = [Refused(c * 64, at, f"1:{P}:") for c, at in (("a", 5), ("b", 1), ("c", 3))]
         store.refuse(entries)
         found = {id for id, _ in store.items([Filter(kinds=(1,))])}
@@ -175,9 +202,9 @@ class Capped(unittest.TestCase):
                 Caps(**{field.name: 0})
 
 
-class Items(unittest.TestCase):
+class Items(InMemory):
     def test_items_hold_kept_capped_refused_and_superseded_ids_of_the_filters(self) -> None:
-        store = MemoryStore(Caps(publications=1))
+        store = self.store(Caps(publications=1))
         old, new = publication(P, "a" * 64, 1), publication(P, "a" * 64, 2)
         capped = publication(P, "b" * 64, 0)
         store.add([old, new, capped])
@@ -190,7 +217,7 @@ class Items(unittest.TestCase):
         self.assertEqual({id for id, _ in store.items([narrow])}, {old["id"], new["id"]})
 
     def test_a_refused_record_is_offered_by_its_i_tag_whatever_its_bitcoin_tag(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         named = ("i", "bitcoin:address:" + X)
         bare = event(ADDR, Q, 1, named)
         other = event(ADDR, Q, 2, ("bitcoin", Y), named)
@@ -199,7 +226,7 @@ class Items(unittest.TestCase):
         self.assertEqual({id for id, _ in store.items([naming])}, {bare["id"], other["id"]})
 
     def test_events_match_filters_as_nip01_reads_them_newest_first_within_a_limit(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         found = [publication(P, c * 64, at) for c, at in (("a", 1), ("b", 3), ("c", 2))]
         store.add([*found, record(P, X)])
         answer = store.events([Filter(kinds=(PUB,), authors=(P,), limit=2)])
@@ -208,8 +235,21 @@ class Items(unittest.TestCase):
         self.assertEqual(len(store.events([by_i])), 1)
         self.assertEqual(store.events([Filter(kinds=(PUB,), since=2, until=2)])[0], found[2])
 
+    def test_events_dated_past_2_to_the_63_are_held_refused_and_read_exactly(self) -> None:
+        store = self.store(Caps(publications=1))
+        far = 2**64 - 1
+        unread = event(1, P, far)
+        self.assertEqual(store.add([unread]), Added())
+        store.refuse([Refused("e" * 64, far, f"1:{P}:")])
+        found = set(store.items([Filter(kinds=(1,))]))
+        self.assertEqual(found, {(str(unread["id"]), far), ("e" * 64, far)})
+        new, old = publication(P, "a" * 64, far), publication(P, "b" * 64, far - 1)
+        self.assertEqual(store.add([new, old]).dropped, (old["id"],))
+        self.assertEqual(ids(store, Filter(kinds=(PUB,), since=2**63)), {new["id"]})
+        self.assertEqual(ids(store, Filter(kinds=(PUB,), until=far - 1)), set())
+
     def test_a_filter_by_id_or_by_kind_and_author_reads_only_its_events(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         store.add([publication(Q, f"{n:064x}") for n in range(300)])
         mine = publication(P, "a" * 64)
         store.add([mine])
@@ -221,7 +261,7 @@ class Items(unittest.TestCase):
         self.assertEqual(seen.call_count, 3)
 
     def test_a_held_event_does_not_change_with_a_copy_given_or_read(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         one = publication(P, "a" * 64)
         store.add([one])
         one["tags"][0][1] = "b" * 64
@@ -230,15 +270,8 @@ class Items(unittest.TestCase):
         tags.append(["d", "c" * 64])
         self.assertEqual(store.events([Filter(kinds=())])[0]["tags"], [["d", "a" * 64]])
 
-    def test_a_key_none_of_whose_events_is_held_leaves_no_index(self) -> None:
-        tables = Tables()
-        one = publication(P, "a" * 64)
-        tables.put(one)
-        tables.take(str(one["id"]))
-        self.assertEqual((tables.held, tables.places, tables.by, tables.tagged), ({}, {}, {}, {}))
-
     def test_a_filter_by_d_finds_a_held_event_by_any_of_its_d_tags(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         store.follow(Follows(sets=frozenset({Coordinate(f"{SET}:{P}:mine")})))
         mine = event(SET, P, 1, ("d", "mine"), ("d", "also"))
         store.add([mine])
@@ -246,9 +279,9 @@ class Items(unittest.TestCase):
         self.assertEqual(ids(store, also), {mine["id"]})
 
 
-class Marks(unittest.TestCase):
+class Marks(InMemory):
     def test_marks_are_kept_per_relay_and_item(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         store.mark(RELAY, [f"{P}:publisher", "i:x"], 100)
         store.mark("wss://other.example", ["i:x"], 50)
         store.mark(RELAY, ["i:x"], 120)
@@ -257,9 +290,9 @@ class Marks(unittest.TestCase):
         self.assertEqual(store.marks("wss://none.example"), {})
 
 
-class Threads(unittest.TestCase):
+class Threads(InMemory):
     def test_a_store_is_read_on_one_thread_while_another_writes(self) -> None:
-        store = MemoryStore()
+        store = self.store()
         keys = [Key(f"{n:064x}") for n in range(4000)]
         written = [publication(key, "a" * 64) for key in keys]
         everything = (Filter(kinds=()),)
@@ -282,3 +315,143 @@ class Threads(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(store.events(everything)), len(written))
         store.close()
+
+
+class Indexes(unittest.TestCase):
+    def test_a_key_none_of_whose_events_is_held_leaves_no_index(self) -> None:
+        tables = Tables()
+        one = publication(P, "a" * 64)
+        tables.put(one)
+        tables.take(str(one["id"]))
+        self.assertEqual((tables.held, tables.places, tables.by, tables.tagged), ({}, {}, {}, {}))
+
+    def test_an_event_taken_out_of_a_file_leaves_no_row(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "kept.db"
+            store = FileStore(path, Caps(publications=1))
+            store.add([publication(P, "a" * 64, 1, salt="d"), publication(P, "b" * 64, 2)])
+            store.close()
+            with sqlite3.connect(path) as db:
+                rows = {
+                    t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("held", "ds")
+                }
+            db.close()
+        self.assertEqual(rows, {"held": 1, "ds": 1})
+
+    def test_a_full_key_and_a_read_by_kind_parse_only_the_events_they_need(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            store = FileStore(Path(folder) / "kept.db", Caps(publications=100))
+            held = [publication(P, f"{n:064x}", n + 1) for n in range(100)]
+            store.add([*held, record(Q, X)])
+            with mock.patch("json.loads", wraps=json.loads) as parsed:
+                newer = publication(P, "a" * 64, 500)
+                self.assertEqual(store.add([newer]).dropped, (held[0]["id"],))
+                self.assertEqual(len(store.events([Filter(kinds=(ADDR,))])), 1)
+                self.assertEqual(len(store.events([Filter(kinds=(PUB,), since=500)])), 1)
+            store.close()
+        self.assertLessEqual(parsed.call_count, 4)
+
+    def test_two_held_events_at_one_place_are_refused_by_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "kept.db"
+            FileStore(path).close()
+            with sqlite3.connect(path) as db, self.assertRaises(sqlite3.IntegrityError):
+                for id in "ab":
+                    db.execute(
+                        "INSERT INTO held (id, kind, key, created, place, event)"
+                        " VALUES (?, 1, ?, 1, 'x', '{}')",
+                        (id, P),
+                    )
+            db.close()
+
+
+class NewestInFile(InFile, Newest):
+    pass
+
+
+class DeletionsInFile(InFile, Deletions):
+    pass
+
+
+class CappedInFile(InFile, Capped):
+    pass
+
+
+class ItemsInFile(InFile, Items):
+    pass
+
+
+class MarksInFile(InFile, Marks):
+    pass
+
+
+class ThreadsInFile(InFile, Threads):
+    pass
+
+
+class Reopened(InFile):
+    def test_a_reopened_file_holds_what_it_held(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path, Caps(publications=1))
+        old, new = publication(P, "a" * 64, 1), publication(P, "a" * 64, 2)
+        capped = publication(P, "b" * 64, 0)
+        rec = record(Q, X)
+        store.add([old, new, capped, rec])
+        store.refuse([Refused("c" * 64, 4, f"{PUB}:{P}:{'c' * 64}")])
+        store.mark(RELAY, ["i:x"], 100)
+        everything = [Filter(kinds=())]
+        events, items = store.events(everything), set(store.items(everything))
+        store.close()
+        again = FileStore(path, Caps(publications=1))
+        self.addCleanup(again.close)
+        self.assertEqual(again.events(everything), events)
+        self.assertEqual(set(again.items(everything)), items)
+        self.assertEqual(again.marks(RELAY), {"i:x": 100})
+        self.assertEqual(again.add([old, capped]), Added())
+        later = publication(P, "d" * 64, 3)
+        self.assertEqual(again.add([later]).dropped, (new["id"],))
+
+    def test_a_file_store_made_on_one_thread_is_read_on_another(self) -> None:
+        path = self.folder() / "kept.db"
+        made: list[Store] = []
+        one = publication(P, "a" * 64)
+
+        def write() -> None:
+            store = FileStore(path)
+            store.add([one])
+            made.append(store)
+
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join()
+        self.addCleanup(made[0].close)
+        self.assertEqual(ids(made[0]), {one["id"]})
+
+    def test_a_file_of_a_later_layout_is_refused(self) -> None:
+        path = self.folder() / "kept.db"
+        with sqlite3.connect(path) as db:
+            db.execute("PRAGMA user_version = 99")
+        db.close()
+        with self.assertRaises(RefusedError):
+            FileStore(path)
+
+    def test_a_file_that_is_not_a_store_is_refused_and_left_as_it_was(self) -> None:
+        folder = self.folder()
+        text, other = folder / "text.db", folder / "other.db"
+        text.write_bytes(b"not a database" * 100)
+        with sqlite3.connect(other) as db:
+            db.execute("CREATE TABLE notes (body TEXT)")
+        db.close()
+        for path in (text, other):
+            with self.subTest(path.name), self.assertRaises(RefusedError):
+                FileStore(path)
+        with sqlite3.connect(other) as db:
+            names = [name for (name,) in db.execute("SELECT name FROM sqlite_master")]
+        db.close()
+        self.assertEqual(names, ["notes"])
+
+    def test_a_closed_file_store_refuses_each_call(self) -> None:
+        store = FileStore(self.folder() / "kept.db")
+        store.close()
+        with self.assertRaises(RefusedError):
+            store.events([Filter(kinds=())])
