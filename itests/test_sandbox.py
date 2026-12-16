@@ -20,6 +20,7 @@ from loudpi.fuzz.model.values import (
     bitcoin_address,
 )
 from loudpi.fuzz.network import GENESIS
+from loudpi.fuzz.ports import History, kept_up
 from loudpi.fuzz.signers import BunkerSigner, NsecSigner
 from loudpi.fuzz.testing import Sandbox, sandbox
 from loudpi.fuzz.wallets import WifWallet
@@ -74,6 +75,31 @@ class Chain(unittest.TestCase):
         self.assertEqual(found.block, block)
         self.assertTrue(server.in_best_chain(block, 10.0))
         self.assertIn(FUZZ_SCRIPT, [o.script for o in found.transaction.outputs])
+
+    def test_the_head_of_an_address_brings_its_kept_history_up_to_date(self) -> None:
+        payer, payee = box().wallet(), box().wallet()
+        first = box().pay(payer, [(payee.address_text, Sats(20_000))], NAME)
+        block = box().mine()
+        server = box().client().chain_server
+        whole = server.head(payee.bitcoin_address, None, 10.0)
+        self.assertEqual((whole.whole, whole.complete), (True, True))
+        newest = whole.confirmed[0]
+        height = box().rpc.call("getblockcount")
+        self.assertEqual(
+            (newest.transaction.txid, newest.block, newest.height), (first, block, height)
+        )
+        kept = kept_up(History((), True), whole)
+        second = box().pay(payer, [(payee.address_text, Sats(20_000))], NAME)
+        found = kept_up(kept, server.head(payee.bitcoin_address, kept, 10.0))
+        self.assertEqual(
+            [tx.transaction.txid for tx in found.transactions],
+            [second, *(tx.transaction.txid for tx in kept.transactions)],
+        )
+        self.assertTrue(found.complete)
+        self.assertEqual(
+            server.history(payee.bitcoin_address, server.tip(10.0), 10.0).transactions,
+            found.transactions,
+        )
 
     def test_a_reorg_puts_a_payment_back_in_the_mempool(self) -> None:
         payer, payee = box().wallet(), box().wallet()

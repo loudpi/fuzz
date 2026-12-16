@@ -2,13 +2,13 @@
 
 Esplora is a ChainSource (loudpi.fuzz.ports): it reads the genesis, the tip,
 whether a block is on the best chain, the history of a Bitcoin address by
-its output script, one transaction, and sends a signed one. fuzz.Client
-checks the server's genesis, /block-height/0, against GENESIS of its chain
-before its first chain call. A Call, one call's reads within one timeout,
-does the same itself when given a chain, and refuses the server with
-WrongChainError when it is another's, or with EsploraError when it cannot
-be read, so a client made for signet never reads mainnet's chain, nor the
-reverse. The routes:
+its output script and the newest part of it, one transaction, and sends a
+signed one. fuzz.Client checks the server's genesis, /block-height/0,
+against GENESIS of its chain before its first chain call. A Call, one
+call's reads within one timeout, does the same itself when given a chain,
+and refuses the server with WrongChainError when it is another's, or with
+EsploraError when it cannot be read, so a client made for signet never
+reads mainnet's chain, nor the reverse. The routes:
 
     /address/:a/... and /scripthash/:h/...   the same routes, by string or by script
     /address/:a/txs/mempool                  the address's mempool transactions
@@ -74,6 +74,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Set
 from email.message import Message
 from typing import IO, Any, Protocol, TypeIs
 
@@ -867,19 +868,25 @@ class Call:
         """
         check_address(address)
         known = {tx.txid for tx in (kept.txs if kept else ()) if tx.confirmed}
+        return self.head_of(f"/address/{address}", address, known)
+
+    def head_of(self, subject: str, address: str, known: Set[str]) -> Head:
+        """The head of subject, /address/:a or /scripthash/:h, named
+        address, read until a full chain page holds a txid of known, the
+        confirmed transactions the caller keeps."""
         pool: list[Tx] = []
         chain: list[Tx] = []
         whole_pool = False
         try:
-            whole_pool = self.read_mempool(f"/address/{address}", pool)
-            path: str | None = f"/address/{address}/txs/chain"
+            whole_pool = self.read_mempool(subject, pool)
+            path: str | None = f"{subject}/txs/chain"
             seen: set[str] = set()
             while path is not None:
                 page = self.transactions(path)
                 chain += page
                 if len(page) >= PAGE_SIZE and any(tx.txid in known for tx in page):
                     return Head(address, tuple(pool), tuple(chain), False, True, whole_pool)
-                path = following(self.host, f"/address/{address}", page, seen)
+                path = following(self.host, subject, page, seen)
         except OutOfTimeError:
             return Head(address, tuple(pool), tuple(chain), False, False, whole_pool)
         return Head(address, tuple(pool), tuple(chain), True, True, whole_pool)
@@ -1013,6 +1020,26 @@ class Esplora:
         kept = tuple(tx for tx in read if tx is not None)
         return ports.History(kept, found.complete and len(kept) == len(read))
 
+    def head(
+        self, address: BitcoinAddress, kept: ports.History | None, timeout: float
+    ) -> ports.Head:
+        """The newest part of address's history, read until a full chain page
+        holds a transaction kept holds in a block. A transaction the model
+        cannot read is left out, and the head is then incomplete, as in
+        history. Whether the server paged the whole mempool is dropped, as
+        history drops it: the next read reads the mempool again."""
+        txs = kept.transactions if kept else ()
+        known = {tx.transaction.txid for tx in txs if tx.block is not None}
+        found = self.call(timeout).head_of(scripthash_path(address), scripthash(address), known)
+        pool = [chain_tx(tx) for tx in found.mempool]
+        confirmed = [chain_tx(tx) for tx in found.confirmed]
+        return ports.Head(
+            tuple(tx for tx in pool if tx is not None),
+            tuple(tx for tx in confirmed if tx is not None),
+            found.whole,
+            found.complete and None not in pool and None not in confirmed,
+        )
+
     def transaction(self, txid: Txid, timeout: float) -> ports.ChainTx | None:
         found = self.call(timeout).tx(txid)
         return None if found is None else chain_tx(found)
@@ -1047,5 +1074,7 @@ def chain_tx(tx: Tx) -> ports.ChainTx | None:
         transaction = chain.read(tx)
     except RefusedError:
         return None
-    block = tx.confirmation.block_hash if tx.confirmation is not None else None
-    return ports.ChainTx(transaction, None if block is None else BlockHash(block))
+    at = tx.confirmation
+    if at is None or at.block_hash is None:
+        return ports.ChainTx(transaction, None)
+    return ports.ChainTx(transaction, BlockHash(at.block_hash), at.height)

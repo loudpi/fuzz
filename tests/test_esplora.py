@@ -21,10 +21,11 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+from loudpi.fuzz import bitcoin
 from loudpi.fuzz.adapters import USER_AGENT, esplora
 from loudpi.fuzz.model.values import BitcoinNetwork, BlockHash, RefusedError, Txid, bitcoin_address
 from loudpi.fuzz.network import GENESIS
-from loudpi.fuzz.ports import ChainSource
+from loudpi.fuzz.ports import ChainSource, ChainTx, History
 
 TESTS = Path(__file__).resolve().parent
 SIGNET = TESTS.parent / "fixtures" / "signet"
@@ -45,8 +46,71 @@ def recorded(name: str) -> str:
     return (SIGNET / name).read_text(encoding="ascii")
 
 
+def txid(n: int) -> str:
+    return f"{n:064x}"
+
+
+def body(n: int, height: int | None) -> dict[str, object]:
+    """The recorded transaction of tx.json as transaction n: confirmed at
+    height, in the block whose hash is the height's, or in the mempool for
+    None."""
+    found: dict[str, object] = json.loads(recorded("tx.json"))
+    found["txid"] = txid(n)
+    found["status"] = (
+        {"confirmed": False}
+        if height is None
+        else {"confirmed": True, "block_height": height, "block_hash": txid(height)}
+    )
+    return found
+
+
+# A history of 53 confirmed transactions, transaction n at height 1000 - n,
+# in pages of 25, newest first, and transaction 100 in the mempool.
+PAGES = (range(1, 26), range(26, 51), range(51, 54))
+POOL = 100
+
+
+def page(numbers: range) -> str:
+    return json.dumps([body(n, 1000 - n) for n in numbers])
+
+
+# A route's status and body, and the seconds the server waits before it answers.
+type Route = tuple[int, str] | tuple[int, str, float]
+
+
+def heads(subject: str, wait: float = 0.0) -> dict[str, Route]:
+    """The routes of that history under subject, the second chain page sent
+    after wait seconds."""
+    return {
+        f"{subject}/txs/mempool": (200, json.dumps([body(POOL, None)]), 0.0),
+        f"{subject}/txs/chain": (200, page(PAGES[0]), 0.0),
+        f"{subject}/txs/chain/{txid(25)}": (200, page(PAGES[1]), wait),
+        f"{subject}/txs/chain/{txid(50)}": (200, page(PAGES[2]), 0.0),
+    }
+
+
+def unread(n: int, height: int | None) -> dict[str, object]:
+    """Transaction n as body gives it, its inputs without the outputs they
+    spend, so the model cannot read it."""
+    found = body(n, height)
+    found["vin"] = [
+        {k: v for k, v in given.items() if k != "prevout"}
+        for given in json.loads(recorded("tx.json"))["vin"]
+    ]
+    return found
+
+
+def short(pool: list[dict[str, object]], chain: list[dict[str, object]]) -> dict[str, Route]:
+    """The routes of a history of one chain page by script: pool, then chain."""
+    subject = f"/scripthash/{SCRIPTHASH}"
+    return {
+        f"{subject}/txs/mempool": (200, json.dumps(pool)),
+        f"{subject}/txs/chain": (200, json.dumps(chain)),
+    }
+
+
 # The sites the server holds, by name, each with the routes it answers.
-SITES: dict[str, dict[str, tuple[int, str]]] = {
+SITES: dict[str, dict[str, Route]] = {
     # Public signet Esplora, as recorded: its first block, its tip hash, and
     # the history of ADDRESS, one confirmed transaction and an empty mempool.
     "signet": {
@@ -71,6 +135,14 @@ SITES: dict[str, dict[str, tuple[int, str]]] = {
     "broken": {GENESIS_PATH: (500, "oops")},
     "garbage": {GENESIS_PATH: (200, "not a hash")},
     "missing": {},
+    # The history above, by script and by address string, and with its
+    # second chain page sent after 3 seconds.
+    "heads": heads(f"/scripthash/{SCRIPTHASH}") | heads(f"/address/{ADDRESS}"),
+    "slow": heads(f"/scripthash/{SCRIPTHASH}", 3.0) | heads(f"/address/{ADDRESS}", 3.0),
+    # A short history with one row the model cannot read, in the chain, and
+    # in the mempool.
+    "unread-chain": short([body(POOL, None)], [body(1, 999), unread(2, 998)]),
+    "unread-pool": short([body(POOL, None), unread(POOL + 1, None)], [body(1, 999)]),
 }
 
 
@@ -153,6 +225,7 @@ READS: dict[str, Callable[[esplora.Call], object]] = {
     "head": lambda c: c.head(ADDRESS, None),
     # The steps the reads above take, public too.
     "history_of": lambda c: c.history_of(f"/address/{ADDRESS}", ADDRESS),
+    "head_of": lambda c: c.head_of(f"/address/{ADDRESS}", ADDRESS, set()),
     "read_mempool": lambda c: c.read_mempool(f"/address/{ADDRESS}", []),
     "post": lambda c: c.post("/tx", b"00"),
     "transactions": lambda c: c.transactions(f"/address/{ADDRESS}/txs/chain"),
@@ -309,6 +382,103 @@ class ChainSourceReads(unittest.TestCase):
             USER_AGENT,
         )
         self.assertTrue(USER_AGENT.startswith("loudpi-fuzz/"))
+
+
+def parsed(n: int, height: int | None) -> bitcoin.Tx:
+    return esplora.parse_transaction(HOST, json.dumps(body(n, height)).encode())
+
+
+def chained(n: int, height: int | None) -> ChainTx:
+    found = esplora.chain_tx(parsed(n, height))
+    assert found is not None
+    return found
+
+
+def ids(txs: tuple[ChainTx, ...]) -> list[str]:
+    return [tx.transaction.txid for tx in txs]
+
+
+def numbered(*pages: range) -> list[str]:
+    return [txid(n) for numbers in pages for n in numbers]
+
+
+class Heads(unittest.TestCase):
+    """The newest part of an address's history: the mempool, then chain
+    pages until a full one holds a confirmed transaction the caller keeps,
+    by output script for fuzz.Esplora and by address string for Call.head."""
+
+    def test_a_head_with_nothing_kept_is_the_whole_history(self) -> None:
+        base = served().base("heads")
+        found = esplora.Esplora(base).head(SCRIPT, None, 5.0)
+        self.assertEqual((found.whole, found.complete), (True, True))
+        self.assertEqual([(tx.block, tx.height) for tx in found.mempool], [(None, None)])
+        self.assertEqual(ids(found.mempool), [txid(POOL)])
+        self.assertEqual(ids(found.confirmed), numbered(*PAGES))
+        self.assertEqual(
+            [(tx.block, tx.height) for tx in found.confirmed[:2]],
+            [(txid(999), 999), (txid(998), 998)],
+        )
+        subject = f"/scripthash/{SCRIPTHASH}"
+        self.assertEqual(
+            served().asked(base),
+            [
+                f"{subject}/txs/mempool",
+                f"{subject}/txs/chain",
+                f"{subject}/txs/chain/{txid(25)}",
+                f"{subject}/txs/chain/{txid(50)}",
+            ],
+        )
+
+    def test_a_head_stops_at_the_first_full_page_holding_a_kept_confirmed_transaction(
+        self,
+    ) -> None:
+        # Transaction 5 is kept from the mempool, so it is no known txid and
+        # the first page does not stop the read; transaction 30 is kept
+        # confirmed, so the second does.
+        kept = History((chained(5, None), chained(30, 970)), True)
+        base = served().base("heads")
+        found = esplora.Esplora(base).head(SCRIPT, kept, 5.0)
+        self.assertEqual((found.whole, found.complete), (False, True))
+        self.assertEqual(ids(found.confirmed), numbered(*PAGES[:2]))
+        self.assertNotIn(f"/scripthash/{SCRIPTHASH}/txs/chain/{txid(50)}", served().asked(base))
+
+    def test_a_head_out_of_time_holds_what_was_read(self) -> None:
+        found = esplora.Esplora(served().base("slow")).head(SCRIPT, None, 1.0)
+        self.assertEqual((found.whole, found.complete), (False, False))
+        self.assertEqual(ids(found.mempool), [txid(POOL)])
+        self.assertEqual(ids(found.confirmed), numbered(PAGES[0]))
+
+    def test_a_transaction_the_model_cannot_read_is_left_out_and_the_head_is_not_complete(
+        self,
+    ) -> None:
+        for site in ("unread-chain", "unread-pool"):
+            with self.subTest(site):
+                found = esplora.Esplora(served().base(site)).head(SCRIPT, None, 5.0)
+                self.assertEqual(ids(found.mempool), [txid(POOL)])
+                self.assertEqual(ids(found.confirmed), [txid(1)])
+                self.assertEqual((found.whole, found.complete), (True, False))
+
+    def test_call_head_reads_by_address_string_and_answers_as_before(self) -> None:
+        pool = (parsed(POOL, None),)
+
+        def chain(*pages: range) -> tuple[bitcoin.Tx, ...]:
+            return tuple(parsed(n, 1000 - n) for numbers in pages for n in numbers)
+
+        kept = bitcoin.History(ADDRESS, (parsed(5, None), parsed(30, 970)), True)
+        base = served().base("heads")
+        self.assertEqual(
+            esplora.Call(base).head(ADDRESS, kept),
+            bitcoin.Head(ADDRESS, pool, chain(*PAGES[:2]), False, True, True),
+        )
+        self.assertEqual(
+            esplora.Call(base).head(ADDRESS, None),
+            bitcoin.Head(ADDRESS, pool, chain(*PAGES), True, True, True),
+        )
+        self.assertEqual(
+            esplora.Call(served().base("slow"), 1.0).head(ADDRESS, None),
+            bitcoin.Head(ADDRESS, pool, chain(PAGES[0]), False, False, True),
+        )
+        self.assertTrue(all(path.startswith("/address/") for path in served().asked(base)))
 
 
 class Bucket(unittest.TestCase):

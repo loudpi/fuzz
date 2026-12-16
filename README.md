@@ -94,6 +94,14 @@ that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 
+A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
+the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
+full page holds a confirmed transaction of a kept `History`.
+`ports.kept_up` brings the kept history up to date with the head, and
+marks it not complete when it may lack a transaction. A reorg that reaches
+the height of the oldest transaction the head read shows only when the
+history is read whole again.
+
 Every relay, Blossom server and bunker relay passes the host guard first:
 a public host, or a loopback one with `loopback=True`. The guard is the
 library's own check before nostr-sdk is given a URL, not a slot a program

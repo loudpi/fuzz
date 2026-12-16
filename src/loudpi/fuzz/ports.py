@@ -1,7 +1,9 @@
 """The ports: the shapes an adapter fills, so any kind of server can fill a
 slot of fuzz.Client (everything the library plugs in is a slot).
 
-- ChainSource, the chain server, and what it answers: ChainTx and History.
+- ChainSource, the chain server, and what it answers: ChainTx, History,
+  and Head, the newest part of a history, which kept_up brings a kept
+  History up to date with.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
   with a RelayReport per relay read, and an Outcome per relay sent to.
 - Signer, which signs Nostr events with a key, and Wallet, which signs for
@@ -32,11 +34,13 @@ from .model.values import (
 @dataclass(frozen=True, slots=True)
 class ChainTx:
     """A transaction as the chain server gives it, with the output each input
-    spends (the server is trusted for them), and the block that
-    holds it, None while it is in the mempool."""
+    spends (the server is trusted for them), the block that holds it, None
+    while it is in the mempool, and that block's height, None when the
+    server gives none."""
 
     transaction: Transaction
     block: BlockHash | None
+    height: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +49,23 @@ class History:
     server gave them all before the timeout."""
 
     transactions: tuple[ChainTx, ...]
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Head:
+    """The newest part of a Bitcoin address's history, read to bring a kept
+    History up to date with kept_up. mempool holds the mempool transactions
+    the server gave, which may be cut short; the next read reads them again.
+    confirmed holds every confirmed transaction from the newest down to the
+    oldest one read, newest first, and when whole is True it is the whole
+    confirmed history. complete is False when the server did not give every
+    confirmed transaction before the timeout, or the adapter could not read
+    one the server gave."""
+
+    mempool: tuple[ChainTx, ...]
+    confirmed: tuple[ChainTx, ...]
+    whole: bool
     complete: bool
 
 
@@ -60,11 +81,49 @@ class ChainSource(Protocol):
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History: ...
 
+    def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+        """The newest part of address's history, read down to at least one
+        confirmed transaction of kept, or the whole history with no kept
+        History; complete is False when timeout ran out first."""
+        ...
+
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None: ...
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         """Send a signed transaction; refuse mainnet unless live is True."""
         ...
+
+
+def kept_up(kept: History, head: Head) -> History:
+    """kept, brought up to date by head, read since: the mempool first, then
+    the confirmed transactions, newest first.
+
+    The floor is head's oldest confirmed transaction. Below it kept's
+    confirmed transactions stay, and in its block too, since a page may end
+    inside a block; above it only head's count, so one a reorg took off the
+    best chain is gone. A kept transaction that cannot be placed, outside
+    the floor's block with no height, or with a floor of no height, is left
+    out, and the history is then not complete. With no floor, a head out of
+    time before its first chain page, every one stays. A whole head
+    replaces them all. The mempool is head's, less what is confirmed. A
+    reorg that reaches the floor's height or below is not seen until the
+    history is read whole again.
+    """
+    confirmed: dict[str, ChainTx] = {tx.transaction.txid: tx for tx in head.confirmed}
+    floor = head.confirmed[-1] if head.confirmed else None
+    placed = True
+    for tx in () if head.whole else kept.transactions:
+        if tx.block is None or tx.transaction.txid in confirmed:
+            continue
+        if floor is None or tx.block == floor.block:
+            confirmed[tx.transaction.txid] = tx
+        elif tx.height is None or floor.height is None:
+            placed = False
+        elif tx.height < floor.height:
+            confirmed[tx.transaction.txid] = tx
+    pool = tuple(tx for tx in head.mempool if tx.transaction.txid not in confirmed)
+    complete = head.complete and (head.whole or kept.complete) and placed
+    return History((*pool, *confirmed.values()), complete)
 
 
 # The events one relay gives per filter in one query, at most, unless the
