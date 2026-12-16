@@ -100,30 +100,40 @@ class Party:
 
 
 class Chain:
-    """A chain server of regtest that answers each history from histories
-    and each transaction from txs, noting each txid asked."""
+    """A chain server of regtest that answers each history and each head,
+    whole, from histories and each transaction from txs, noting each txid
+    asked and the name of each call."""
 
     def __init__(self) -> None:
         self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
         self.txs: dict[Txid, ChainTx] = {}
         self.asked: list[Txid] = []
+        self.calls: list[str] = []
 
     def genesis(self, timeout: float) -> BlockHash:
+        self.calls.append("genesis")
         return GENESIS["regtest"]
 
     def tip(self, timeout: float) -> BlockHash:
+        self.calls.append("tip")
         return TIP
 
     def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
+        self.calls.append("in_best_chain")
         return True
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
+        self.calls.append("history")
         return History(self.histories.get(address, ()), True)
 
     def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
-        raise NotImplementedError
+        self.calls.append("head")
+        found = self.histories.get(address, ())
+        pool = tuple(tx for tx in found if tx.block is None)
+        return Head(pool, tuple(tx for tx in found if tx.block is not None), True, True)
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
+        self.calls.append("transaction")
         self.asked.append(txid)
         return self.txs.get(txid)
 
@@ -292,6 +302,24 @@ class Reads(unittest.TestCase):
         self.assertTrue(terms.is_publisher(found.view, a.key))
         self.assertTrue(terms.is_publisher(found.view, b.key))
 
+    def test_a_read_of_kept_client_makes_no_chain_call(self) -> None:
+        p, q, a, b = Party(), Party(), Party(), Party()
+        proof_tx = paying(3, b.address)
+        proof = q.sign(drafts.patron_proof(proof_tx.transaction.txid))
+        events = [p.record(), a.record(), b.record(), proof, a.publication(1)]
+        rig = Rig(events, publishers=[p.key], patrons=[q.key])
+        rig.chain.histories[p.address] = (paying(1, a.address),)
+        rig.chain.txs[proof_tx.transaction.txid] = proof_tx
+        live = rig.client.read(publishers=[p.key], patrons=[q.key], timeout=5.0)
+        rig.settle()
+        rig.chain.calls.clear()
+        found = rig.kept.client.read(publishers=[p.key], patrons=[q.key], timeout=5.0)
+        self.assertEqual(rig.chain.calls, ["genesis"])
+        rig.kept.client.read(publishers=[p.key], patrons=[q.key], timeout=5.0)
+        self.assertEqual(rig.chain.calls, ["genesis"])
+        self.assertEqual(seen(found), seen(live))
+        self.assertEqual(found.missed, Missed())
+
     def test_paid_addresses_and_keys_over_their_caps_are_read_live(self) -> None:
         p, a, b, c = Party(), Party(), Party(), Party()
         events = [p.record(), a.record(at=1), c.record(at=2, wallet=a.wallet), b.record()]
@@ -459,7 +487,7 @@ class Follows(unittest.TestCase):
         rig.settle()
         self.assertIn(Filter(kinds=(ADDR,), tags=(("i", (text(a.address),)),)), rig.loop.on[READ])
 
-    def test_a_proof_the_chain_server_does_not_know_is_asked_once_per_tip_read(self) -> None:
+    def test_each_proof_is_read_once_and_one_not_given_once_per_tip_read(self) -> None:
         q, a, b = Party(), Party(), Party()
         old, new, unknown = paying(1, a.address), paying(2, b.address), Txid("33" * 32)
         proofs = [
@@ -471,7 +499,7 @@ class Follows(unittest.TestCase):
         rig.settle()
         rig.kept.follow()
         rig.kept._update()
-        self.assertEqual(rig.chain.asked, [unknown, new.transaction.txid])
+        self.assertEqual(rig.chain.asked, [unknown, new.transaction.txid, old.transaction.txid])
         self.assertIn(Filter(kinds=(ADDR,), tags=(("i", (text(b.address),)),)), rig.loop.on[READ])
 
 

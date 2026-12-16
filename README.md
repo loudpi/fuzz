@@ -173,7 +173,10 @@ table above says.
   restart. `kept.py` holds `fuzz.Kept`, the kept mode beside a
   `fuzz.Client`: it follows on relays what a read of the keys and sets a
   program names asks, keeps it in a `Store`, and answers `kept.client`'s
-  reads from it, the values it does not follow read live. `network.py`
+  reads from it, the values it does not follow read live. `kept_chain.py`
+  holds `kept.chain`, which keeps the tip, the followed histories, the
+  proven transactions and which of their blocks are on the best chain,
+  and passes every other chain call to the chain server. `network.py`
   holds each network's first block and the forms of a relay URL and an
   Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,
