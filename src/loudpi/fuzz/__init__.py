@@ -1,7 +1,8 @@
 """loudpi-fuzz: a Fuzz client's core, in Python, as `from loudpi import fuzz`.
 
-fuzz.Client talks to the relays and the chain server, fuzz.Esplora is the
-chain server of v1, fuzz.drafts drafts what a key is asked to sign and a
+fuzz.Client talks to the relays and the chain server, fuzz.Kept keeps
+what it reads of the keys a program follows, fuzz.Esplora is the chain
+server of v1, fuzz.drafts drafts what a key is asked to sign and a
 payment, fuzz.timestamps reads NIP-03 proofs, fuzz.nip19 reads and writes
 the npub, note, nprofile, nevent and naddr a Fuzz client shows, and every
 error derives from fuzz.FuzzError. Each name loads when
@@ -45,6 +46,10 @@ if TYPE_CHECKING:
     from .client import NoFileError as NoFileError
     from .client import Reading as Reading
     from .client import Uploaded as Uploaded
+    from .file import FileStore as FileStore
+    from .keep import Caps as Caps
+    from .kept import Kept as Kept
+    from .memory import MemoryStore as MemoryStore
     from .model.values import BitcoinAddress as BitcoinAddress
     from .model.values import Coordinate as Coordinate
     from .model.values import FileHash as FileHash
@@ -67,6 +72,7 @@ if TYPE_CHECKING:
     from .ports import Outcome as Outcome
     from .ports import Relays as Relays
     from .ports import Signer as Signer
+    from .ports import Store as Store
     from .ports import Wallet as Wallet
     from .signers import BunkerSigner as BunkerSigner
     from .signers import NsecSigner as NsecSigner
@@ -100,6 +106,12 @@ PUBLIC: Final[dict[str, str]] = {
     "BlossomServers": ".adapters.blossom",
     "NoFileError": ".client",
     "Uploaded": ".client",
+    # The kept mode, and the stores it keeps events in under their caps.
+    "Kept": ".kept",
+    "Store": ".ports",
+    "MemoryStore": ".memory",
+    "FileStore": ".file",
+    "Caps": ".keep",
     "BlobStore": ".ports",
     "ChainSource": ".ports",
     "Relays": ".ports",

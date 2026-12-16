@@ -79,13 +79,15 @@ ADDRESS_TAG = "bitcoin:address:"
 class Missed:
     """What a read did not get in time: the chain server's genesis, tip or a
     block's status; relays; the history of Bitcoin addresses; transactions a
-    patron proof names; and set items not followed."""
+    patron proof names; set items not followed, and coordinates a store's
+    cap dropped a version of; and keys a store's cap dropped events of."""
 
     chain_server: bool = False
     relays: tuple[str, ...] = ()
     addresses: tuple[BitcoinAddress, ...] = ()
     txids: tuple[Txid, ...] = ()
     coordinates: tuple[Coordinate, ...] = ()
+    keys: tuple[Key, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +315,8 @@ class _Read:
         self.until = time.monotonic() + timeout
         self.raws: list[Mapping[str, object]] = []
         self.missed_relays: list[str] = []
+        self.capped_keys: list[Key] = []
+        self.capped: list[Coordinate] = []
 
     def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
         """Read filters from the read relays and the outbox's write relays."""
@@ -326,6 +330,8 @@ class _Read:
         # Relays filling the slot counts it missed.
         self.missed_relays += answer.missed
         self.missed_relays += [report.relay for report in answer.reports if report.capped]
+        self.capped_keys += answer.keys
+        self.capped += answer.coordinates
 
     def signed(self) -> list[SignedEvent]:
         found = (held(raw, self.client.chain) for raw in self.raws)
@@ -340,15 +346,7 @@ class _Read:
     ) -> Reading:
         chain = self.client.chain
         # Step 2: the publishers' and patrons' events, and each set asked.
-        filters = []
-        if publishers:
-            kinds = (fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, DELETION_REQUEST)
-            filters.append(Filter(kinds=kinds, authors=tuple(publishers)))
-        if patrons:
-            filters.append(Filter(kinds=(fuzz.PATRON_PROOF_KIND,), authors=tuple(patrons)))
-        filters += set_filters(sets)
-        owners = [parts_of(at)[1] for at in sets]
-        self.query(filters, list(dict.fromkeys([*publishers, *patrons, *owners])))
+        self.query(step_two(publishers, patrons, sets), owners(publishers, patrons, sets))
         # Step 3: every record naming a publisher's Bitcoin address (Fuzz
         # Publishing, One Bitcoin Address Per Key), then each set's items, a
         # level at a time (Fuzz Publishing, Publication List).
@@ -446,7 +444,8 @@ class _Read:
             relays=tuple(dict.fromkeys(self.missed_relays)),
             addresses=tuple(missed_addresses),
             txids=tuple(missed_txids),
-            coordinates=tuple(unfollowed),
+            coordinates=tuple(dict.fromkeys([*unfollowed, *self.capped])),
+            keys=tuple(dict.fromkeys(self.capped_keys)),
         )
         return Reading(self.view(transactions.values(), confirmed), missed)
 
@@ -476,6 +475,28 @@ class _Read:
                 return wanted
             read.update(wanted)
             self.query(item_filters(wanted))
+
+
+def step_two(
+    publishers: Sequence[Key], patrons: Sequence[Key], sets: Sequence[Coordinate]
+) -> list[Filter]:
+    """Step 2 of a read: the publishers' address records, publications and
+    kind 5s, the patrons' proofs, and each set's filters."""
+    filters = []
+    if publishers:
+        kinds = (fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, DELETION_REQUEST)
+        filters.append(Filter(kinds=kinds, authors=tuple(publishers)))
+    if patrons:
+        filters.append(Filter(kinds=(fuzz.PATRON_PROOF_KIND,), authors=tuple(patrons)))
+    return filters + set_filters(sets)
+
+
+def owners(
+    publishers: Sequence[Key], patrons: Sequence[Key], sets: Sequence[Coordinate]
+) -> list[Key]:
+    """The keys whose write relays step 2 reads: the publishers, the
+    patrons and each set's key, each once."""
+    return list(dict.fromkeys([*publishers, *patrons, *(parts_of(at)[1] for at in sets)]))
 
 
 def set_filters(sets: Iterable[Coordinate]) -> list[Filter]:

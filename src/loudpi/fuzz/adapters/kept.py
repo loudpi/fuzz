@@ -112,7 +112,8 @@ class Status:
     REQ budget. unsure: each item and second whose events paging could not
     read whole, until a negentropy catch-up reads them. error: the last
     failure since it was last caught up, such as why it is not connected or
-    the reason of a REQ it closed."""
+    the reason of a REQ it closed. left: the names of the items over its
+    REQ budget."""
 
     relay: str
     connected: bool = False
@@ -122,6 +123,7 @@ class Status:
     unfollowed: int = 0
     unsure: tuple[tuple[str, int], ...] = ()
     error: str | None = None
+    left: frozenset[str] = frozenset()
 
 
 class Sub:
@@ -462,6 +464,7 @@ class Loop:
             len(watch.plan.left),
             unsure,
             error,
+            frozenset(_reqs.name(item) for item in watch.plan.left),
         )
         with self.lock:
             if self.asks.get(watch.url) == watch.asked and self.watches.get(watch.url) is watch:

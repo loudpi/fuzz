@@ -1,0 +1,438 @@
+"""fuzz.Kept against a fake kept loop, fake relays and a fake chain server,
+with the memory store: what it follows on each relay, a read answered from
+the store with no live read, values over a cap or a REQ budget read live,
+relays not caught up and keys a cap dropped in missed, sends kept, follow
+and unfollow, the outbox, and start and stop."""
+
+import asyncio
+import hashlib
+import unittest
+from collections.abc import Mapping, Sequence
+from dataclasses import fields
+from typing import ClassVar
+from unittest import mock
+
+from nostr_sdk import Keys
+
+from loudpi.fuzz import _fuzz as fuzz
+from loudpi.fuzz import drafts, keep
+from loudpi.fuzz import kept as mode
+from loudpi.fuzz.adapters import _reqs as reqs
+from loudpi.fuzz.adapters.kept import Status
+from loudpi.fuzz.client import Client, Missed, Reading
+from loudpi.fuzz.drafts import Draft
+from loudpi.fuzz.keep import Caps
+from loudpi.fuzz.memory import MemoryStore
+from loudpi.fuzz.model import terms
+from loudpi.fuzz.model.chain import Transaction
+from loudpi.fuzz.model.events import record_message
+from loudpi.fuzz.model.values import (
+    BitcoinAddress,
+    BlockHash,
+    FileHash,
+    Key,
+    RefusedError,
+    Sats,
+    Seconds,
+    Txid,
+    address_text,
+    coordinate_of,
+)
+from loudpi.fuzz.network import GENESIS, relay_url
+from loudpi.fuzz.ports import CAP, ChainTx, Filter, Head, History, Outcome, RelayAnswer, Store
+from loudpi.fuzz.signers import NsecSigner
+from loudpi.fuzz.wallets import WifWallet
+from loudpi.fuzz.wire import Output
+
+from .test_signers import wif
+
+READ, WRITE, OUT = "ws://read.example", "ws://write.example", "ws://out.example"
+ADDR, PUB, PROOF = fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, fuzz.PATRON_PROOF_KIND
+DELETION, RELAY_LIST = 5, 10002
+TIP = BlockHash("11" * 32)
+
+type Raw = dict[str, object]
+
+
+def file(n: int) -> FileHash:
+    return FileHash(hashlib.sha256(f"file {n}".encode()).hexdigest())
+
+
+def address(n: int) -> BitcoinAddress:
+    """A P2WPKH address no key holds."""
+    return BitcoinAddress(b"\x00\x14" + hashlib.sha256(f"address {n}".encode()).digest()[:20])
+
+
+def paying(n: int, *addresses: BitcoinAddress) -> ChainTx:
+    """A confirmed transaction at height n paying each address."""
+    outputs = tuple(Output(bytes(a), Sats(1000)) for a in addresses)
+    txid = Txid(hashlib.sha256(f"tx {n}".encode()).hexdigest())
+    return ChainTx(Transaction(txid, outputs, ()), BlockHash("22" * 32), n)
+
+
+def text(a: BitcoinAddress) -> str:
+    return "bitcoin:address:" + address_text(a, "regtest")
+
+
+class Party:
+    """A Nostr key and a Bitcoin address of its own, on regtest."""
+
+    def __init__(self) -> None:
+        self.signer = NsecSigner(Keys.generate().secret_key().to_hex())
+        self.key = self.signer.key
+        self.wallet = WifWallet(wif(), "regtest")
+        self.address = self.wallet.bitcoin_address
+
+    def sign(self, draft: Draft, at: int = 1) -> Raw:
+        return self.signer.sign(draft.unsigned(self.key, Seconds(at)))
+
+    def record(self, at: int = 1, wallet: WifWallet | None = None) -> Raw:
+        """The key's address record, for wallet's address, its own by default."""
+        wallet = self.wallet if wallet is None else wallet
+        signature = wallet.sign_message(record_message(self.key))
+        named = address_text(wallet.bitcoin_address, "regtest")
+        return self.sign(drafts.address_record(named, signature, "regtest"), at)
+
+    def publication(self, n: int, at: int = 1) -> Raw:
+        return self.sign(drafts.publication(file(n)), at)
+
+
+class Chain:
+    """A chain server of regtest that answers each history from histories."""
+
+    def __init__(self) -> None:
+        self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
+
+    def genesis(self, timeout: float) -> BlockHash:
+        return GENESIS["regtest"]
+
+    def tip(self, timeout: float) -> BlockHash:
+        return TIP
+
+    def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
+        return True
+
+    def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
+        return History(self.histories.get(address, ()), True)
+
+    def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+        raise NotImplementedError
+
+    def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
+        return None
+
+    def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
+        raise NotImplementedError
+
+
+class Served:
+    """Relays that answer from events, each filter at most cap of the
+    newest, and accept each event sent, or refuse it."""
+
+    def __init__(self, events: Sequence[Raw]) -> None:
+        self.events = list(events)
+        self.asked: list[tuple[Filter, ...]] = []
+        self.accept = True
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
+    ) -> RelayAnswer:
+        self.asked.append(tuple(filters))
+        found: dict[object, Raw] = {}
+        for filter in filters:
+            matched = [e for e in self.events if keep.matches(filter, e)]
+            found.update((e["id"], e) for e in keep.ranked(matched)[:cap])
+        return RelayAnswer(tuple(found.values()), ())
+
+    def send(
+        self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
+    ) -> tuple[Outcome, ...]:
+        if self.accept:
+            self.events.append(dict(event))
+        return tuple(Outcome(r, "accepted" if self.accept else "refused", "") for r in relays)
+
+
+class Loop:
+    """The kept loop, faked: the filters followed on each relay, the relays
+    caught up, and the items over each relay's REQ budget. With auto, each
+    relay is caught up once followed."""
+
+    made: ClassVar[list[Loop]] = []
+
+    def __init__(self, store: Store, chain: str, *, loopback: bool = False) -> None:
+        self.store = store
+        self.on: dict[str, tuple[Filter, ...]] = {}
+        self.up: set[str] = set()
+        self.left: dict[str, frozenset[str]] = {}
+        self.auto = False
+        self.running = False
+        Loop.made.append(self)
+
+    def start(self) -> None:
+        self.running = True
+
+    def stop(self) -> None:
+        self.running = False
+
+    def follow(self, relay: str, filters: Sequence[Filter]) -> None:
+        url = relay_url(relay) or relay
+        if filters:
+            self.on[url] = tuple(filters)
+            if self.auto:
+                self.up.add(url)
+        else:
+            self.on.pop(url, None)
+
+    def status(self) -> tuple[Status, ...]:
+        return tuple(
+            Status(url, url in self.up, url in self.up, left=self.left.get(url, frozenset()))
+            for url in self.on
+        )
+
+    def deliver(self, events: Sequence[Raw]) -> None:
+        """The events a followed filter matches, into the store."""
+        filters = [f for followed in self.on.values() for f in followed]
+        self.store.add([e for e in events if any(keep.matches(f, e) for f in filters)])
+
+
+class Rig:
+    """A Client on fake relays and a fake chain server, and its Kept on a
+    fake loop and a memory store."""
+
+    def __init__(
+        self,
+        events: Sequence[Raw],
+        *,
+        caps: Caps | None = None,
+        publishers: Sequence[str] = (),
+        patrons: Sequence[str] = (),
+        sets: Sequence[str] = (),
+    ) -> None:
+        self.chain = Chain()
+        self.relays = Served(events)
+        self.client = Client(
+            chain="regtest",
+            chain_server=self.chain,
+            read_relays=[READ],
+            write_relays=[WRITE],
+            relays=self.relays,
+        )
+        with mock.patch.object(mode, "Loop", Loop):
+            self.kept = mode.Kept(
+                self.client,
+                publishers=publishers,
+                patrons=patrons,
+                sets=sets,
+                store=MemoryStore(caps),
+                caps=caps,
+            )
+        self.loop = Loop.made[-1]
+
+    def settle(self) -> None:
+        """Deliver and update until what is followed holds still, every
+        relay followed then caught up."""
+        for _ in range(10):
+            self.loop.deliver(self.relays.events)
+            if not self.kept.update():
+                self.loop.up = set(self.loop.on)
+                return
+        raise AssertionError("what is followed did not hold still")
+
+    def read(
+        self, *, publishers: Sequence[str] = (), sets: Sequence[str] = ()
+    ) -> tuple[Reading, list[tuple[Filter, ...]]]:
+        """A read of kept.client, and the live queries it made."""
+        before = len(self.relays.asked)
+        found = self.kept.client.read(publishers=publishers, sets=sets, timeout=5.0)
+        return found, self.relays.asked[before:]
+
+
+def seen(reading: Reading) -> dict[str, object]:
+    """The View's fields, each tuple as a set."""
+    view = reading.view
+    found = {f.name: getattr(view, f.name) for f in fields(view)}
+    return {name: frozenset(v) if isinstance(v, tuple) else v for name, v in found.items()}
+
+
+class Reads(unittest.TestCase):
+    def test_a_publisher_whose_history_pays_many_addresses_is_read_from_the_store(
+        self,
+    ) -> None:
+        p, a, b = Party(), Party(), Party()
+        events = [p.record(), p.publication(1), a.record(), a.publication(2)]
+        events += [b.record(), b.publication(3)]
+        rig = Rig(events, publishers=[p.key])
+        many = [address(n) for n in range(60)]
+        old, new = paying(1, b.address, *many[30:]), paying(2, a.address, *many[:30])
+        rig.chain.histories[p.address] = (new, old)
+        live = rig.client.read(publishers=[p.key], timeout=5.0)
+        rig.settle()
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual(asked, [])
+        self.assertEqual(found.missed, Missed())
+        self.assertEqual(seen(found), seen(live))
+        self.assertTrue(terms.is_publisher(found.view, a.key))
+        self.assertTrue(terms.is_publisher(found.view, b.key))
+
+    def test_paid_addresses_and_keys_over_their_caps_are_read_live(self) -> None:
+        p, a, b, c = Party(), Party(), Party(), Party()
+        events = [p.record(), a.record(at=1), c.record(at=2, wallet=a.wallet), b.record()]
+        events += [a.publication(1), b.publication(2), c.publication(3)]
+        rig = Rig(events, publishers=[p.key], caps=Caps(paid=1, paid_keys=1))
+        rig.chain.histories[p.address] = (paying(2, a.address), paying(1, b.address))
+        live = rig.client.read(publishers=[p.key], timeout=5.0)
+        rig.settle()
+        self.assertEqual(
+            rig.loop.on[READ],
+            (
+                Filter(kinds=(ADDR, PUB, DELETION), authors=(p.key,)),
+                Filter(kinds=(RELAY_LIST,), authors=(p.key,)),
+                Filter(kinds=(ADDR,), tags=(("i", (text(p.address),)),)),
+                Filter(kinds=(ADDR,), tags=(("i", (text(a.address),)),)),
+                Filter(kinds=(PUB, DELETION), authors=(a.key,)),
+            ),
+        )
+        found, asked = rig.read(publishers=[p.key])
+        published = Filter(kinds=(PUB, DELETION), authors=tuple(sorted((b.key, c.key))))
+        self.assertEqual(
+            asked, [(Filter(kinds=(ADDR,), tags=(("i", (text(b.address),)),)),), (published,)]
+        )
+        self.assertEqual(seen(found), seen(live))
+        self.assertIsNone(terms.bitcoin_address_of(found.view, a.key))
+
+    def test_a_relay_not_caught_up_is_missed_and_a_value_over_its_budget_read_live(
+        self,
+    ) -> None:
+        p, q = Party(), Party()
+        events = [p.publication(1), q.publication(2)]
+        rig = Rig(events, publishers=[p.key, q.key])
+        rig.settle()
+        rig.loop.up.clear()
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual((found.missed.relays, asked), ((READ,), []))
+        rig.loop.up.add(READ)
+        asked_q = Filter(kinds=(ADDR, PUB, DELETION), authors=(q.key,))
+        rig.loop.left[READ] = frozenset({reqs.name(asked_q)})
+        found, asked = rig.read(publishers=[p.key, q.key])
+        self.assertEqual(asked, [(asked_q,)])
+        self.assertEqual(len(found.view.publications), 2)
+        self.assertEqual(found.missed, Missed())
+
+    def test_a_key_or_coordinate_a_cap_dropped_is_named_in_missed(self) -> None:
+        p, q = Party(), Party()
+        kind5 = [p.sign(Draft(DELETION, (("e", f"{n:064x}"),), ""), n) for n in (1, 2)]
+        events = [p.publication(1, at=1), p.publication(2, at=2), *kind5, q.publication(3)]
+        caps = Caps(publications=1, deletions=1)
+        rig = Rig(events, publishers=[p.key, q.key], caps=caps)
+        rig.settle()
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual(asked, [])
+        self.assertEqual(found.missed.keys, (p.key,))
+        self.assertEqual(found.missed.coordinates, (coordinate_of(PUB, p.key, file(1)),))
+        found, _ = rig.read(publishers=[q.key])
+        self.assertEqual(found.missed, Missed())
+
+    def test_a_filter_with_a_relay_named_is_read_live(self) -> None:
+        p = Party()
+        rig = Rig([p.publication(1)], publishers=[p.key])
+        rig.settle()
+        asked = Filter(kinds=(PUB,), authors=(p.key,))
+        rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0, named=[WRITE])
+        self.assertEqual(rig.relays.asked[-1], (asked,))
+
+
+class Sends(unittest.TestCase):
+    def test_an_event_a_relay_accepted_is_kept_and_one_refused_is_not(self) -> None:
+        p, q = Party(), Party()
+        rig = Rig([], publishers=[p.key])
+        rig.settle()
+        rig.kept.client.publish(drafts.publication(file(1)), p.signer, timeout=5.0)
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual((len(found.view.publications), asked), (1, []))
+        rig.relays.accept = False
+        rig.kept.client.publish(drafts.publication(file(2)), p.signer, timeout=5.0)
+        found, _ = rig.read(publishers=[p.key])
+        self.assertEqual(len(found.view.publications), 1)
+        rig.relays.accept = True
+        rig.kept.client.publish(drafts.publication(file(3)), q.signer, timeout=5.0)
+        self.assertEqual(rig.kept.store.events([Filter(kinds=(PUB,), authors=(q.key,))]), ())
+
+
+class Follows(unittest.TestCase):
+    def test_follow_and_unfollow_change_what_each_relay_follows(self) -> None:
+        p, q = Party(), Party()
+        rig = Rig([], publishers=[p.key])
+        rig.settle()
+        rig.kept.follow(patrons=[q.key])
+        rig.settle()
+        self.assertIn(Filter(kinds=(PROOF,), authors=(q.key,)), rig.loop.on[READ])
+        rig.kept.unfollow(publishers=[p.key], patrons=[q.key])
+        rig.settle()
+        self.assertEqual(rig.loop.on, {})
+        with self.assertRaises(RefusedError):
+            rig.kept.follow(publishers=p.key)
+
+    def test_a_set_s_items_are_followed_a_level_at_a_time(self) -> None:
+        p, q = Party(), Party()
+        inner = coordinate_of(30003, q.key, "inner")
+        listed = coordinate_of(PUB, q.key, file(1))
+        top = p.sign(Draft(30003, (("d", "top"), ("a", inner)), ""))
+        below = q.sign(Draft(30003, (("d", "inner"), ("a", listed)), ""))
+        rig = Rig([top, below, q.publication(1)], sets=[coordinate_of(30003, p.key, "top")])
+        rig.settle()
+        for at in (inner, listed):
+            kind, d = int(at.split(":")[0]), at.split(":", 2)[2]
+            item = Filter(kinds=(kind,), authors=(q.key,), tags=(("d", (d,)),))
+            self.assertIn(item, rig.loop.on[READ])
+        found, asked = rig.read(sets=[coordinate_of(30003, p.key, "top")])
+        self.assertEqual((len(found.view.publications), len(found.view.sets), asked), (1, 2, []))
+
+    def test_a_key_s_write_relays_follow_its_own_step_2_items(self) -> None:
+        p, q = Party(), Party()
+        lists = p.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
+        rig = Rig([lists, p.publication(1)], publishers=[p.key, q.key])
+        rig.settle()
+        self.assertEqual(rig.loop.on[OUT], (Filter(kinds=(ADDR, PUB, DELETION), authors=(p.key,)),))
+        self.assertIn(Filter(kinds=(RELAY_LIST,), authors=(p.key, q.key)), rig.loop.on[READ])
+        rig.loop.up.discard(OUT)
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual((found.missed.relays, asked), ((OUT,), []))
+
+
+class Runs(unittest.TestCase):
+    def test_start_returns_once_the_read_relays_are_caught_up_and_stop_stops_the_loop(
+        self,
+    ) -> None:
+        p = Party()
+        rig = Rig([p.publication(1)], publishers=[p.key])
+        rig.loop.auto = True
+        with rig.kept as kept:
+            self.assertTrue(rig.loop.running)
+            self.assertIn(READ, rig.loop.on)
+            self.assertTrue(kept.caught_up())
+        self.assertFalse(rig.loop.running)
+        with self.assertRaises(RefusedError):
+            rig.kept.start(timeout=1.0)
+
+    def test_start_and_stop_refuse_a_thread_with_a_running_loop(self) -> None:
+        rig = Rig([])
+
+        async def main() -> None:
+            with self.assertRaisesRegex(RefusedError, "asyncio.to_thread"):
+                rig.kept.start(timeout=1.0)
+            with self.assertRaisesRegex(RefusedError, "asyncio.to_thread"):
+                rig.kept.stop()
+
+        asyncio.run(main())
+        self.assertFalse(rig.loop.running)
+
+
+if __name__ == "__main__":
+    unittest.main()
