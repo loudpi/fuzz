@@ -80,6 +80,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "adapters._outbox",
         "adapters.esplora",
         "adapters.outbound",
+        "adapters._reqs",
         "adapters.relays",
         "blossom",
         "client",

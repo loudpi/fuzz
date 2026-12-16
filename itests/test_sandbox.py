@@ -5,7 +5,9 @@ import secrets
 import subprocess
 import unittest
 
+from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import drafts, psbt, wire
+from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.client import NoFileError, extracted
 from loudpi.fuzz.model import bip322
 from loudpi.fuzz.model.events import AddressRecord, event
@@ -20,7 +22,7 @@ from loudpi.fuzz.model.values import (
     bitcoin_address,
 )
 from loudpi.fuzz.network import GENESIS
-from loudpi.fuzz.ports import History, kept_up
+from loudpi.fuzz.ports import Filter, History, RelayAnswer, kept_up
 from loudpi.fuzz.signers import BunkerSigner, NsecSigner
 from loudpi.fuzz.testing import Sandbox, sandbox
 from loudpi.fuzz.wallets import WifWallet
@@ -185,6 +187,25 @@ class Relays(unittest.TestCase):
 
     def test_one_more_relay_is_its_own(self) -> None:
         self.assertNotEqual(box().relay(), box().relay_url)
+
+    def test_a_restartable_relay_starts_again_on_its_port_with_the_events_given(self) -> None:
+        signer = box().signer()
+        signed = signer.sign(drafts.publication(self.FILE).unsigned(signer.key, Seconds(1)))
+        relay = box().restartable([signed])
+        relays = NostrRelays(loopback=True)
+        wanted = [Filter(kinds=(fuzz.PUBLICATION_KIND,), authors=(signer.key,))]
+
+        def read() -> RelayAnswer:
+            return relays.query(wanted, [relay.url], outbox=(), timeout=5.0)
+
+        self.assertEqual([e["id"] for e in read().events], [signed["id"]])
+        relay.stop()
+        self.assertEqual(read().missed, (relay.url,))
+        relay.start()
+        self.assertEqual((read().events, read().missed), ((), ()))
+        with self.assertRaises(RefusedError):
+            relay.start()
+        relay.stop()
 
 
 class Blossom(unittest.TestCase):

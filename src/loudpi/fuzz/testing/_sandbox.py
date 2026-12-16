@@ -3,7 +3,9 @@
 - bitcoind -regtest, its datadir in the sandbox folder, a miner wallet with
   101 blocks so coins are spendable;
 - the Esplora shim (testing._esplora), its own process over bitcoind's RPC;
-- nak serve --blossom: one relay and one Blossom server on one port.
+- nak serve --blossom: one relay and one Blossom server on one port;
+  and more nak relays a test asks for, each one it can stop and start again
+  on its port (Restartable).
 
 Each child gets an environment built here: PATH holds only the folders of
 the binaries, HOME and TMPDIR are in the sandbox folder, and nothing else is
@@ -206,6 +208,54 @@ class CoreWallet(KeyHolder):
         return f"CoreWallet({self.address_text})"
 
 
+class Restartable:
+    """A nak relay on one port of 127.0.0.1, which a test stops and starts
+    again there. nak holds its events in memory: each start serves the
+    events given, and none of those sent before."""
+
+    def __init__(self, sandbox: Sandbox, negentropy: bool) -> None:
+        self.sandbox = sandbox
+        self.negentropy = negentropy
+        self.port = free_port()
+        self.child: Child | None = None
+        self.starts = 0
+
+    @property
+    def url(self) -> str:
+        return f"ws://{HOST}:{self.port}"
+
+    def start(self, events: Sequence[Mapping[str, object]] = ()) -> None:
+        """Start nak, serving events; the first start tries another port
+        when one was taken. Refused while it runs."""
+        if self.child is not None:
+            raise RefusedError(f"the relay on port {self.port} is running")
+        tries = 3 if self.starts == 0 else 1
+        for _ in range(tries):
+            argv = [self.sandbox.nak, "serve", "--hostname", HOST, "--port", str(self.port)]
+            argv += ["--negentropy"] if self.negentropy else []
+            if events:
+                path = self.sandbox.folder / f"events-{self.port}-{self.starts}.jsonl"
+                path.write_text("".join(json.dumps(dict(e)) + "\n" for e in events))
+                argv += ["--events", str(path)]
+            self.starts += 1
+            child = self.sandbox._spawn("nak-serve", argv)
+            until = time.monotonic() + READY_SECONDS
+            while time.monotonic() < until and child.process.poll() is None:
+                if listening(self.port):
+                    self.child = child
+                    return
+                time.sleep(0.05)
+            child.stop()
+            if tries > 1:
+                self.port = free_port()
+        raise MissingToolError(f"nak did not start on port {self.port}")
+
+    def stop(self) -> None:
+        if self.child is not None:
+            self.child.stop()
+            self.child = None
+
+
 class Sandbox:
     """The processes of one sandbox, and what a test asks of them."""
 
@@ -335,6 +385,15 @@ class Sandbox:
             lambda port: [self.nak, "serve", "--hostname", HOST, "--port", str(port), *extra],
         )
         return f"ws://{HOST}:{port}"
+
+    def restartable(
+        self, events: Sequence[Mapping[str, object]] = (), *, negentropy: bool = False
+    ) -> Restartable:
+        """One more nak relay, serving events, started; with negentropy it
+        answers NIP-77."""
+        found = Restartable(self, negentropy)
+        found.start(events)
+        return found
 
     def signer(self) -> NakSigner:
         """A Signer on nak with a throwaway key."""
