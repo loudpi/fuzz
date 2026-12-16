@@ -23,22 +23,28 @@ from .ports import Added, Filter, Follows, Refused
 # The layout of the tables, as PRAGMA user_version holds it; 0 in a new file.
 LAYOUT = 1
 TABLES = (
-    # Each held event, n the order stored, place set for an event of which
-    # only the newest version at its place is held.
+    # Each held event, n is the order stored, created its created_at up to
+    # TOP, place set for an event of which only the newest version at its
+    # place is held.
     """CREATE TABLE held (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
-    kind INTEGER NOT NULL, key TEXT NOT NULL, place TEXT, event TEXT NOT NULL)""",
-    "CREATE INDEX held_by ON held (kind, key)",
-    "CREATE INDEX held_at ON held (place)",
+    kind INTEGER NOT NULL, key TEXT NOT NULL, created INTEGER NOT NULL, place TEXT,
+    event TEXT NOT NULL)""",
+    "CREATE INDEX held_by ON held (kind, key, created)",
+    "CREATE UNIQUE INDEX held_at ON held (place)",
     # The ids by kind, key and each value of their d tags.
     "CREATE TABLE ds (kind INTEGER, key TEXT, d TEXT, id TEXT, PRIMARY KEY (kind, key, d, id))",
     "CREATE INDEX ds_id ON ds (id)",
-    # Each refused entry, n the order recorded.
+    # Each refused entry, n is the order recorded, created_at in decimal
+    # text, as it may pass TOP.
     """CREATE TABLE refused (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL, place TEXT NOT NULL)""",
+    created_at TEXT NOT NULL, place TEXT NOT NULL)""",
     "CREATE TABLE marks (relay TEXT, item TEXT, at INTEGER, PRIMARY KEY (relay, item))",
 )
 # A list of values as one parameter.
 LISTED = "(SELECT value FROM json_each(?))"
+# The largest sqlite3 INTEGER. An event dated past it is found by TOP and
+# matched by its own created_at.
+TOP = 2**63 - 1
 
 
 class Rows:
@@ -59,6 +65,23 @@ class Rows:
     def of(self, kind: int, key: str) -> list[Event]:
         return self.read("SELECT event FROM held WHERE kind = ? AND key = ? ORDER BY n", kind, key)
 
+    def count(self, kind: int, key: str) -> int:
+        found = self.db.execute("SELECT count(*) FROM held WHERE kind = ? AND key = ?", (kind, key))
+        return int(found.fetchone()[0])
+
+    def oldest(self, kind: int, key: str) -> Event:
+        """Ranked from the events at the smallest created: when it is TOP,
+        every event dated past TOP is among them."""
+        found = self.read(
+            "SELECT event FROM held WHERE kind = ? AND key = ? AND created ="
+            " (SELECT min(created) FROM held WHERE kind = ? AND key = ?)",
+            *(kind, key) * 2,
+        )
+        return keep.ranked(found)[-1]
+
+    def holds(self, id: str) -> bool:
+        return self.db.execute("SELECT 1 FROM held WHERE id = ?", (id,)).fetchone() is not None
+
     def refused(self, id: str) -> bool:
         return self.db.execute("SELECT 1 FROM refused WHERE id = ?", (id,)).fetchone() is not None
 
@@ -67,8 +90,11 @@ class Rows:
         self.db.execute("DELETE FROM refused WHERE id = ?", (id,))
         single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
         self.db.execute(
-            "INSERT INTO held (id, kind, key, place, event) VALUES (?, ?, ?, ?, ?)",
-            (id, kind, key, keep.place(event) if single else None, json.dumps(event)),
+            "INSERT INTO held (id, kind, key, created, place, event) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                *(id, kind, key, min(event["created_at"], TOP)),
+                *(keep.place(event) if single else None, json.dumps(event)),
+            ),
         )
         self.db.executemany(
             "INSERT INTO ds VALUES (?, ?, ?, ?)", [(kind, key, d, id) for d in ds(event)]
@@ -80,24 +106,30 @@ class Rows:
 
     def pool(self, filter: Filter) -> list[Event] | None:
         """The held events the filter can match, from an index, or None when
-        no index answers it: by id, or by kind and author and, with a d
-        tag, by d."""
+        no index answers it: by id, by kind, or by kind and author and, with
+        a d tag, by d; each within since and until."""
+        named = next((wanted for letter, wanted in filter.tags if letter == "d"), None)
         lists: list[Sequence[object]]
         if filter.ids:
-            sql, lists = f"SELECT event FROM held WHERE id IN {LISTED}", [filter.ids]
+            where, lists = f"id IN {LISTED}", [filter.ids]
+        elif filter.kinds and filter.authors and named is not None:
+            lists = [filter.kinds, filter.authors, named]
+            where = (
+                f"id IN (SELECT id FROM ds WHERE kind IN {LISTED} AND key IN {LISTED}"
+                f" AND d IN {LISTED})"
+            )
         elif filter.kinds and filter.authors:
-            lists = [filter.kinds, filter.authors]
-            sql = f"SELECT event FROM held WHERE kind IN {LISTED} AND key IN {LISTED}"
-            named = next((wanted for letter, wanted in filter.tags if letter == "d"), None)
-            if named is not None:
-                lists.append(named)
-                sql = (
-                    f"SELECT event FROM held WHERE id IN (SELECT id FROM ds WHERE kind IN {LISTED}"
-                    f" AND key IN {LISTED} AND d IN {LISTED})"
-                )
+            where, lists = f"kind IN {LISTED} AND key IN {LISTED}", [filter.kinds, filter.authors]
+        elif filter.kinds:
+            where, lists = f"kind IN {LISTED}", [filter.kinds]
         else:
             return None
-        return self.read(sql, *(json.dumps(list(values)) for values in lists))
+        given: list[object] = [json.dumps(list(values)) for values in lists]
+        for bound, test in ((filter.since, ">="), (filter.until, "<=")):
+            if bound is not None:
+                where += f" AND created {test} ?"
+                given.append(min(bound, TOP))
+        return self.read(f"SELECT event FROM held WHERE {where}", *given)
 
     def select(self, filters: Sequence[Filter]) -> list[list[Event]]:
         """The held events each filter matches: from an index where one
@@ -119,12 +151,12 @@ class Rows:
         return found
 
     def note(self, entry: Refused, cap: int) -> None:
-        if self.event(entry.id) is not None:
+        if self.holds(entry.id):
             return
         self.db.execute("DELETE FROM refused WHERE id = ?", (entry.id,))
         self.db.execute(
             "INSERT INTO refused (id, created_at, place) VALUES (?, ?, ?)",
-            (entry.id, entry.created_at, entry.place),
+            (entry.id, str(entry.created_at), entry.place),
         )
         (count,) = self.db.execute("SELECT count(*) FROM refused").fetchone()
         if count > cap:
@@ -144,23 +176,44 @@ class Rows:
 
 class FileStore:
     """A ports.Store in one sqlite3 file at path, made when there is none,
-    under caps."""
+    under caps. RefusedError for a file that is not a store of this layout,
+    and for each call once closed."""
 
     def __init__(self, path: str | PathLike[str], caps: Caps | None = None) -> None:
         self.caps = Caps() if caps is None else caps
         self.follows = Follows()
         self.lock = threading.Lock()
+        self.closed = False
         self.db = sqlite3.connect(path, check_same_thread=False, autocommit=False)
         self.rows = Rows(self.db)
+        try:
+            self.made()
+        except sqlite3.DatabaseError as error:
+            self.db.close()
+            raise RefusedError(f"a file that is not a sqlite3 store: {error}") from error
+        except RefusedError:
+            self.db.close()
+            raise
+
+    def made(self) -> None:
+        """Make the tables in an empty file, or check the layout of a store."""
         with self.db:
             (layout,) = self.db.execute("PRAGMA user_version").fetchone()
+            (tables,) = self.db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            if layout == 0 and tables:
+                raise RefusedError("a sqlite3 file with tables of another program")
+            if layout not in (0, LAYOUT):
+                raise RefusedError(f"a store file of layout {layout}, not {LAYOUT}")
             if layout == 0:
                 for sql in TABLES:
                     self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
-        if layout not in (0, LAYOUT):
-            self.db.close()
-            raise RefusedError(f"a store file of layout {layout}, not {LAYOUT}")
+
+    def open(self) -> sqlite3.Connection:
+        """The connection, for a caller holding the lock."""
+        if self.closed:
+            raise RefusedError("a call to a closed store")
+        return self.db
 
     def follow(self, follows: Follows) -> None:
         with self.lock:
@@ -169,7 +222,7 @@ class FileStore:
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:
         kept: list[str] = []
         changes: list[Change] = []
-        with self.lock, self.db:
+        with self.lock, self.open():
             rows, cap = self.rows, self.caps.refused
             for given in events:
                 change = keep.decide(rows, copied(given), self.follows, self.caps)
@@ -177,14 +230,14 @@ class FileStore:
                 changes.append(change)
                 kept += [e["id"] for e in change.add]
             return Added(
-                kept=unique(id for id in kept if rows.event(id) is not None),
+                kept=unique(id for id in kept if rows.holds(id)),
                 dropped=unique(id for c in changes for id in c.dropped),
                 keys=unique(key for c in changes for key in c.keys),
                 coordinates=unique(at for c in changes for at in c.coordinates),
             )
 
     def refuse(self, refused: Sequence[Refused]) -> None:
-        with self.lock, self.db:
+        with self.lock, self.open():
             for entry in refused:
                 self.rows.note(entry, self.caps.refused)
 
@@ -192,7 +245,7 @@ class FileStore:
         """The held events each filter matches, at most its limit of the
         newest, each once, newest first."""
         found: dict[str, Event] = {}
-        with self.lock, self.db:
+        with self.lock, self.open():
             for filter, matched in zip(filters, self.rows.select(filters), strict=True):
                 for event in keep.ranked(matched)[: filter.limit]:
                     found[event["id"]] = event
@@ -201,23 +254,23 @@ class FileStore:
     def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]:
         """The id and created_at of each held event the filters match, and
         of each refused one they may match."""
-        with self.lock, self.db:
+        with self.lock, self.open():
             held = unique(
                 (e["id"], e["created_at"]) for matched in self.rows.select(filters) for e in matched
             )
             entries = self.db.execute("SELECT id, created_at, place FROM refused ORDER BY n")
-            refused = [Refused(*row) for row in entries]
+            refused = [Refused(id, int(at), place) for id, at, place in entries]
         found = [(r.id, r.created_at) for r in refused if any(keep.covers(f, r) for f in filters)]
         return (*held, *found)
 
     def marks(self, relay: str) -> Mapping[str, int]:
-        with self.lock, self.db:
+        with self.lock, self.open():
             rows = self.db.execute("SELECT item, at FROM marks WHERE relay = ?", (relay,))
             return dict(rows.fetchall())
 
     def mark(self, relay: str, followed: Sequence[str], at: int) -> None:
         """Mark each followed item caught up on relay at the local time at."""
-        with self.lock, self.db:
+        with self.lock, self.open():
             self.db.executemany(
                 "INSERT INTO marks VALUES (?, ?, ?)"
                 " ON CONFLICT (relay, item) DO UPDATE SET at = excluded.at",
@@ -226,4 +279,5 @@ class FileStore:
 
     def close(self) -> None:
         with self.lock:
+            self.closed = True
             self.db.close()

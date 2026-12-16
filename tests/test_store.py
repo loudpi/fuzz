@@ -5,6 +5,7 @@ store takes events already checked, so these events carry only the fields
 a store reads and no signature."""
 
 import hashlib
+import json
 import sqlite3
 import tempfile
 import threading
@@ -234,6 +235,19 @@ class Items(InMemory):
         self.assertEqual(len(store.events([by_i])), 1)
         self.assertEqual(store.events([Filter(kinds=(PUB,), since=2, until=2)])[0], found[2])
 
+    def test_events_dated_past_2_to_the_63_are_held_refused_and_read_exactly(self) -> None:
+        store = self.store(Caps(publications=1))
+        far = 2**64 - 1
+        unread = event(1, P, far)
+        self.assertEqual(store.add([unread]), Added())
+        store.refuse([Refused("e" * 64, far, f"1:{P}:")])
+        found = set(store.items([Filter(kinds=(1,))]))
+        self.assertEqual(found, {(str(unread["id"]), far), ("e" * 64, far)})
+        new, old = publication(P, "a" * 64, far), publication(P, "b" * 64, far - 1)
+        self.assertEqual(store.add([new, old]).dropped, (old["id"],))
+        self.assertEqual(ids(store, Filter(kinds=(PUB,), since=2**63)), {new["id"]})
+        self.assertEqual(ids(store, Filter(kinds=(PUB,), until=far - 1)), set())
+
     def test_a_filter_by_id_or_by_kind_and_author_reads_only_its_events(self) -> None:
         store = self.store()
         store.add([publication(Q, f"{n:064x}") for n in range(300)])
@@ -324,6 +338,32 @@ class Indexes(unittest.TestCase):
             db.close()
         self.assertEqual(rows, {"held": 1, "ds": 1})
 
+    def test_a_full_key_and_a_read_by_kind_parse_only_the_events_they_need(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            store = FileStore(Path(folder) / "kept.db", Caps(publications=100))
+            held = [publication(P, f"{n:064x}", n + 1) for n in range(100)]
+            store.add([*held, record(Q, X)])
+            with mock.patch("json.loads", wraps=json.loads) as parsed:
+                newer = publication(P, "a" * 64, 500)
+                self.assertEqual(store.add([newer]).dropped, (held[0]["id"],))
+                self.assertEqual(len(store.events([Filter(kinds=(ADDR,))])), 1)
+                self.assertEqual(len(store.events([Filter(kinds=(PUB,), since=500)])), 1)
+            store.close()
+        self.assertLessEqual(parsed.call_count, 4)
+
+    def test_two_held_events_at_one_place_are_refused_by_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "kept.db"
+            FileStore(path).close()
+            with sqlite3.connect(path) as db, self.assertRaises(sqlite3.IntegrityError):
+                for id in "ab":
+                    db.execute(
+                        "INSERT INTO held (id, kind, key, created, place, event)"
+                        " VALUES (?, 1, ?, 1, 'x', '{}')",
+                        (id, P),
+                    )
+            db.close()
+
 
 class NewestInFile(InFile, Newest):
     pass
@@ -394,3 +434,24 @@ class Reopened(InFile):
         db.close()
         with self.assertRaises(RefusedError):
             FileStore(path)
+
+    def test_a_file_that_is_not_a_store_is_refused_and_left_as_it_was(self) -> None:
+        folder = self.folder()
+        text, other = folder / "text.db", folder / "other.db"
+        text.write_bytes(b"not a database" * 100)
+        with sqlite3.connect(other) as db:
+            db.execute("CREATE TABLE notes (body TEXT)")
+        db.close()
+        for path in (text, other):
+            with self.subTest(path.name), self.assertRaises(RefusedError):
+                FileStore(path)
+        with sqlite3.connect(other) as db:
+            names = [name for (name,) in db.execute("SELECT name FROM sqlite_master")]
+        db.close()
+        self.assertEqual(names, ["notes"])
+
+    def test_a_closed_file_store_refuses_each_call(self) -> None:
+        store = FileStore(self.folder() / "kept.db")
+        store.close()
+        with self.assertRaises(RefusedError):
+            store.events([Filter(kinds=())])

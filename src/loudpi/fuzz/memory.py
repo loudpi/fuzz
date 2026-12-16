@@ -39,6 +39,12 @@ class Tables:
     def of(self, kind: int, key: str) -> list[Event]:
         return [self.held[id] for id in self.by.get((kind, key), {})]
 
+    def count(self, kind: int, key: str) -> int:
+        return len(self.by.get((kind, key), {}))
+
+    def oldest(self, kind: int, key: str) -> Event:
+        return keep.ranked(self.of(kind, key))[-1]
+
     def refused(self, id: str) -> bool:
         return id in self.refusals
 
