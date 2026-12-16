@@ -1,0 +1,239 @@
+"""What a store keeps of the events the kept mode reads: one pure module
+every store calls, so each keeps the same events.
+
+A store keeps every kind 5 and drops no event a kind 5 names: the View
+applies deletions as the Fuzz text reads them. It keeps the newest version
+at each coordinate of an addressable or replaceable kind, the largest
+created_at, ties to the lowest id (NIP-01, terms.latest), and the newest
+address record per key and Bitcoin address. Every other event Fuzz reads
+stays up to its cap:
+
+- address records: at most Caps.addresses Bitcoin addresses per key, a
+  record naming a followed address apart, which changes nothing
+  terms.bitcoin_address_of answers;
+- publications and patron proofs: Caps.publications and Caps.proofs
+  coordinates per key, the newest staying;
+- kind 5: Caps.deletions per key. Past it the oldest naming no event or
+  coordinate the store holds goes, and when each names one, the arriving
+  one goes;
+- sets: the followed coordinates only;
+- relay lists (NIP-65): the newest per key.
+
+decide() says what one arriving event changes, as a Change the store
+applies, and reads the store through Held. An event a cap drops, one
+superseded and one refused go to the store's refused table, as a
+ports.Refused.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Protocol
+
+from . import _fuzz as fuzz
+from .events import addressable, replaceable
+from .events.deletion import DELETION, SET, own_coordinate
+from .events.tags import first, identifier, values
+from .model.values import Coordinate, Key
+from .ports import Filter, Follows, Refused
+
+# An event as JSON, already checked.
+type Event = dict[str, Any]
+
+RELAY_LIST = 10002  # NIP-65
+# The i tag value of an address record before its Bitcoin address.
+ADDRESS = "bitcoin:address:"
+KINDS = frozenset(
+    {fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, fuzz.PATRON_PROOF_KIND, SET, DELETION, RELAY_LIST}
+)
+# The prefixes of a bech32 Bitcoin address string: mainnet, test networks, regtest.
+BECH32 = ("bc1", "tb1", "bcrt1")
+
+
+@dataclass(frozen=True, slots=True)
+class Caps:
+    """How much a store keeps, each one a count. paid and paid_keys bound
+    the addresses and keys a read's step 5 follows, which the kept loop
+    applies, not the store."""
+
+    addresses: int = 2
+    publications: int = 2000
+    proofs: int = 2000
+    deletions: int = 2000
+    paid: int = 500
+    paid_keys: int = 2
+    refused: int = 20_000
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """What a store does for one event: hold add, taking each out of the
+    refused table; remove the held ids; record refuse; and report dropped,
+    keys and coordinates in its Added."""
+
+    add: tuple[Event, ...] = ()
+    remove: tuple[str, ...] = ()
+    refuse: tuple[Refused, ...] = ()
+    aside: tuple[Event, ...] = ()
+    dropped: tuple[str, ...] = ()
+    keys: tuple[Key, ...] = ()
+    coordinates: tuple[Coordinate, ...] = ()
+
+
+class Held(Protocol):
+    """What the keep rules ask of a store."""
+
+    def event(self, id: str) -> Event | None:
+        """The held event with this id."""
+        ...
+
+    def at(self, place: str) -> Event | None:
+        """The held event at a place of an addressable or replaceable
+        event, or of an address record."""
+        ...
+
+    def of(self, kind: int, key: str) -> list[Event]:
+        """The held events of kind by key."""
+        ...
+
+    def refused(self, id: str) -> bool: ...
+
+
+def named(event: Event) -> str:
+    """The Bitcoin address string of an address record, bech32 in lower case."""
+    text = first(event["tags"], "bitcoin") or ""
+    return text.lower() if text.lower().startswith(BECH32) else text
+
+
+def place(event: Event) -> str:
+    """Where the event sits, as ports.Refused writes it."""
+    kind, key = event["kind"], event["pubkey"]
+    if kind == fuzz.ADDRESS_KIND:
+        return f"{kind}:{key}:{ADDRESS}{named(event)}"
+    return f"{kind}:{key}:{identifier(event) if addressable(kind) else ''}"
+
+
+def entry(event: Event) -> Refused:
+    return Refused(event["id"], event["created_at"], place(event))
+
+
+def newer(one: Event, other: Event) -> bool:
+    """one is the newer version: a larger created_at, ties to the lower id."""
+    return (one["created_at"], other["id"]) > (other["created_at"], one["id"])
+
+
+def matches(filter: Filter, event: Event) -> bool:
+    """The event matches the filter as NIP-01 reads it, its limit apart."""
+    tags = event["tags"]
+    return (
+        (not filter.ids or event["id"] in filter.ids)
+        and (not filter.kinds or event["kind"] in filter.kinds)
+        and (not filter.authors or event["pubkey"] in filter.authors)
+        and (filter.since is None or event["created_at"] >= filter.since)
+        and (filter.until is None or event["created_at"] <= filter.until)
+        and all(set(values(tags, letter)) & set(wanted) for letter, wanted in filter.tags)
+    )
+
+
+def covers(filter: Filter, refused: Refused) -> bool:
+    """The filter may match the refused event: as matches() reads it from
+    its place, a tag the place does not hold counting as a match."""
+    kind, key, rest = refused.place.split(":", 2)
+    number = int(kind)
+
+    def tag(letter: str, wanted: Sequence[str]) -> bool:
+        if letter == "d":
+            return addressable(number) and rest in wanted
+        if letter == "i":
+            return number == fuzz.ADDRESS_KIND and rest in wanted
+        return True
+
+    return (
+        (not filter.ids or refused.id in filter.ids)
+        and (not filter.kinds or number in filter.kinds)
+        and (not filter.authors or key in filter.authors)
+        and (filter.since is None or refused.created_at >= filter.since)
+        and (filter.until is None or refused.created_at <= filter.until)
+        and all(tag(letter, wanted) for letter, wanted in filter.tags)
+    )
+
+
+def decide(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
+    """What one arriving event changes in the store."""
+    kind = event["kind"]
+    if held.event(event["id"]) is not None or held.refused(event["id"]):
+        return Change()
+    if kind not in KINDS or (kind == SET and place(event) not in follows.sets):
+        return Change(refuse=(entry(event),))
+    single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
+    older = held.at(place(event)) if single else None
+    if older is not None:
+        if newer(older, event):
+            return Change(refuse=(entry(event),))
+        return Change(add=(event,), remove=(older["id"],), refuse=(entry(older),))
+    if kind == fuzz.ADDRESS_KIND:
+        return record(held, event, follows, caps)
+    if kind == fuzz.PUBLICATION_KIND:
+        return newest(held, event, caps.publications)
+    if kind == fuzz.PATRON_PROOF_KIND:
+        return newest(held, event, caps.proofs)
+    if kind == DELETION:
+        return deletion(held, event, caps)
+    return Change(add=(event,))
+
+
+def dropping(event: Event, *, key: bool = False, at: bool = False) -> Change:
+    """The event dropped by a cap, its key or coordinate named."""
+    return Change(
+        refuse=(entry(event),),
+        dropped=(event["id"],),
+        keys=(Key(event["pubkey"]),) if key else (),
+        coordinates=(Coordinate(place(event)),) if at else (),
+    )
+
+
+def record(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
+    names = {named(found) for found in held.of(fuzz.ADDRESS_KIND, event["pubkey"])}
+    address = named(event)
+    if address not in follows.addresses and len(names) >= caps.addresses:
+        return dropping(event)
+    return Change(add=(event,))
+
+
+def newest(held: Held, event: Event, cap: int) -> Change:
+    """A new coordinate of a key whose coordinates of that kind are capped:
+    the oldest goes, the arriving one when it is the oldest."""
+    versions = held.of(event["kind"], event["pubkey"])
+    if len(versions) < cap:
+        return Change(add=(event,))
+    oldest = ranked(versions)[-1]
+    if not newer(event, oldest):
+        return dropping(event, at=True)
+    return replace(dropping(oldest, at=True), add=(event,), remove=(oldest["id"],))
+
+
+def names_held(held: Held, deletion: Event) -> bool:
+    """The kind 5 names an event or coordinate of its own key the store holds."""
+    key, tags = deletion["pubkey"], deletion["tags"]
+    for id in values(tags, "e"):
+        found = held.event(id)
+        if found is not None and found["pubkey"] == key:
+            return True
+    return any(own_coordinate(at, key) and held.at(at) is not None for at in values(tags, "a"))
+
+
+def deletion(held: Held, event: Event, caps: Caps) -> Change:
+    mine = held.of(DELETION, event["pubkey"])
+    if len(mine) < caps.deletions:
+        return Change(add=(event,))
+    free = [found for found in (*mine, event) if not names_held(held, found)]
+    if not free:
+        return dropping(event, key=True)
+    gone = ranked(free)[-1]
+    if gone is event:
+        return dropping(event, key=True)
+    return replace(dropping(gone, key=True), add=(event,), remove=(gone["id"],))
+
+
+def ranked(events: Sequence[Event]) -> list[Event]:
+    """Newest first, ties to the lowest id."""
+    return sorted(events, key=lambda found: (-found["created_at"], found["id"]))

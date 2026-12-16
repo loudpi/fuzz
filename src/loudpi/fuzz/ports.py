@@ -6,6 +6,8 @@ slot of fuzz.Client (everything the library plugs in is a slot).
   History up to date with.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
   with a RelayReport per relay read, and an Outcome per relay sent to.
+- Store, the events the kept mode holds: add, refuse and read them, with
+  Follows, Added and Refused, and the marks of each relay's catch-up.
 - Signer, which signs Nostr events with a key, and Wallet, which signs for
   a Bitcoin address: the only way the library signs anything. The caller passes
   one in per call; the library keeps none.
@@ -24,6 +26,7 @@ from .model.values import (
     HEX64,
     BitcoinAddress,
     BlockHash,
+    Coordinate,
     FileHash,
     Key,
     RefusedError,
@@ -246,6 +249,65 @@ class Relays(Protocol):
     def send(
         self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
     ) -> tuple[Outcome, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Follows:
+    """What the kept mode follows, as a store reads it for its caps: the
+    Bitcoin addresses followed, as the strings that name them, bech32 in
+    lower case, and the set coordinates followed, their items among them."""
+
+    addresses: frozenset[str] = frozenset()
+    sets: frozenset[Coordinate] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Refused:
+    """An event id a store does not hold and does not fetch again: refused
+    when checked, superseded by a newer version, or dropped by a cap. place
+    is where the event sits: kind:key:d for an addressable or replaceable
+    event, kind:key:bitcoin:address:A for an address record naming A, and
+    kind:key: for any other."""
+
+    id: str
+    created_at: int
+    place: str
+
+
+@dataclass(frozen=True, slots=True)
+class Added:
+    """What one Store.add did: the ids it took in, the ids a cap dropped,
+    and the keys and coordinates whose answers a drop can change."""
+
+    kept: tuple[str, ...] = ()
+    dropped: tuple[str, ...] = ()
+    keys: tuple[Key, ...] = ()
+    coordinates: tuple[Coordinate, ...] = ()
+
+
+class Store(Protocol):
+    """The events the kept mode holds, under its caps: add takes events
+    whose id and signature already hold and that Fuzz reads, or relay lists;
+    events and items answer filters from what it holds, items with the
+    refused ids too, for negentropy; marks hold, per relay and followed
+    item, the local time it was last caught up. Every method may be called
+    from any thread."""
+
+    def follow(self, follows: Follows) -> None: ...
+
+    def add(self, events: Sequence[Mapping[str, object]]) -> Added: ...
+
+    def refuse(self, refused: Sequence[Refused]) -> None: ...
+
+    def events(self, filters: Sequence[Filter]) -> tuple[Mapping[str, object], ...]: ...
+
+    def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]: ...
+
+    def marks(self, relay: str) -> Mapping[str, int]: ...
+
+    def mark(self, relay: str, followed: Sequence[str], at: int) -> None: ...
+
+    def close(self) -> None: ...
 
 
 class Signer(Protocol):
