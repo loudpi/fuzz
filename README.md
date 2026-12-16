@@ -80,9 +80,14 @@ data = client.blossom.download(uploaded.file)  # checked against its hash
 Bitcoin network named, and mainnet only with `live=True`; a broadcast to
 mainnet is refused without it, by the client and by `fuzz.Esplora` itself.
 It trusts its one chain server for transactions, spent outputs, the tip and
-the best chain, and checks only its genesis. It sends to its write relays
-and the relays a call names, never to a relay an event names. A read
-through `Relays.query` takes at most a cap of events per filter and relay.
+the best chain, and checks only its genesis. A `ChainSource` reads a Bitcoin
+address's `History` whole, or its `Head`, the newest part, read until it
+meets a confirmed transaction of a kept `History`; `ports.kept_up` brings
+the kept history up to date with it. A reorg below the oldest transaction
+the head read shows only when the history is read whole again. It sends to
+its write relays and the relays a call names, never to a relay an event
+names. A read through `Relays.query` takes at most a cap of events per
+filter and relay.
 A `Filter` refuses an id that is not 64 lowercase hex characters, a `since`
 or `until` below zero, and a `limit` below one.
 It answers a `RelayAnswer`: its events, the write relays asked for each

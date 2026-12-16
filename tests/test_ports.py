@@ -1,12 +1,24 @@
 """The shapes of ports.py: a Filter as NIP-01 writes it, its limit under a
 query's cap, and the report a query gives of each relay, which a store can
-fill as well as the relay adapter."""
+fill as well as the relay adapter; and a kept History brought up to date
+with a Head."""
 
 import unittest
 from collections.abc import Mapping, Sequence
 
-from loudpi.fuzz.model.values import Key, RefusedError
-from loudpi.fuzz.ports import CAP, Filter, RelayAnswer, RelayReport, Relays
+from loudpi.fuzz.model.chain import Transaction
+from loudpi.fuzz.model.values import BlockHash, Key, RefusedError, Txid
+from loudpi.fuzz.ports import (
+    CAP,
+    ChainTx,
+    Filter,
+    Head,
+    History,
+    RelayAnswer,
+    RelayReport,
+    Relays,
+    kept_up,
+)
 
 AUTHOR = Key("a" * 64)
 ID = "b" * 64
@@ -104,6 +116,66 @@ class Reports(unittest.TestCase):
         store: Relays = Store()
         found = store.query([Filter(kinds=(1,))], [], outbox=(), timeout=1.0, cap=2)
         self.assertEqual(found.reports[0].ids, (ID,))
+
+
+def tx(n: int, height: int | None = None, block: int | None = None) -> ChainTx:
+    """Transaction n, in the mempool with no height, else confirmed at
+    height in the block numbered block, the height's own unless given."""
+    found = Transaction(Txid(f"{n:064x}"), (), ())
+    if height is None:
+        return ChainTx(found, None)
+    return ChainTx(found, BlockHash(f"{block or height:064x}"), height)
+
+
+class KeptUp(unittest.TestCase):
+    """kept_up: below the floor, the oldest confirmed transaction of the
+    head, the kept history stands; above it only the head counts."""
+
+    def test_a_chain_tx_made_as_before_has_no_height(self) -> None:
+        self.assertIsNone(ChainTx(tx(1).transaction, BlockHash("ab" * 32)).height)
+
+    def test_new_transactions_come_first_and_those_below_the_floor_stay(self) -> None:
+        kept = History((tx(6), tx(2, 8), tx(1, 5)), True)
+        head = Head((tx(5),), (tx(4, 12), tx(3, 10)), whole=False, complete=True)
+        found = kept_up(kept, head)
+        self.assertEqual(found, History((tx(5), tx(4, 12), tx(3, 10), tx(2, 8), tx(1, 5)), True))
+
+    def test_a_reorg_above_the_floor_leaves_only_what_the_head_holds(self) -> None:
+        kept = History(
+            (
+                tx(3, 10),  # its block left the best chain
+                tx(4, 9, 90),  # at the floor's height, in another block
+                tx(2, 9),  # in the floor's block
+                tx(1, 5),
+                tx(8, 11),  # mined again, higher
+            ),
+            True,
+        )
+        head = Head((), (tx(8, 12), tx(7, 11), tx(9, 9)), whole=False, complete=True)
+        found = kept_up(kept, head)
+        self.assertEqual(found.transactions, (tx(8, 12), tx(7, 11), tx(9, 9), tx(2, 9), tx(1, 5)))
+
+    def test_a_transaction_with_no_height_stays_only_in_the_floors_block(self) -> None:
+        floor = BlockHash(f"{9:064x}")
+        same = ChainTx(tx(2).transaction, floor)
+        other = ChainTx(tx(1).transaction, BlockHash(f"{5:064x}"))
+        found = kept_up(History((same, other), True), Head((), (tx(3, 9),), False, True))
+        self.assertEqual(found.transactions, (tx(3, 9), same))
+
+    def test_a_whole_head_replaces_every_confirmed_transaction(self) -> None:
+        kept = History((tx(2, 9), tx(1, 5)), complete=False)
+        found = kept_up(kept, Head((), (tx(2, 9),), whole=True, complete=True))
+        self.assertEqual(found, History((tx(2, 9),), True))
+
+    def test_a_head_out_of_time_before_any_chain_page_keeps_every_confirmed_one(self) -> None:
+        kept = History((tx(6), tx(2, 8), tx(1, 5)), True)
+        found = kept_up(kept, Head((tx(5),), (), whole=False, complete=False))
+        self.assertEqual(found, History((tx(5), tx(2, 8), tx(1, 5)), False))
+
+    def test_a_confirmed_copy_replaces_a_mempool_one(self) -> None:
+        kept = History((tx(1, 5),), True)
+        found = kept_up(kept, Head((tx(3), tx(1)), (tx(3, 10),), whole=False, complete=True))
+        self.assertEqual(found.transactions, (tx(3, 10), tx(1, 5)))
 
 
 if __name__ == "__main__":

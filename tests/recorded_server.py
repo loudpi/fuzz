@@ -5,7 +5,9 @@ recorded from public Esplora and logs each path it is asked.
     python -I tests/recorded_server.py LOG
 
 Its first line of stdin is a JSON object of sites, each a JSON object of
-routes, each route [status, body], a POST route named "POST /route":
+routes, each route [status, body], or [status, body, seconds] for one
+the server answers only after waiting so many seconds, a POST route named
+"POST /route":
 
     {"signet": {"/block-height/0": [200, "00000008..."]}}
 
@@ -21,25 +23,29 @@ started it.
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-type Sites = dict[str, dict[str, tuple[int, str]]]
+type Sites = dict[str, dict[str, tuple[int, str, float]]]
 
 
-def answer(sites: Sites, path: str, method: str = "GET") -> tuple[int, str]:
-    """The status and body of the route a path names under /SITE/TOKEN; a
-    POST route is held as "POST /route"."""
+def answer(sites: Sites, path: str, method: str = "GET") -> tuple[int, str, float]:
+    """The status, body and wait of the route a path names under
+    /SITE/TOKEN; a POST route is held as "POST /route"."""
     _, site, _, route = (path.split("/", 3) + ["", "", ""])[:4]
     key = "/" + route if method == "GET" else f"{method} /{route}"
-    return sites.get(site, {}).get(key, (404, "not found"))
+    return sites.get(site, {}).get(key, (404, "not found", 0.0))
 
 
 def main() -> None:
     log = Path(sys.argv[1])
     agents = log.with_name(log.name + ".agents")
     sites: Sites = {
-        site: {route: (status, body) for route, (status, body) in routes.items()}
+        site: {
+            route: (given[0], given[1], given[2] if len(given) > 2 else 0.0)
+            for route, given in routes.items()
+        }
         for site, routes in json.loads(sys.stdin.readline()).items()
     }
     lock = threading.Lock()
@@ -61,13 +67,18 @@ def main() -> None:
                 kept.write(f"{self.path} {sent.decode('ascii')}\n")
             self.reply(*answer(sites, self.path, "POST"))
 
-        def reply(self, status: int, body: str) -> None:
+        def reply(self, status: int, body: str, wait: float) -> None:
+            time.sleep(wait)
             data = body.encode("ascii")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            # A client out of time has closed the connection while the server waited.
+            except BrokenPipeError, ConnectionResetError:
+                pass
 
         def log_message(self, format: str, *args: object) -> None:
             pass

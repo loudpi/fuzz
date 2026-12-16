@@ -1,7 +1,9 @@
 """The ports: the shapes an adapter fills, so any kind of server can fill a
 slot of fuzz.Client (everything the library plugs in is a slot).
 
-- ChainSource, the chain server, and what it answers: ChainTx and History.
+- ChainSource, the chain server, and what it answers: ChainTx, History,
+  and Head, the newest part of a history, which kept_up brings a kept
+  History up to date with.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
   with a RelayReport per relay read, and an Outcome per relay sent to.
 - Signer, which signs Nostr events with a key, and Wallet, which signs for
@@ -32,11 +34,13 @@ from .model.values import (
 @dataclass(frozen=True, slots=True)
 class ChainTx:
     """A transaction as the chain server gives it, with the output each input
-    spends (the server is trusted for them), and the block that
-    holds it, None while it is in the mempool."""
+    spends (the server is trusted for them), the block that holds it, None
+    while it is in the mempool, and that block's height, None when the
+    server gives none."""
 
     transaction: Transaction
     block: BlockHash | None
+    height: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +49,23 @@ class History:
     server gave them all before the timeout."""
 
     transactions: tuple[ChainTx, ...]
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Head:
+    """The newest part of a Bitcoin address's history, read to bring a kept
+    History up to date with kept_up. mempool holds every mempool
+    transaction; confirmed the chain pages read, newest first, up to the
+    first full page that holds a confirmed transaction of the kept History,
+    or every page when whole is True, and then it is the whole confirmed
+    history. complete is False when it may lack a transaction: the server
+    did not give it all before the timeout, or the adapter could not read
+    one."""
+
+    mempool: tuple[ChainTx, ...]
+    confirmed: tuple[ChainTx, ...]
+    whole: bool
     complete: bool
 
 
@@ -60,11 +81,47 @@ class ChainSource(Protocol):
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History: ...
 
+    def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+        """The newest part of address's history, read until a full page holds
+        a confirmed transaction of kept; every page with no kept History."""
+        ...
+
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None: ...
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         """Send a signed transaction; refuse mainnet unless live is True."""
         ...
+
+
+def kept_up(kept: History, head: Head) -> History:
+    """kept, brought up to date by head, read since: the mempool first, then
+    the confirmed transactions, newest first.
+
+    The floor is head's oldest confirmed transaction. Below it kept's
+    confirmed transactions stay, and in its block too, since a page may end
+    inside a block; above it only head's count, so one a reorg took off the
+    best chain is gone. A kept transaction with no height stays only in the
+    floor's block. With no floor, a head out of time before its first chain
+    page, every one stays. A whole head replaces them all. The mempool is
+    head's, less what is confirmed. A reorg that reaches below the floor is
+    not seen until the history is read whole again.
+    """
+    confirmed: dict[str, ChainTx] = {tx.transaction.txid: tx for tx in head.confirmed}
+    floor = head.confirmed[-1] if head.confirmed else None
+    if not head.whole:
+        for tx in kept.transactions:
+            if tx.block is not None and below(tx, floor):
+                confirmed.setdefault(tx.transaction.txid, tx)
+    pool = tuple(tx for tx in head.mempool if tx.transaction.txid not in confirmed)
+    return History((*pool, *confirmed.values()), head.complete and (head.whole or kept.complete))
+
+
+def below(tx: ChainTx, floor: ChainTx | None) -> bool:
+    """True when the confirmed tx lies below floor or in its block, and with
+    no floor."""
+    if floor is None or tx.block == floor.block:
+        return True
+    return tx.height is not None and floor.height is not None and tx.height < floor.height
 
 
 # The events one relay gives per filter in one query, at most, unless the
