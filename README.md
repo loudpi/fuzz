@@ -166,8 +166,8 @@ table above says.
   `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:
   `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the
   shapes each of its slots takes: `ChainSource`, `Relays`, `BlobStore`,
-  `Signer` and `Wallet`, and `Store`, which holds the events of the kept
-  mode. `keep.py` holds the rules each store keeps events by, under its
+  `Signer` and `Wallet`, and `Store`, the kept mode's slot, which holds
+  its events. `keep.py` holds the rules each store keeps events by, under its
   `Caps`, and `memory.py` holds `MemoryStore`. `network.py` holds each network's first block and
   the forms of a relay URL and an Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,

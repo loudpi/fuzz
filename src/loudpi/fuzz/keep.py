@@ -26,14 +26,14 @@ ports.Refused.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from typing import Any, Protocol
 
 from . import _fuzz as fuzz
 from .events import addressable, replaceable
 from .events.deletion import DELETION, SET, own_coordinate
 from .events.tags import first, identifier, values
-from .model.values import Coordinate, Key
+from .model.values import Coordinate, Key, RefusedError
 from .ports import Filter, Follows, Refused
 
 # An event as JSON, already checked.
@@ -51,9 +51,9 @@ BECH32 = ("bc1", "tb1", "bcrt1")
 
 @dataclass(frozen=True, slots=True)
 class Caps:
-    """How much a store keeps, each one a count. paid and paid_keys bound
-    the addresses and keys a read's step 5 follows, which the kept loop
-    applies, not the store."""
+    """How much a store keeps, each one a count of at least one, or
+    RefusedError. paid and paid_keys bound the addresses and keys a read's
+    step 5 follows, which the kept loop applies, not the store."""
 
     addresses: int = 2
     publications: int = 2000
@@ -62,6 +62,12 @@ class Caps:
     paid: int = 500
     paid_keys: int = 2
     refused: int = 20_000
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            number = getattr(self, field.name)
+            if number < 1:
+                raise RefusedError(f"a store's {field.name} cap is at least one, not {number}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,9 +79,8 @@ class Change:
     add: tuple[Event, ...] = ()
     remove: tuple[str, ...] = ()
     refuse: tuple[Refused, ...] = ()
-    aside: tuple[Event, ...] = ()
     dropped: tuple[str, ...] = ()
-    keys: tuple[Key, ...] = ()
+    keys: tuple[tuple[Key, int], ...] = ()
     coordinates: tuple[Coordinate, ...] = ()
 
 
@@ -136,16 +141,14 @@ def matches(filter: Filter, event: Event) -> bool:
 
 def covers(filter: Filter, refused: Refused) -> bool:
     """The filter may match the refused event: as matches() reads it from
-    its place, a tag the place does not hold counting as a match."""
+    its place. The place holds no tag but the first d of an addressable
+    event, so every other tag counts as a match: an address record's i tag
+    need not name the address its bitcoin tag does."""
     kind, key, rest = refused.place.split(":", 2)
     number = int(kind)
 
     def tag(letter: str, wanted: Sequence[str]) -> bool:
-        if letter == "d":
-            return addressable(number) and rest in wanted
-        if letter == "i":
-            return number == fuzz.ADDRESS_KIND and rest in wanted
-        return True
+        return letter != "d" or not addressable(number) or rest in wanted
 
     return (
         (not filter.ids or refused.id in filter.ids)
@@ -186,7 +189,7 @@ def dropping(event: Event, *, key: bool = False, at: bool = False) -> Change:
     return Change(
         refuse=(entry(event),),
         dropped=(event["id"],),
-        keys=(Key(event["pubkey"]),) if key else (),
+        keys=((Key(event["pubkey"]), event["kind"]),) if key else (),
         coordinates=(Coordinate(place(event)),) if at else (),
     )
 

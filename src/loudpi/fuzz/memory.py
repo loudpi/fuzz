@@ -1,14 +1,17 @@
 """MemoryStore, the kept mode's store in memory. It holds its events in
-dicts, indexed by place and by kind and key, and loses them at exit. Every
-method holds one lock, so the kept loop's thread writes while a program's
-threads read."""
+dicts, indexed by place, by kind and key, and by kind, key and d, and loses
+them at exit. Every method holds one lock, so the kept loop's thread writes
+while a program's threads read. It holds a copy of each event added and
+answers with copies."""
 
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from . import _fuzz as fuzz
 from . import keep
 from .events import addressable, replaceable
+from .events.tags import values
 from .keep import Caps, Change, Event
 from .ports import Added, Filter, Follows, Refused
 
@@ -21,6 +24,8 @@ class Tables:
         self.held: dict[str, Event] = {}
         self.places: dict[str, str] = {}
         self.by: dict[tuple[int, str], dict[str, None]] = {}
+        # The ids by kind, key and each value of their d tags.
+        self.tagged: dict[tuple[int, str, str], dict[str, None]] = {}
         # Each refused entry by id, in the order recorded.
         self.refusals: dict[str, Refused] = {}
 
@@ -38,12 +43,14 @@ class Tables:
         return id in self.refusals
 
     def put(self, event: Event) -> None:
-        id, kind = event["id"], event["kind"]
+        id, kind, key = event["id"], event["kind"], event["pubkey"]
         self.refusals.pop(id, None)
         self.held[id] = event
         if kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind):
             self.places[keep.place(event)] = id
-        self.by.setdefault((kind, event["pubkey"]), {})[id] = None
+        self.by.setdefault((kind, key), {})[id] = None
+        for d in ds(event):
+            self.tagged.setdefault((kind, key, d), {})[id] = None
 
     def take(self, id: str) -> None:
         event = self.held.pop(id, None)
@@ -51,7 +58,45 @@ class Tables:
             return
         if self.places.get(keep.place(event)) == id:
             del self.places[keep.place(event)]
-        self.by[event["kind"], event["pubkey"]].pop(id, None)
+        kind, key = event["kind"], event["pubkey"]
+        drop(self.by, (kind, key), id)
+        for d in ds(event):
+            drop(self.tagged, (kind, key, d), id)
+
+    def pool(self, filter: Filter) -> list[Event] | None:
+        """The held events the filter can match, from an index, or None when
+        no index answers it: by id, or by kind and author and, with a d
+        tag, by d."""
+        if filter.ids:
+            ids: Iterable[str] = filter.ids
+        elif filter.kinds and filter.authors:
+            pairs = [(kind, key) for kind in filter.kinds for key in filter.authors]
+            named = next((wanted for letter, wanted in filter.tags if letter == "d"), None)
+            if named is None:
+                ids = [id for pair in pairs for id in self.by.get(pair, {})]
+            else:
+                ids = [id for k, a in pairs for d in named for id in self.tagged.get((k, a, d), {})]
+        else:
+            return None
+        return [self.held[id] for id in dict.fromkeys(ids) if id in self.held]
+
+    def select(self, filters: Sequence[Filter]) -> list[list[Event]]:
+        """The held events each filter matches: from an index where one
+        answers it, and one pass over the store for all the rest."""
+        found: list[list[Event]] = []
+        rest: list[int] = []
+        for n, filter in enumerate(filters):
+            pool = self.pool(filter)
+            if pool is None:
+                rest.append(n)
+                pool = []
+            found.append([e for e in pool if keep.matches(filter, e)])
+        if rest:
+            for event in self.held.values():
+                for n in rest:
+                    if keep.matches(filters[n], event):
+                        found[n].append(event)
+        return found
 
     def note(self, entry: Refused, cap: int) -> None:
         if entry.id in self.held:
@@ -90,7 +135,7 @@ class MemoryStore:
         with self.lock:
             tables, cap = self.tables, self.caps.refused
             for given in events:
-                change = keep.decide(tables, dict(given), self.follows, self.caps)
+                change = keep.decide(tables, copied(given), self.follows, self.caps)
                 tables.apply(change, cap)
                 changes.append(change)
                 kept += [e["id"] for e in change.add]
@@ -111,21 +156,20 @@ class MemoryStore:
         newest, each once, newest first."""
         found: dict[str, Event] = {}
         with self.lock:
-            for filter in filters:
-                matched = [e for e in self.tables.held.values() if keep.matches(filter, e)]
+            for filter, matched in zip(filters, self.tables.select(filters), strict=True):
                 for event in keep.ranked(matched)[: filter.limit]:
                     found[event["id"]] = event
-        return tuple(keep.ranked(list(found.values())))
+            return tuple(copied(event) for event in keep.ranked(list(found.values())))
 
     def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]:
         """The id and created_at of each held event the filters match, and
         of each refused one they may match."""
         with self.lock:
-            held = [
+            held = unique(
                 (e["id"], e["created_at"])
-                for e in self.tables.held.values()
-                if any(keep.matches(f, e) for f in filters)
-            ]
+                for matched in self.tables.select(filters)
+                for e in matched
+            )
             refused = [
                 (r.id, r.created_at)
                 for r in self.tables.refusals.values()
@@ -144,6 +188,24 @@ class MemoryStore:
 
     def close(self) -> None:
         """Nothing to close: the events go at exit."""
+
+
+def ds(event: Event) -> tuple[str, ...]:
+    """The values of the event's d tags, each once."""
+    return unique(values(event["tags"], "d"))
+
+
+def drop[T](index: dict[T, dict[str, None]], at: T, id: str) -> None:
+    """Take id out of index[at], and drop at once it holds no id."""
+    ids = index.get(at, {})
+    ids.pop(id, None)
+    if not ids:
+        index.pop(at, None)
+
+
+def copied(event: Mapping[str, Any]) -> Event:
+    """The event with tag lists of its own."""
+    return {**event, "tags": [list(tag) for tag in event["tags"]]}
 
 
 def unique[T](found: Iterable[T]) -> tuple[T, ...]:

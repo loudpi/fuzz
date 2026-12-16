@@ -6,8 +6,9 @@ slot of fuzz.Client (everything the library plugs in is a slot).
   History up to date with.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
   with a RelayReport per relay read, and an Outcome per relay sent to.
-- Store, the events the kept mode holds: add, refuse and read them, with
-  Follows, Added and Refused, and the marks of each relay's catch-up.
+- Store, a slot of the kept mode, not of fuzz.Client: the events the kept
+  mode holds, added, refused and read with Follows, Added and Refused, and
+  the marks of each relay's catch-up.
 - Signer, which signs Nostr events with a key, and Wallet, which signs for
   a Bitcoin address: the only way the library signs anything. The caller passes
   one in per call; the library keeps none.
@@ -277,11 +278,12 @@ class Refused:
 @dataclass(frozen=True, slots=True)
 class Added:
     """What one Store.add did: the ids it took in, the ids a cap dropped,
-    and the keys and coordinates whose answers a drop can change."""
+    the key and kind of each drop that can change a key's answers, and the
+    coordinates whose answers a drop can change."""
 
     kept: tuple[str, ...] = ()
     dropped: tuple[str, ...] = ()
-    keys: tuple[Key, ...] = ()
+    keys: tuple[tuple[Key, int], ...] = ()
     coordinates: tuple[Coordinate, ...] = ()
 
 

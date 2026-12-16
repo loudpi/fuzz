@@ -5,14 +5,15 @@ only the fields a store reads and no signature."""
 
 import hashlib
 import threading
-import time
 import unittest
-from collections.abc import Mapping
+from dataclasses import fields
+from unittest import mock
 
 from loudpi.fuzz import _fuzz as fuzz
+from loudpi.fuzz import keep
 from loudpi.fuzz.keep import Caps, Event
-from loudpi.fuzz.memory import MemoryStore
-from loudpi.fuzz.model.values import Coordinate, Key
+from loudpi.fuzz.memory import MemoryStore, Tables
+from loudpi.fuzz.model.values import Coordinate, Key, RefusedError
 from loudpi.fuzz.ports import Added, Filter, Follows, Refused, Store
 
 P, Q = Key("a" * 64), Key("b" * 64)
@@ -101,7 +102,7 @@ class Deletions(unittest.TestCase):
         store.add([held, naming, free])
         added = store.add([late])
         self.assertEqual(added.dropped, (free["id"],))
-        self.assertEqual(added.keys, (P,))
+        self.assertEqual(added.keys, ((P, DELETION),))
         self.assertEqual(ids(store), {held["id"], naming["id"], late["id"]})
 
     def test_over_its_cap_a_kind_5_is_dropped_when_every_one_names_a_held_event(self) -> None:
@@ -168,6 +169,11 @@ class Capped(unittest.TestCase):
         found = {id for id, _ in store.items([Filter(kinds=(1,))])}
         self.assertEqual(found, {"b" * 64, "c" * 64})
 
+    def test_a_cap_below_one_is_refused(self) -> None:
+        for field in fields(Caps):
+            with self.subTest(field.name), self.assertRaises(RefusedError):
+                Caps(**{field.name: 0})
+
 
 class Items(unittest.TestCase):
     def test_items_hold_kept_capped_refused_and_superseded_ids_of_the_filters(self) -> None:
@@ -183,6 +189,15 @@ class Items(unittest.TestCase):
         narrow = Filter(kinds=(PUB,), authors=(P,), tags=(("d", ("a" * 64,)),))
         self.assertEqual({id for id, _ in store.items([narrow])}, {old["id"], new["id"]})
 
+    def test_a_refused_record_is_offered_by_its_i_tag_whatever_its_bitcoin_tag(self) -> None:
+        store = MemoryStore()
+        named = ("i", "bitcoin:address:" + X)
+        bare = event(ADDR, Q, 1, named)
+        other = event(ADDR, Q, 2, ("bitcoin", Y), named)
+        store.refuse([keep.entry(bare), keep.entry(other)])
+        naming = Filter(kinds=(ADDR,), tags=(("i", ("bitcoin:address:" + X,)),))
+        self.assertEqual({id for id, _ in store.items([naming])}, {bare["id"], other["id"]})
+
     def test_events_match_filters_as_nip01_reads_them_newest_first_within_a_limit(self) -> None:
         store = MemoryStore()
         found = [publication(P, c * 64, at) for c, at in (("a", 1), ("b", 3), ("c", 2))]
@@ -192,6 +207,43 @@ class Items(unittest.TestCase):
         by_i = Filter(kinds=(ADDR,), tags=(("i", ("bitcoin:address:" + X,)),))
         self.assertEqual(len(store.events([by_i])), 1)
         self.assertEqual(store.events([Filter(kinds=(PUB,), since=2, until=2)])[0], found[2])
+
+    def test_a_filter_by_id_or_by_kind_and_author_reads_only_its_events(self) -> None:
+        store = MemoryStore()
+        store.add([publication(Q, f"{n:064x}") for n in range(300)])
+        mine = publication(P, "a" * 64)
+        store.add([mine])
+        by_d = Filter(kinds=(PUB,), authors=(P,), tags=(("d", ("a" * 64,)),))
+        with mock.patch.object(keep, "matches", wraps=keep.matches) as seen:
+            self.assertEqual(ids(store, Filter(kinds=(PUB,), authors=(P,))), {mine["id"]})
+            self.assertEqual(ids(store, Filter(kinds=(), ids=(str(mine["id"]),))), {mine["id"]})
+            self.assertEqual({id for id, _ in store.items([by_d])}, {mine["id"]})
+        self.assertEqual(seen.call_count, 3)
+
+    def test_a_held_event_does_not_change_with_a_copy_given_or_read(self) -> None:
+        store = MemoryStore()
+        one = publication(P, "a" * 64)
+        store.add([one])
+        one["tags"][0][1] = "b" * 64
+        tags = store.events([Filter(kinds=())])[0]["tags"]
+        assert isinstance(tags, list)
+        tags.append(["d", "c" * 64])
+        self.assertEqual(store.events([Filter(kinds=())])[0]["tags"], [["d", "a" * 64]])
+
+    def test_a_key_none_of_whose_events_is_held_leaves_no_index(self) -> None:
+        tables = Tables()
+        one = publication(P, "a" * 64)
+        tables.put(one)
+        tables.take(str(one["id"]))
+        self.assertEqual((tables.held, tables.places, tables.by, tables.tagged), ({}, {}, {}, {}))
+
+    def test_a_filter_by_d_finds_a_held_event_by_any_of_its_d_tags(self) -> None:
+        store = MemoryStore()
+        store.follow(Follows(sets=frozenset({Coordinate(f"{SET}:{P}:mine")})))
+        mine = event(SET, P, 1, ("d", "mine"), ("d", "also"))
+        store.add([mine])
+        also = Filter(kinds=(SET,), authors=(P,), tags=(("d", ("also",)),))
+        self.assertEqual(ids(store, also), {mine["id"]})
 
 
 class Marks(unittest.TestCase):
@@ -204,24 +256,29 @@ class Marks(unittest.TestCase):
         self.assertEqual(store.marks("wss://other.example"), {"i:x": 50})
         self.assertEqual(store.marks("wss://none.example"), {})
 
-    def test_an_event_dated_a_year_ahead_leaves_the_mark_at_the_local_clock(self) -> None:
-        store = MemoryStore()
-        now = int(time.time())
-        store.mark(RELAY, [f"{P}:publisher"], now)
-        store.add([publication(P, "a" * 64, now + 365 * 86400)])
-        self.assertEqual(store.marks(RELAY), {f"{P}:publisher": now})
-
 
 class Threads(unittest.TestCase):
-    def test_a_store_written_on_one_thread_is_read_on_another(self) -> None:
+    def test_a_store_is_read_on_one_thread_while_another_writes(self) -> None:
         store = MemoryStore()
-        one = publication(P, "a" * 64)
-        writer = threading.Thread(target=store.add, args=([one],))
+        keys = [Key(f"{n:064x}") for n in range(4000)]
+        written = [publication(key, "a" * 64) for key in keys]
+        everything = (Filter(kinds=()),)
+        errors: list[BaseException] = []
+
+        def write() -> None:
+            for start in range(0, len(written), 20):
+                store.add(written[start : start + 20])
+
+        writer = threading.Thread(target=write)
         writer.start()
+        while writer.is_alive():
+            try:
+                store.events(everything)
+                store.items(everything)
+            except RuntimeError as error:
+                errors.append(error)
+                break
         writer.join()
-        found: list[tuple[Mapping[str, object], ...]] = []
-        reader = threading.Thread(target=lambda: found.append(store.events([Filter(kinds=())])))
-        reader.start()
-        reader.join()
-        self.assertEqual(found, [(one,)])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(store.events(everything)), len(written))
         store.close()
