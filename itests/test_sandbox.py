@@ -203,6 +203,9 @@ class Relays(unittest.TestCase):
         self.assertEqual(read().missed, (relay.url,))
         relay.start()
         self.assertEqual((read().events, read().missed), ((), ()))
+        with self.assertRaises(RefusedError):
+            relay.start()
+        relay.stop()
 
 
 class Blossom(unittest.TestCase):

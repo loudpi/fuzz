@@ -2,8 +2,8 @@
 through the function it is given.
 
 A followed item is one filter with one value where a read's filter holds a
-list: one author for a kind group, one d value for a coordinate, one i or a
-value. items() splits filters into items; merged() joins items that differ
+list: one author for a kind group, one d value for a coordinate, one #i or
+#a value. items() splits filters into items; merged() joins items that differ
 only in that value into one filter, at most VALUES values to a list. A live
 REQ holds merged filters, each with limit 0, at most FILTERS of them and
 SIZE bytes of JSON; plan() fills at most budget() REQs, in the order the
@@ -13,11 +13,14 @@ a live REQ and one for a catch-up.
 
 paged() reads one filter back by until: the first page with the until
 given or none, each next one with until T, which NIP-01 reads as at or
-before T, T the oldest created_at in the page before. It never compares a
-page with the limit asked. A page with no event older than T ends the read
-when it holds fewer events than a page the relay gave before: the relay
-gave all it holds. Otherwise more events may share second T than the relay
-gives at once: the read names T as unsure and moves on to T less 1.
+before T, T the oldest created_at in the page before. A page is known cut
+short when the page after it holds an event it did not: the relay gives at
+most that many events at once. A page with no event older than T ends the
+read when it holds fewer events than the largest page known cut short, or,
+with none known, fewer than CAP: the relay gave all it holds. Otherwise
+more events may share second T than the relay gives at once: the read names
+T as unsure and moves on to T less 1. Each page goes to the function that
+asked for it, and paged() keeps only the ids of the page before.
 """
 
 import json
@@ -141,10 +144,9 @@ type Ask = Callable[[Filter], Awaitable[list[JsonObject] | None]]
 
 @dataclass(frozen=True, slots=True)
 class Paged:
-    """What paged() read: each event once; the seconds at which the relay
-    may hold more than it gave; and the most events one page held."""
+    """What paged() read: the seconds at which the relay may hold more than
+    it gave; and the most events a page known cut short held, 0 if none."""
 
-    events: tuple[JsonObject, ...]
     unsure: tuple[int, ...]
     largest: int
 
@@ -152,26 +154,27 @@ class Paged:
 async def paged(ask: Ask, filter: Filter, until: int | None, largest: int) -> Paged | None:
     """filter read back from until, or with none from the newest event, one
     dated ahead of the local clock among them; each page at most CAP events.
-    largest is the most events a page of this relay held before. None when a
-    page was not read whole."""
-    read: dict[str, JsonObject] = {}
+    largest is the most events a page of this relay known cut short held
+    before, 0 if none. None when a page was not read whole."""
     unsure: list[int] = []
     at = until
+    before: tuple[str, ...] = ()
     while True:
         page = await ask(replace(filter, until=at, limit=CAP))
         if page is None:
             return None
-        largest = max(largest, len(page))
-        for event in page:
-            read.setdefault(event["id"], event)
+        ids = tuple(e["id"] for e in page)
+        if before and not set(ids) <= set(before):
+            largest = max(largest, len(before))
+        before = ids
         older = [e["created_at"] for e in page if at is None or e["created_at"] < at]
         if older:
             at = min(older)
             continue
-        if at is None or not page or len(page) < largest:
+        if at is None or not page or len(page) < (largest or CAP):
             break
         unsure.append(at)
         if at == 0 or (filter.since is not None and at <= filter.since):
             break
         at -= 1
-    return Paged(tuple(read.values()), tuple(unsure), largest)
+    return Paged(tuple(unsure), largest)

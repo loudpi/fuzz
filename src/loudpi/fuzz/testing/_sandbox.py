@@ -225,19 +225,29 @@ class Restartable:
         return f"ws://{HOST}:{self.port}"
 
     def start(self, events: Sequence[Mapping[str, object]] = ()) -> None:
-        argv = [self.sandbox.nak, "serve", "--hostname", HOST, "--port", str(self.port)]
-        argv += ["--negentropy"] if self.negentropy else []
-        if events:
-            path = self.sandbox.folder / f"events-{self.port}-{self.starts}.jsonl"
-            path.write_text("".join(json.dumps(dict(e)) + "\n" for e in events))
-            argv += ["--events", str(path)]
-        self.starts += 1
-        self.child = self.sandbox._spawn("nak-serve", argv)
-        until = time.monotonic() + READY_SECONDS
-        while time.monotonic() < until and self.child.process.poll() is None:
-            if listening(self.port):
-                return
-            time.sleep(0.05)
+        """Start nak, serving events; the first start tries another port
+        when one was taken. Refused while it runs."""
+        if self.child is not None:
+            raise RefusedError(f"the relay on port {self.port} is running")
+        tries = 3 if self.starts == 0 else 1
+        for _ in range(tries):
+            argv = [self.sandbox.nak, "serve", "--hostname", HOST, "--port", str(self.port)]
+            argv += ["--negentropy"] if self.negentropy else []
+            if events:
+                path = self.sandbox.folder / f"events-{self.port}-{self.starts}.jsonl"
+                path.write_text("".join(json.dumps(dict(e)) + "\n" for e in events))
+                argv += ["--events", str(path)]
+            self.starts += 1
+            child = self.sandbox._spawn("nak-serve", argv)
+            until = time.monotonic() + READY_SECONDS
+            while time.monotonic() < until and child.process.poll() is None:
+                if listening(self.port):
+                    self.child = child
+                    return
+                time.sleep(0.05)
+            child.stop()
+            if tries > 1:
+                self.port = free_port()
         raise MissingToolError(f"nak did not start on port {self.port}")
 
     def stop(self) -> None:

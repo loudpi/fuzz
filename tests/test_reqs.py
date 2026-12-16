@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import unittest
+from dataclasses import dataclass
 
 from loudpi.fuzz import keep
 from loudpi.fuzz.adapters import _reqs as reqs
@@ -108,20 +109,34 @@ class Relay:
         return found[: min(self.limit, filter.limit or self.limit)]
 
 
-def paged(
-    relay: Relay, until: int | None, largest: int = 0, since: int | None = None
-) -> reqs.Paged:
+@dataclass(frozen=True, slots=True)
+class Read:
+    """What paged() found, and the ids of the events in the pages it asked."""
+
+    unsure: tuple[int, ...]
+    largest: int
+    ids: frozenset[str]
+
+
+def paged(relay: Relay, until: int | None, largest: int = 0, since: int | None = None) -> Read:
     asked = Filter(kinds=(PUB,), authors=(P,), since=since)
-    found = asyncio.run(reqs.paged(relay.ask, asked, until, largest))
+    ids: set[str] = set()
+
+    async def ask(filter: Filter) -> list[JsonObject] | None:
+        page = await relay.ask(filter)
+        ids.update(e["id"] for e in page or ())
+        return page
+
+    found = asyncio.run(reqs.paged(ask, asked, until, largest))
     assert found is not None
-    return found
+    return Read(found.unsure, found.largest, frozenset(ids))
 
 
 class Paging(unittest.TestCase):
     def test_pages_shorter_than_asked_still_read_every_event(self) -> None:
         events = [note(1000 + n) for n in range(10)] + [note(1005, 1)]
         found = paged(Relay(events, limit=3), until=2000)
-        self.assertEqual({e["id"] for e in found.events}, {e["id"] for e in events})
+        self.assertEqual(found.ids, {e["id"] for e in events})
         self.assertEqual(found.unsure, ())
         self.assertEqual(found.largest, 3)
 
@@ -130,28 +145,37 @@ class Paging(unittest.TestCase):
     ) -> None:
         crowd = [note(1500, n) for n in range(5)]
         older = [note(1400), note(1300)]
-        found = paged(Relay(crowd + older, limit=3), until=2000)
-        ids = {e["id"] for e in found.events}
+        found = paged(Relay(crowd + older, limit=3), until=2000, largest=3)
         self.assertEqual(found.unsure, (1500,))
-        self.assertLessEqual({e["id"] for e in older}, ids)
-        self.assertEqual(len(ids & {e["id"] for e in crowd}), 3)
+        self.assertLessEqual({e["id"] for e in older}, found.ids)
+        self.assertEqual(len(found.ids & {e["id"] for e in crowd}), 3)
+
+    def test_a_page_cut_short_gives_the_relay_s_page_size_within_the_read(self) -> None:
+        crowd = [note(1500, n) for n in range(5)]
+        found = paged(Relay([note(1600), *crowd, note(1400)], limit=3), until=2000)
+        self.assertEqual((found.unsure, found.largest), ((1500,), 3))
+        self.assertIn(note(1400)["id"], found.ids)
 
     def test_a_last_page_shorter_than_a_page_seen_before_ends_the_read_sure(self) -> None:
         relay = Relay([note(1000)], limit=500)
         self.assertEqual(paged(relay, until=2000, largest=40).unsure, ())
         self.assertEqual(relay.asked, 2)
 
+    def test_one_event_read_with_no_page_size_known_is_read_sure(self) -> None:
+        found = paged(Relay([note(1000)], limit=500), until=None)
+        self.assertEqual((found.unsure, found.largest), ((), 0))
+
     def test_with_no_until_the_read_starts_at_the_newest_event_one_dated_ahead_among_them(
         self,
     ) -> None:
         events = [note(1000 + n) for n in range(5)] + [note(10**10)]
         found = paged(Relay(events, limit=3), until=None)
-        self.assertEqual({e["id"] for e in found.events}, {e["id"] for e in events})
+        self.assertEqual(found.ids, {e["id"] for e in events})
 
     def test_since_bounds_the_read(self) -> None:
         events = [note(1000 + n) for n in range(10)]
         found = paged(Relay(events, limit=3), until=2000, since=1005)
-        self.assertEqual(sorted(e["created_at"] for e in found.events), list(range(1005, 1010)))
+        self.assertEqual(found.ids, {e["id"] for e in events[5:]})
 
     def test_a_page_not_read_whole_fails_the_read(self) -> None:
         async def failing(_: Filter) -> list[JsonObject] | None:
