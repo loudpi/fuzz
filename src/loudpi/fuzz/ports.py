@@ -206,13 +206,16 @@ class RelayAnswer:
     """The events the relays sent, verified and matching a filter asked,
     each once, kind 5 included, nothing hidden; the relays not read whole in
     time: those without EOSE and those capped; one report per relay tried,
-    in the order tried; and each outbox key with the write relays asked for
-    it, from its newest relay list."""
+    in the order tried; each outbox key with the write relays asked for
+    it, from its newest relay list; and the keys and coordinates a store's
+    cap dropped events of that a filter answered from the store covers."""
 
     events: tuple[Mapping[str, object], ...]
     missed: tuple[str, ...]
     reports: tuple[RelayReport, ...] = ()
     outboxes: tuple[tuple[Key, tuple[str, ...]], ...] = ()
+    keys: tuple[Key, ...] = ()
+    coordinates: tuple[Coordinate, ...] = ()
 
 
 # What became of an event sent to one server: accepted; refused, with the

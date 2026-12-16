@@ -112,7 +112,8 @@ class Status:
     REQ budget. unsure: each item and second whose events paging could not
     read whole, until a negentropy catch-up reads them. error: the last
     failure since it was last caught up, such as why it is not connected or
-    the reason of a REQ it closed."""
+    the reason of a REQ it closed. left: the names of the items over its
+    REQ budget."""
 
     relay: str
     connected: bool = False
@@ -122,6 +123,7 @@ class Status:
     unfollowed: int = 0
     unsure: tuple[tuple[str, int], ...] = ()
     error: str | None = None
+    left: frozenset[str] = frozenset()
 
 
 class Sub:
@@ -231,7 +233,8 @@ class Loop:
 
     def follow(self, relay: str, filters: Sequence[Filter]) -> None:
         """Follow the filters' items on relay, in place of those followed
-        there before; none stops following the relay."""
+        there before; none stops following the relay. Its status says it is
+        not caught up until the loop takes the new items."""
         url = relay_url(relay)
         if url is None:
             raise RefusedError(f"{relay!r} is not a ws or wss relay URL")
@@ -241,7 +244,7 @@ class Loop:
         with self.lock:
             asked = self.asks[url] = self.asks.get(url, 0) + 1
             if items:
-                self.seen.setdefault(url, Status(url))
+                self.seen[url] = replace(self.seen.get(url, Status(url)), caught_up=False)
             else:
                 self.seen.pop(url, None)
         self.loop.call_soon_threadsafe(self.followed, url, items, asked)
@@ -258,6 +261,8 @@ class Loop:
         self.thread.join()
         self.thread = None
         self.loop = None
+        with self.lock:
+            self.seen.clear()
 
     # The loop's thread.
 
@@ -462,6 +467,7 @@ class Loop:
             len(watch.plan.left),
             unsure,
             error,
+            frozenset(_reqs.name(item) for item in watch.plan.left),
         )
         with self.lock:
             if self.asks.get(watch.url) == watch.asked and self.watches.get(watch.url) is watch:

@@ -1,0 +1,718 @@
+"""fuzz.Kept: the kept mode beside a fuzz.Client. It follows on relays what
+Client.read would read of the keys and sets a program names, keeps it in a
+Store, and answers through the same ports, so a program's reads do not
+change. It holds no Signer and no Wallet.
+
+- On each read relay it follows the filters a read of its publishers,
+  patrons and sets asks, built by the same functions: step 2's, the address
+  records naming each publisher's Bitcoin addresses, and each set's items a
+  level at a time. Then step 5's: the records naming each Bitcoin address
+  the publishers' histories and the patrons' proven transactions pay, and
+  the publications and kind 5s of those records' keys. It follows the
+  relay lists (NIP-65) of step 2's keys on the read relays, and each key's
+  step 2 items on its first MAX_OUTBOX write relays.
+- Step 5 is capped: Caps.paid addresses per publisher or patron, those its
+  newest transactions pay, mempool first, and Caps.paid_keys keys per
+  address, those whose records are oldest. The rest are not followed, and
+  a read asks them live. A patron's transactions are read newest proof
+  first until Caps.paid addresses are found.
+- What it follows is worked out again from the store and the chain server
+  each second, on a thread of its own, fuzz-kept-follow, when the store
+  took an event, follow() or unfollow() was called, or chain_every seconds
+  passed. It reads only the address records, patron proofs and sets of
+  the store, and checks each event once. A history is read again at each
+  new tip; a transaction the chain server does not give, a history it
+  gives in part and a chain read that fails are read again once the tip
+  is read again. The kept loop (adapters.kept) follows the relays.
+- kept.relays answers each filter asked of the read relays from the store
+  for its values followed on every relay asked, within each one's REQ
+  budget, and live through the client's Relays for the rest. When one is
+  answered from the store, each relay asked that is not caught up is
+  missed, and so is each write relay of an outbox key asked that is not
+  caught up or has one of the key's items over its REQ budget, and every
+  relay asked when the store held the filter's limit or the cap. A write
+  relay follows only its key's own step 2 items, where a live read asks it
+  every filter. The keys and coordinates a store cap dropped events of
+  that a filter answered from the store covers are named in the answer,
+  at most _DROPPED coordinates for each key and kind, the key and kind
+  past that.
+- kept.relays sends live, and an event a relay accepted goes into the
+  store at once when a filter followed on the read relays matches it.
+- Once stopped, it follows nothing: kept.relays reads and sends live and
+  stores nothing.
+- kept.client is a fuzz.Client of the client's settings with kept.relays
+  and kept.chain in its slots. kept.chain is the client's chain server.
+"""
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from types import TracebackType
+from typing import Self, cast
+
+from . import _fuzz as fuzz
+from . import keep
+from .adapters import _outbox, _reqs
+from .adapters.kept import Loop, Status, no_running_loop
+from .adapters.relays import MAX_OUTBOX
+from .client import Client, item_filters, left, owners, records_naming, step_two
+from .events.nip01 import problem
+from .events.tags import values
+from .keep import Caps
+from .memory import MemoryStore, unique
+from .model import terms
+from .model.events import DELETION_REQUEST, SET, AddressRecord, NostrSet, SignedEvent, held
+from .model.values import (
+    BitcoinAddress,
+    BitcoinNetwork,
+    BlockHash,
+    Coordinate,
+    FuzzError,
+    Key,
+    RefusedError,
+    Txid,
+    address_text,
+    coordinate,
+    key,
+    parts_of,
+    script_type,
+)
+from .model.view import View, view
+from .network import relay_url
+from .ports import (
+    CAP,
+    Added,
+    ChainSource,
+    ChainTx,
+    Filter,
+    Follows,
+    Outcome,
+    Refused,
+    RelayAnswer,
+    Store,
+)
+
+logger = logging.getLogger(__name__)
+
+_EVERY = 1.0
+# Seconds an update's chain reads may take.
+_WAIT = 10.0
+# Coordinates a store cap dropped noted for each key and kind; past it, the
+# key and kind are noted.
+_DROPPED = 100
+# The kinds that change what is followed.
+_SHAPING = frozenset((fuzz.ADDRESS_KIND, fuzz.PATRON_PROOF_KIND, SET))
+
+
+class _Recorded:
+    """A Store that counts the adds that kept an event, and notes each key
+    and kind, and each coordinate, its caps dropped events of: at most
+    _DROPPED coordinates of a key and kind, then the key and kind."""
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.lock = threading.Lock()
+        self.adds = 0
+        self.keys: dict[tuple[Key, int], None] = {}
+        self.coordinates: dict[Coordinate, None] = {}
+        self.counts: dict[tuple[Key, int], int] = {}
+
+    def add(self, events: Sequence[Mapping[str, object]]) -> Added:
+        added = self.store.add(events)
+        with self.lock:
+            self.adds += bool(added.kept)
+            self.keys.update(dict.fromkeys(added.keys))
+            for at in added.coordinates:
+                kind, k, _ = parts_of(at)
+                count = self.counts.get((k, kind), 0)
+                if at in self.coordinates:
+                    continue
+                if count >= _DROPPED:
+                    self.keys[k, kind] = None
+                    continue
+                self.coordinates[at] = None
+                self.counts[k, kind] = count + 1
+        return added
+
+    def capped(self) -> tuple[tuple[tuple[Key, int], ...], tuple[Coordinate, ...]]:
+        with self.lock:
+            return tuple(self.keys), tuple(self.coordinates)
+
+    def follow(self, follows: Follows) -> None:
+        self.store.follow(follows)
+
+    def refuse(self, refused: Sequence[Refused]) -> None:
+        self.store.refuse(refused)
+
+    def events(self, filters: Sequence[Filter]) -> tuple[Mapping[str, object], ...]:
+        return self.store.events(filters)
+
+    def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]:
+        return self.store.items(filters)
+
+    def marks(self, relay: str) -> Mapping[str, int]:
+        return self.store.marks(relay)
+
+    def mark(self, relay: str, followed: Sequence[str], at: int) -> None:
+        self.store.mark(relay, followed, at)
+
+    def close(self) -> None:
+        self.store.close()
+
+
+def _units(item: Filter) -> frozenset[str]:
+    """What an item asks, one name per kind, its since, until and limit left
+    out; none for an item of any kind or with ids, which nothing follows."""
+    if not item.kinds or item.ids:
+        return frozenset()
+    bare = replace(item, since=None, until=None, limit=None)
+    return frozenset(_reqs.name(replace(bare, kinds=(kind,))) for kind in item.kinds)
+
+
+@dataclass(frozen=True, slots=True)
+class _Followed:
+    """What the kept mode follows: the filters on each relay, the names of
+    the items they hold on each relay, as the kept loop names them, the
+    units each item holds, the write relays of each key of step 2, and the
+    names of each such key's own step 2 items."""
+
+    filters: Mapping[str, tuple[Filter, ...]]
+    names: Mapping[str, frozenset[str]]
+    units: Mapping[str, frozenset[str]]
+    outboxes: Mapping[Key, tuple[str, ...]]
+    own: Mapping[Key, frozenset[str]]
+
+    def held(self, url: str, status: Status | None) -> frozenset[str]:
+        """The units followed on the relay, its items over its REQ budget
+        left out."""
+        out = frozenset() if status is None else status.left
+        names = self.names.get(url, frozenset()) - out
+        return frozenset[str]().union(*(self.units[name] for name in names))
+
+
+def _followed(
+    on: Mapping[str, Sequence[Filter]],
+    outboxes: Mapping[Key, tuple[str, ...]],
+    own: Mapping[Key, frozenset[str]],
+) -> _Followed:
+    names: dict[str, frozenset[str]] = {}
+    held: dict[str, frozenset[str]] = {}
+    for url, filters in on.items():
+        found = {_reqs.name(item): item for item in _reqs.items(filters)}
+        names[url] = frozenset(found)
+        held.update((name, _units(item)) for name, item in found.items())
+    each = {url: tuple(f) for url, f in on.items()}
+    return _Followed(each, names, held, dict(outboxes), dict(own))
+
+
+def _named(
+    publishers: Iterable[str], patrons: Iterable[str], sets: Iterable[str]
+) -> tuple[list[Key], list[Key], list[Coordinate]]:
+    """The keys and coordinates given; RefusedError for one string given as a list."""
+    for name, given in (("publishers", publishers), ("patrons", patrons), ("sets", sets)):
+        if isinstance(given, str):
+            raise RefusedError(f"{name} is a list, not one string")
+    return [key(t) for t in publishers], [key(t) for t in patrons], [coordinate(t) for t in sets]
+
+
+def _store_text(address: BitcoinAddress, chain: BitcoinNetwork) -> str:
+    """An address as ports.Follows names it, bech32 in lower case."""
+    found = address_text(address, chain)
+    return found.lower() if found.lower().startswith(keep.BECH32) else found
+
+
+class Kept:
+    """The kept mode of client, following the publishers, patrons and sets
+    named. store, a MemoryStore under caps by default, keeps what it
+    follows under its own caps; caps bound step 5. chain_every is the
+    seconds between reads of the chain's tip."""
+
+    def __init__(
+        self,
+        client: Client,
+        *,
+        publishers: Iterable[str] = (),
+        patrons: Iterable[str] = (),
+        sets: Iterable[str] = (),
+        store: Store | None = None,
+        caps: Caps | None = None,
+        chain_every: float = 30.0,
+    ) -> None:
+        self.base = client
+        self.caps = Caps() if caps is None else caps
+        self.store = _Recorded(MemoryStore(self.caps) if store is None else store)
+        self.every = chain_every
+        self.lock = threading.Lock()
+        self.updating = threading.Lock()
+        self.publishers: dict[Key, None] = {}
+        self.patrons: dict[Key, None] = {}
+        self.sets: dict[Coordinate, None] = {}
+        self.dirty = True
+        self.follow(publishers=publishers, patrons=patrons, sets=sets)
+        self.read_relays = tuple(relay_url(url) or url for url in client.read_relays)
+        self.followed = _followed({}, {}, {})
+        self.seen = -1
+        self.tipped = float("-inf")
+        self.tip_hash: BlockHash | None = None
+        # Each history read: the tip, the tip read it is read again after
+        # (None once complete), and its transactions.
+        self.histories: dict[
+            BitcoinAddress, tuple[BlockHash, float | None, tuple[ChainTx, ...]]
+        ] = {}
+        self.transactions: dict[Txid, ChainTx] = {}
+        # The txids not given since the tip was last read.
+        self.misses: set[Txid] = set()
+        # Each stored event checked, by id.
+        self.checked: dict[str, SignedEvent | None] = {}
+        self.loop = Loop(self.store, client.chain, loopback=client.loopback)
+        self.thread: threading.Thread | None = None
+        self.stopping = threading.Event()
+        self.started = self.stopped = False
+        self.chain: ChainSource = client.chain_server
+        self.relays = KeptRelays(self)
+        self.client = Client(
+            chain=client.chain,
+            chain_server=self.chain,
+            read_relays=client.read_relays,
+            write_relays=client.write_relays,
+            live=client.live,
+            loopback=client.loopback,
+            user_agent=client.user_agent,
+            relays=self.relays,
+            blossom_servers=client.blossom_servers,
+            blobs=client.blobs,
+        )
+
+    def follow(
+        self,
+        *,
+        publishers: Iterable[str] = (),
+        patrons: Iterable[str] = (),
+        sets: Iterable[str] = (),
+    ) -> None:
+        """Follow more keys and sets, from the next update on."""
+        found = _named(publishers, patrons, sets)
+        with self.lock:
+            self.publishers.update(dict.fromkeys(found[0]))
+            self.patrons.update(dict.fromkeys(found[1]))
+            self.sets.update(dict.fromkeys(found[2]))
+            self.dirty = True
+
+    def unfollow(
+        self,
+        *,
+        publishers: Iterable[str] = (),
+        patrons: Iterable[str] = (),
+        sets: Iterable[str] = (),
+    ) -> None:
+        """Stop following keys and sets, from the next update on."""
+        found = _named(publishers, patrons, sets)
+        with self.lock:
+            for k in found[0]:
+                self.publishers.pop(k, None)
+            for k in found[1]:
+                self.patrons.pop(k, None)
+            for at in found[2]:
+                self.sets.pop(at, None)
+            self.dirty = True
+
+    def start(self, timeout: float = 30.0) -> None:
+        """Start following, and return once the read relays are caught up
+        with what is followed, or at the timeout. RefusedError when the chain
+        server serves another chain, or for a second start; FuzzError when
+        the chain server cannot be read, and it can start again. Once the
+        kept loop runs, a start that fails stops it."""
+        no_running_loop("start")
+        with self.lock:
+            if self.started or self.stopped:
+                raise RefusedError("a Kept starts once")
+            self.started = True
+        until = time.monotonic() + timeout
+        try:
+            self.base.check_genesis(left(until))
+        except BaseException:
+            with self.lock:
+                self.started = False
+            raise
+        with self.lock:
+            if self.stopped:
+                raise RefusedError("a Kept stopped does not start")
+            self.loop.start()
+        try:
+            while left(until) > 0:
+                if not self._update(left(until)) and self.caught_up():
+                    break
+                time.sleep(0.1)
+        except BaseException:
+            self.stop()
+            raise
+        self.thread = threading.Thread(target=self._poll, name="fuzz-kept-follow", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        """Follow nothing, stop the update thread and the kept loop, then
+        close the store."""
+        no_running_loop("stop")
+        with self.lock:
+            if self.stopped:
+                return
+            self.stopped = True
+            self.followed = _followed({}, {}, {})
+        self.stopping.set()
+        if self.thread is not None:
+            self.thread.join()
+        self.loop.stop()
+        self.store.close()
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        self.stop()
+
+    def caught_up(self) -> bool:
+        """Whether each read relay followed is caught up."""
+        statuses = {found.relay: found for found in self.loop.status()}
+        with self.lock:
+            urls = [url for url in self.read_relays if url in self.followed.filters]
+        return all(url in statuses and statuses[url].caught_up for url in urls)
+
+    def _poll(self) -> None:
+        while not self.stopping.wait(_EVERY):
+            try:
+                self._update(_WAIT)
+            except Exception:
+                logger.exception("kept: an update of what is followed failed")
+
+    def _update(self, timeout: float = _WAIT) -> bool:
+        """Work out again what to follow, when the store took an event, the
+        keys or sets named changed, or chain_every seconds passed; whether
+        what is followed changed."""
+        with self.updating:
+            until = time.monotonic() + timeout
+            with self.lock:
+                adds = self.store.adds
+                due = time.monotonic() - self.tipped >= self.every
+                if self.stopped or not (self.dirty or due or adds != self.seen):
+                    return False
+                self.dirty, self.seen = False, adds
+                asked = list(self.publishers), list(self.patrons), list(self.sets)
+            found, follows = self._wanted(*asked, until)
+            self.store.follow(follows)
+            with self.lock:
+                if self.stopped:
+                    return False
+                before, self.followed = self.followed, found
+                for url in before.filters.keys() - found.filters.keys():
+                    self.loop.follow(url, ())
+                for url, filters in found.filters.items():
+                    if before.filters.get(url) != filters:
+                        self.loop.follow(url, filters)
+            return found != before
+
+    def _wanted(
+        self, publishers: list[Key], patrons: list[Key], sets: list[Coordinate], until: float
+    ) -> tuple[_Followed, Follows]:
+        """What to follow on each relay, and the store's Follows."""
+        chain = self.base.chain
+        checked: dict[str, SignedEvent | None] = {}
+        two = step_two(publishers, patrons, sets)
+        keys = owners(publishers, patrons, sets)
+        lists = [Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(keys))] if keys else []
+        seen = self._signed(two, checked)
+        named = {
+            r.bitcoin_address for r in seen if isinstance(r, AddressRecord) and r.key in publishers
+        }
+        three = records_naming(named, chain)
+        seen += self._signed(three, checked)
+        items: list[Coordinate] = []
+        level = seen
+        while True:
+            new = [
+                item
+                for found in level
+                if isinstance(found, NostrSet)
+                for item in found.items
+                if item not in sets and item not in items
+            ]
+            if not new:
+                break
+            items += dict.fromkeys(new)
+            level = self._signed(item_filters(dict.fromkeys(new)), checked)
+            seen += level
+        paid = self._paid(view(chain, seen, (), None), publishers, patrons, named, until)
+        five = records_naming(paid, chain)
+        derived = self._paid_keys(five, checked)
+        self.checked = checked
+        if derived:
+            kinds = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
+            five.append(Filter(kinds=kinds, authors=tuple(sorted(derived))))
+        read = [*two, *lists, *three, *item_filters(items), *five]
+        on: dict[str, list[Filter]] = {url: read for url in self.read_relays if read}
+        write = _outbox.outboxes(cast(Iterable[dict[str, object]], self.store.events(lists)))
+        outboxes = {k: write[k][:MAX_OUTBOX] for k in keys if k in write}
+        own: dict[Key, frozenset[str]] = {}
+        for k, urls in outboxes.items():
+            mine = [item for item in _reqs.items(two) if item.authors == (k,)]
+            own[k] = frozenset(_reqs.name(item) for item in mine)
+            for url in urls:
+                if url not in self.read_relays:
+                    on.setdefault(url, []).extend(mine)
+        addresses = frozenset(_store_text(a, chain) for a in (*named, *paid))
+        follows = Follows(addresses, frozenset([*sets, *items]))
+        return _followed(on, outboxes, own), follows
+
+    def _held(
+        self, raw: Mapping[str, object], checked: dict[str, SignedEvent | None]
+    ) -> SignedEvent | None:
+        """held of a stored event, checked once while it stays stored."""
+        id = str(raw["id"])
+        if id not in checked:
+            known = id in self.checked
+            checked[id] = self.checked[id] if known else held(raw, self.base.chain)
+        return checked[id]
+
+    def _signed(
+        self, filters: Sequence[Filter], checked: dict[str, SignedEvent | None]
+    ) -> list[SignedEvent]:
+        """The stored events of the kinds that change what is followed."""
+        shaping = []
+        for filter in filters:
+            kinds = tuple(kind for kind in filter.kinds if kind in _SHAPING)
+            shaping += [replace(filter, kinds=kinds)] if kinds else []
+        if not shaping:
+            return []
+        found = (self._held(raw, checked) for raw in self.store.events(shaping))
+        return [e for e in found if e is not None]
+
+    def _paid(
+        self,
+        seen: View,
+        publishers: list[Key],
+        patrons: list[Key],
+        named: set[BitcoinAddress],
+        until: float,
+    ) -> list[BitcoinAddress]:
+        """The Bitcoin addresses other than named that the publishers'
+        histories and the patrons' proven transactions pay, at most
+        Caps.paid for each key, those its newest transactions pay."""
+        tip = self._tip(until)
+        paid: dict[BitcoinAddress, None] = {}
+        histories = {}
+        for k in publishers:
+            address = terms.bitcoin_address_of(seen, k)
+            if address is not None and tip is not None:
+                histories[address] = self._history(address, tip, until)
+                txs = sorted(histories[address][2], key=_age)
+                paid.update(dict.fromkeys(_pays(txs, named)[: self.caps.paid]))
+        self.histories = histories
+        proofs = sorted(seen.patron_proofs, key=lambda proof: -proof.created_at)
+        for k in patrons:
+            mine: tuple[BitcoinAddress, ...] = ()
+            for proof in (p for p in proofs if p.key == k):
+                if len(mine) >= self.caps.paid:
+                    break
+                tx = self._transaction(proof.txid, until)
+                mine = unique([*mine, *_pays([] if tx is None else [tx], named)])
+            paid.update(dict.fromkeys(mine[: self.caps.paid]))
+        txids = {proof.txid for proof in proofs}
+        self.transactions = {t: tx for t, tx in self.transactions.items() if t in txids}
+        return list(paid)
+
+    def _paid_keys(
+        self, five: Sequence[Filter], checked: dict[str, SignedEvent | None]
+    ) -> set[Key]:
+        """The keys of the records naming each paid address, at most
+        Caps.paid_keys each, those whose records are oldest."""
+        texts = set(five[0].tags[0][1]) if five else set()
+        each: dict[str, dict[Key, None]] = {}
+        for raw in reversed(self.store.events(five) if five else ()):
+            found = self._held(raw, checked)
+            if not isinstance(found, AddressRecord):
+                continue
+            for text in texts.intersection(values(cast(list[list[str]], raw["tags"]), "i")):
+                keys = each.setdefault(text, {})
+                if len(keys) < self.caps.paid_keys:
+                    keys[found.key] = None
+        return {k for keys in each.values() for k in keys}
+
+    def _tip(self, until: float) -> BlockHash | None:
+        """The chain's tip, read again each chain_every seconds."""
+        if time.monotonic() - self.tipped >= self.every:
+            self.tipped = time.monotonic()
+            self.misses.clear()
+            with suppress(FuzzError, OSError):
+                self.tip_hash = self.chain.tip(left(until))
+        return self.tip_hash
+
+    def _history(
+        self, address: BitcoinAddress, tip: BlockHash, until: float
+    ) -> tuple[BlockHash, float | None, tuple[ChainTx, ...]]:
+        """address's history, read again at each new tip, and once the tip
+        is read again when it was given in part or its read failed."""
+        kept = self.histories.get(address)
+        if kept is not None and kept[0] == tip and kept[1] in (None, self.tipped):
+            return kept
+        try:
+            found = self.chain.history(address, tip, left(until))
+        except FuzzError, OSError:
+            return (tip, self.tipped, () if kept is None else kept[2])
+        return (tip, None if found.complete else self.tipped, found.transactions)
+
+    def _transaction(self, txid: Txid, until: float) -> ChainTx | None:
+        """A transaction, read once; one not given is read again once the
+        tip is read again."""
+        if txid in self.transactions or txid in self.misses:
+            return self.transactions.get(txid)
+        try:
+            found = self.chain.transaction(txid, left(until))
+        except FuzzError, OSError:
+            found = None
+        if found is None:
+            self.misses.add(txid)
+            return None
+        self.transactions[txid] = found
+        return found
+
+    def _sent(self, event: Mapping[str, object]) -> None:
+        """Store an event a relay accepted, when it holds, Fuzz reads it or
+        it is a relay list, and a filter followed on the read relays matches it."""
+        raw = dict(event)
+        if problem(raw) is not None:
+            return
+        if raw.get("kind") != keep.RELAY_LIST and held(raw, self.base.chain) is None:
+            return
+        with self.lock:
+            filters = [f for url in self.read_relays for f in self.followed.filters.get(url, ())]
+            if not self.stopped and any(keep.matches(f, raw) for f in filters):
+                self.store.add([raw])
+
+
+def _age(tx: ChainTx) -> tuple[bool, int]:
+    """Sorts transactions newest first, those in the mempool before any."""
+    return tx.block is not None, -(tx.height or 0)
+
+
+def _pays(txs: Iterable[ChainTx], named: set[BitcoinAddress]) -> tuple[BitcoinAddress, ...]:
+    """The Bitcoin addresses other than named the transactions' outputs pay,
+    each once, in order."""
+    outputs = (BitcoinAddress(o.script) for tx in txs for o in tx.transaction.outputs)
+    return unique(a for a in outputs if script_type(a) is not None and a not in named)
+
+
+def _split(filter: Filter, held: Callable[[Filter], bool]) -> tuple[Filter | None, Filter | None]:
+    """The filter's values held and the rest, each as the filter with those
+    values, or None when there are none."""
+    found = _reqs.along(filter)
+    if not found:
+        return (filter, None) if held(filter) else (None, filter)
+    hit = {value for value in found if held(_reqs.holding(filter, [value]))}
+    miss = [value for value in dict.fromkeys(found) if value not in hit]
+    kept = [value for value in dict.fromkeys(found) if value in hit]
+    return (
+        _reqs.holding(filter, kept) if kept else None,
+        _reqs.holding(filter, miss) if miss else None,
+    )
+
+
+def _covers(filter: Filter, kind: int, author: Key, d: str | None = None) -> bool:
+    """The filter may match an event of kind by author, with d when given."""
+    named = next((wanted for letter, wanted in filter.tags if letter == "d"), None)
+    return (
+        (not filter.kinds or kind in filter.kinds)
+        and (not filter.authors or author in filter.authors)
+        and (d is None or named is None or d in named)
+    )
+
+
+def _up(status: Status | None, own: frozenset[str]) -> bool:
+    """The relay is caught up, with none of own over its REQ budget."""
+    return status is not None and status.caught_up and not own & status.left
+
+
+class KeptRelays:
+    """kept.relays: the Relays of the kept mode."""
+
+    def __init__(self, kept: Kept) -> None:
+        self.kept = kept
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
+    ) -> RelayAnswer:
+        kept = self.kept
+        with kept.lock:
+            found = kept.followed
+        statuses = {status.relay: status for status in kept.loop.status()}
+        asked = [relay_url(url) or url for url in relays]
+        have = [found.held(url, statuses.get(url)) for url in asked]
+
+        def held(item: Filter) -> bool:
+            need = _units(item)
+            return bool(need and asked and not named) and all(need <= on for on in have)
+
+        stored: list[Filter] = []
+        rest: list[Filter] = []
+        for filter in filters:
+            hit, miss = _split(filter, held)
+            stored += [hit] if hit is not None else []
+            rest += [miss] if miss is not None else []
+        events: dict[object, Mapping[str, object]] = {}
+        missed: list[str] = []
+        with kept.lock:
+            if kept.stopped:
+                rest, stored = [*rest, *stored], []
+            for filter in stored:
+                limit = cap if filter.limit is None else min(filter.limit, cap)
+                got = kept.store.events([filter.capped(cap)])
+                missed += asked if len(got) >= limit else []
+                events.update((e["id"], e) for e in got)
+            capped_keys, capped_at = kept.store.capped()
+        if stored:
+            missed += [url for url in asked if not _up(statuses.get(url), frozenset())]
+            for k in outbox:
+                own = found.own.get(k, frozenset())
+                urls = found.outboxes.get(k, ())
+                missed += [u for u in urls if u not in asked and not _up(statuses.get(u), own)]
+        answer = RelayAnswer((), ())
+        if rest:
+            answer = kept.base.relays.query(
+                rest, relays, outbox=outbox, timeout=timeout, cap=cap, named=named
+            )
+        for event in answer.events:
+            events.setdefault(event["id"], event)
+        keys = [k for k, kind in capped_keys if any(_covers(f, kind, k) for f in stored)]
+        at = [c for c in capped_at if any(_covers(f, *parts_of(c)) for f in stored)]
+        given = dict(answer.outboxes)
+        more = [(k, found.outboxes[k]) for k in outbox if k in found.outboxes and k not in given]
+        return RelayAnswer(
+            tuple(events.values()),
+            unique([*answer.missed, *missed]),
+            answer.reports,
+            (*answer.outboxes, *more),
+            unique([*answer.keys, *keys]),
+            unique([*answer.coordinates, *at]),
+        )
+
+    def send(
+        self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
+    ) -> tuple[Outcome, ...]:
+        outcomes = self.kept.base.relays.send(event, relays, timeout=timeout)
+        if any(outcome.status == "accepted" for outcome in outcomes):
+            self.kept._sent(event)
+        return outcomes
