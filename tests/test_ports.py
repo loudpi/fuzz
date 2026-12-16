@@ -160,12 +160,30 @@ class KeptUp(unittest.TestCase):
         same = ChainTx(tx(2).transaction, floor)
         other = ChainTx(tx(1).transaction, BlockHash(f"{5:064x}"))
         found = kept_up(History((same, other), True), Head((), (tx(3, 9),), False, True))
-        self.assertEqual(found.transactions, (tx(3, 9), same))
+        self.assertEqual(found, History((tx(3, 9), same), False))
+
+    def test_a_floor_with_no_height_places_only_what_its_block_holds(self) -> None:
+        floor = ChainTx(tx(3).transaction, BlockHash(f"{9:064x}"))
+        kept = History((tx(2, 9), tx(1, 5)), True)
+        found = kept_up(kept, Head((), (floor,), whole=False, complete=True))
+        self.assertEqual(found, History((floor, tx(2, 9)), False))
+
+    def test_a_kept_transaction_the_head_holds_needs_no_place(self) -> None:
+        kept = History((ChainTx(tx(4).transaction, BlockHash(f"{10:064x}")),), True)
+        found = kept_up(kept, Head((), (tx(4, 10), tx(3, 9)), whole=False, complete=True))
+        self.assertEqual(found, History((tx(4, 10), tx(3, 9)), True))
 
     def test_a_whole_head_replaces_every_confirmed_transaction(self) -> None:
         kept = History((tx(2, 9), tx(1, 5)), complete=False)
         found = kept_up(kept, Head((), (tx(2, 9),), whole=True, complete=True))
         self.assertEqual(found, History((tx(2, 9),), True))
+
+    def test_a_head_that_is_not_whole_leaves_an_incomplete_kept_history_incomplete(
+        self,
+    ) -> None:
+        kept = History((tx(2, 8),), complete=False)
+        found = kept_up(kept, Head((), (tx(3, 10),), whole=False, complete=True))
+        self.assertEqual(found, History((tx(3, 10), tx(2, 8)), False))
 
     def test_a_head_out_of_time_before_any_chain_page_keeps_every_confirmed_one(self) -> None:
         kept = History((tx(6), tx(2, 8), tx(1, 5)), True)

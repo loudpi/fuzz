@@ -55,13 +55,13 @@ class History:
 @dataclass(frozen=True, slots=True)
 class Head:
     """The newest part of a Bitcoin address's history, read to bring a kept
-    History up to date with kept_up. mempool holds every mempool
-    transaction; confirmed the chain pages read, newest first, up to the
-    first full page that holds a confirmed transaction of the kept History,
-    or every page when whole is True, and then it is the whole confirmed
-    history. complete is False when it may lack a transaction: the server
-    did not give it all before the timeout, or the adapter could not read
-    one."""
+    History up to date with kept_up. mempool holds the mempool transactions
+    the server gave, which may be cut short; the next read reads them again.
+    confirmed holds every confirmed transaction from the newest down to the
+    oldest one read, newest first, and when whole is True it is the whole
+    confirmed history. complete is False when the server did not give every
+    confirmed transaction before the timeout, or the adapter could not read
+    one the server gave."""
 
     mempool: tuple[ChainTx, ...]
     confirmed: tuple[ChainTx, ...]
@@ -82,8 +82,9 @@ class ChainSource(Protocol):
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History: ...
 
     def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
-        """The newest part of address's history, read until a full page holds
-        a confirmed transaction of kept; every page with no kept History."""
+        """The newest part of address's history, read down to at least one
+        confirmed transaction of kept, or the whole history with no kept
+        History; complete is False when timeout ran out first."""
         ...
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None: ...
@@ -100,28 +101,29 @@ def kept_up(kept: History, head: Head) -> History:
     The floor is head's oldest confirmed transaction. Below it kept's
     confirmed transactions stay, and in its block too, since a page may end
     inside a block; above it only head's count, so one a reorg took off the
-    best chain is gone. A kept transaction with no height stays only in the
-    floor's block. With no floor, a head out of time before its first chain
-    page, every one stays. A whole head replaces them all. The mempool is
-    head's, less what is confirmed. A reorg that reaches below the floor is
-    not seen until the history is read whole again.
+    best chain is gone. A kept transaction that cannot be placed, outside
+    the floor's block with no height, or with a floor of no height, is left
+    out, and the history is then not complete. With no floor, a head out of
+    time before its first chain page, every one stays. A whole head
+    replaces them all. The mempool is head's, less what is confirmed. A
+    reorg that reaches the floor's height or below is not seen until the
+    history is read whole again.
     """
     confirmed: dict[str, ChainTx] = {tx.transaction.txid: tx for tx in head.confirmed}
     floor = head.confirmed[-1] if head.confirmed else None
-    if not head.whole:
-        for tx in kept.transactions:
-            if tx.block is not None and below(tx, floor):
-                confirmed.setdefault(tx.transaction.txid, tx)
+    placed = True
+    for tx in () if head.whole else kept.transactions:
+        if tx.block is None or tx.transaction.txid in confirmed:
+            continue
+        if floor is None or tx.block == floor.block:
+            confirmed[tx.transaction.txid] = tx
+        elif tx.height is None or floor.height is None:
+            placed = False
+        elif tx.height < floor.height:
+            confirmed[tx.transaction.txid] = tx
     pool = tuple(tx for tx in head.mempool if tx.transaction.txid not in confirmed)
-    return History((*pool, *confirmed.values()), head.complete and (head.whole or kept.complete))
-
-
-def below(tx: ChainTx, floor: ChainTx | None) -> bool:
-    """True when the confirmed tx lies below floor or in its block, and with
-    no floor."""
-    if floor is None or tx.block == floor.block:
-        return True
-    return tx.height is not None and floor.height is not None and tx.height < floor.height
+    complete = head.complete and (head.whole or kept.complete) and placed
+    return History((*pool, *confirmed.values()), complete)
 
 
 # The events one relay gives per filter in one query, at most, unless the

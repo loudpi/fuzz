@@ -89,6 +89,26 @@ def heads(subject: str, wait: float = 0.0) -> dict[str, Route]:
     }
 
 
+def unread(n: int, height: int | None) -> dict[str, object]:
+    """Transaction n as body gives it, its inputs without the outputs they
+    spend, so the model cannot read it."""
+    found = body(n, height)
+    found["vin"] = [
+        {k: v for k, v in given.items() if k != "prevout"}
+        for given in json.loads(recorded("tx.json"))["vin"]
+    ]
+    return found
+
+
+def short(pool: list[dict[str, object]], chain: list[dict[str, object]]) -> dict[str, Route]:
+    """The routes of a history of one chain page by script: pool, then chain."""
+    subject = f"/scripthash/{SCRIPTHASH}"
+    return {
+        f"{subject}/txs/mempool": (200, json.dumps(pool)),
+        f"{subject}/txs/chain": (200, json.dumps(chain)),
+    }
+
+
 # The sites the server holds, by name, each with the routes it answers.
 SITES: dict[str, dict[str, Route]] = {
     # Public signet Esplora, as recorded: its first block, its tip hash, and
@@ -119,6 +139,10 @@ SITES: dict[str, dict[str, Route]] = {
     # second chain page sent after 3 seconds.
     "heads": heads(f"/scripthash/{SCRIPTHASH}") | heads(f"/address/{ADDRESS}"),
     "slow": heads(f"/scripthash/{SCRIPTHASH}", 3.0) | heads(f"/address/{ADDRESS}", 3.0),
+    # A short history with one row the model cannot read, in the chain, and
+    # in the mempool.
+    "unread-chain": short([body(POOL, None)], [body(1, 999), unread(2, 998)]),
+    "unread-pool": short([body(POOL, None), unread(POOL + 1, None)], [body(1, 999)]),
 }
 
 
@@ -423,6 +447,16 @@ class Heads(unittest.TestCase):
         self.assertEqual((found.whole, found.complete), (False, False))
         self.assertEqual(ids(found.mempool), [txid(POOL)])
         self.assertEqual(ids(found.confirmed), numbered(PAGES[0]))
+
+    def test_a_transaction_the_model_cannot_read_is_left_out_and_the_head_is_not_complete(
+        self,
+    ) -> None:
+        for site in ("unread-chain", "unread-pool"):
+            with self.subTest(site):
+                found = esplora.Esplora(served().base(site)).head(SCRIPT, None, 5.0)
+                self.assertEqual(ids(found.mempool), [txid(POOL)])
+                self.assertEqual(ids(found.confirmed), [txid(1)])
+                self.assertEqual((found.whole, found.complete), (True, False))
 
     def test_call_head_reads_by_address_string_and_answers_as_before(self) -> None:
         pool = (parsed(POOL, None),)
