@@ -2,7 +2,8 @@
 with the memory store: what it follows on each relay, a read answered from
 the store with no live read, values over a cap or a REQ budget read live,
 relays not caught up and keys a cap dropped in missed, sends kept, follow
-and unfollow, the outbox, and start and stop."""
+and unfollow, the outbox, the chain reads an update makes, and start and
+stop."""
 
 import asyncio
 import hashlib
@@ -25,11 +26,12 @@ from loudpi.fuzz.keep import Caps
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model import terms
 from loudpi.fuzz.model.chain import Transaction
-from loudpi.fuzz.model.events import record_message
+from loudpi.fuzz.model.events import held, record_message
 from loudpi.fuzz.model.values import (
     BitcoinAddress,
     BlockHash,
     FileHash,
+    FuzzError,
     Key,
     RefusedError,
     Sats,
@@ -98,10 +100,13 @@ class Party:
 
 
 class Chain:
-    """A chain server of regtest that answers each history from histories."""
+    """A chain server of regtest that answers each history from histories
+    and each transaction from txs, noting each txid asked."""
 
     def __init__(self) -> None:
         self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
+        self.txs: dict[Txid, ChainTx] = {}
+        self.asked: list[Txid] = []
 
     def genesis(self, timeout: float) -> BlockHash:
         return GENESIS["regtest"]
@@ -119,7 +124,8 @@ class Chain:
         raise NotImplementedError
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
-        return None
+        self.asked.append(txid)
+        return self.txs.get(txid)
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         raise NotImplementedError
@@ -162,7 +168,8 @@ class Served:
 class Loop:
     """The kept loop, faked: the filters followed on each relay, the relays
     caught up, and the items over each relay's REQ budget. With auto, each
-    relay is caught up once followed."""
+    relay is caught up once followed; with late, each relay followed is
+    caught up at the late-th status call."""
 
     made: ClassVar[list[Loop]] = []
 
@@ -172,6 +179,7 @@ class Loop:
         self.up: set[str] = set()
         self.left: dict[str, frozenset[str]] = {}
         self.auto = False
+        self.late = 0
         self.running = False
         Loop.made.append(self)
 
@@ -191,6 +199,9 @@ class Loop:
             self.on.pop(url, None)
 
     def status(self) -> tuple[Status, ...]:
+        if self.late:
+            self.late -= 1
+            self.up = set(self.on) if not self.late else self.up
         return tuple(
             Status(url, url in self.up, url in self.up, left=self.left.get(url, frozenset()))
             for url in self.on
@@ -240,7 +251,7 @@ class Rig:
         relay followed then caught up."""
         for _ in range(10):
             self.loop.deliver(self.relays.events)
-            if not self.kept.update():
+            if not self.kept._update():
                 self.loop.up = set(self.loop.on)
                 return
         raise AssertionError("what is followed did not hold still")
@@ -344,8 +355,28 @@ class Reads(unittest.TestCase):
         rig = Rig([p.publication(1)], publishers=[p.key])
         rig.settle()
         asked = Filter(kinds=(PUB,), authors=(p.key,))
+        rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        self.assertEqual(rig.relays.asked, [])
         rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0, named=[WRITE])
-        self.assertEqual(rig.relays.asked[-1], (asked,))
+        self.assertEqual(rig.relays.asked, [(asked,)])
+
+    def test_a_filter_s_own_limit_the_store_fills_misses_the_relays_asked(self) -> None:
+        p = Party()
+        rig = Rig([p.publication(1, at=1), p.publication(2, at=2)], publishers=[p.key])
+        rig.settle()
+        asked = Filter(kinds=(PUB,), authors=(p.key,), limit=1)
+        found = rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        self.assertEqual((len(found.events), found.missed), (1, (READ,)))
+
+    def test_coordinates_a_cap_dropped_past_the_bound_of_a_key_name_the_key(self) -> None:
+        p = Party()
+        events = [p.publication(n, at=n) for n in range(1, 5)]
+        rig = Rig(events, publishers=[p.key], caps=Caps(publications=1))
+        with mock.patch.object(mode, "_DROPPED", 2):
+            rig.settle()
+        found, _ = rig.read(publishers=[p.key])
+        self.assertEqual(found.missed.keys, (p.key,))
+        self.assertEqual(len(found.missed.coordinates), 2)
 
 
 class Sends(unittest.TestCase):
@@ -404,6 +435,44 @@ class Follows(unittest.TestCase):
         rig.loop.up.discard(OUT)
         found, asked = rig.read(publishers=[p.key])
         self.assertEqual((found.missed.relays, asked), ((OUT,), []))
+        rig.loop.up.add(OUT)
+        own = Filter(kinds=(ADDR, PUB, DELETION), authors=(p.key,))
+        rig.loop.left[OUT] = frozenset({reqs.name(own)})
+        found, asked = rig.read(publishers=[p.key])
+        self.assertEqual((found.missed.relays, asked), ((OUT,), []))
+        found, _ = rig.read(publishers=[q.key])
+        self.assertEqual(found.missed, Missed())
+
+    def test_an_update_checks_no_event_twice_and_reads_no_publication(self) -> None:
+        p = Party()
+        rig = Rig([p.record(), *(p.publication(n) for n in range(5))], publishers=[p.key])
+        rig.settle()
+        with mock.patch.object(mode, "held", wraps=held) as checked:
+            rig.loop.deliver([p.publication(9)])
+            rig.kept._update()
+        self.assertEqual(checked.call_count, 0)
+
+    def test_the_newest_transactions_fill_the_paid_cap_in_any_order_given(self) -> None:
+        p, a, b = Party(), Party(), Party()
+        rig = Rig([p.record(), a.record(), b.record()], publishers=[p.key], caps=Caps(paid=1))
+        rig.chain.histories[p.address] = (paying(1, b.address), paying(2, a.address))
+        rig.settle()
+        self.assertIn(Filter(kinds=(ADDR,), tags=(("i", (text(a.address),)),)), rig.loop.on[READ])
+
+    def test_a_proof_the_chain_server_does_not_know_is_asked_once_per_tip_read(self) -> None:
+        q, a, b = Party(), Party(), Party()
+        old, new, unknown = paying(1, a.address), paying(2, b.address), Txid("33" * 32)
+        proofs = [
+            q.sign(drafts.patron_proof(tx), at)
+            for at, tx in ((1, old.transaction.txid), (2, new.transaction.txid), (3, unknown))
+        ]
+        rig = Rig([*proofs, a.record(), b.record()], patrons=[q.key], caps=Caps(paid=1))
+        rig.chain.txs = {tx.transaction.txid: tx for tx in (old, new)}
+        rig.settle()
+        rig.kept.follow()
+        rig.kept._update()
+        self.assertEqual(rig.chain.asked, [unknown, new.transaction.txid])
+        self.assertIn(Filter(kinds=(ADDR,), tags=(("i", (text(b.address),)),)), rig.loop.on[READ])
 
 
 class Runs(unittest.TestCase):
@@ -420,6 +489,46 @@ class Runs(unittest.TestCase):
         self.assertFalse(rig.loop.running)
         with self.assertRaises(RefusedError):
             rig.kept.start(timeout=1.0)
+
+    def test_start_waits_until_the_read_relays_are_caught_up(self) -> None:
+        p = Party()
+        rig = Rig([p.publication(1)], publishers=[p.key])
+        rig.loop.late = 3
+        rig.kept.start(timeout=5.0)
+        self.assertEqual(rig.loop.late, 0)
+        self.assertTrue(rig.kept.caught_up())
+        rig.kept.stop()
+
+    def test_reads_and_sends_after_stop_go_live_and_keep_nothing(self) -> None:
+        p = Party()
+        rig = Rig([p.publication(1)], publishers=[p.key])
+        rig.loop.auto = True
+        with rig.kept:
+            pass
+        rig.relays.events.append(p.publication(2))
+        found, asked = rig.read(publishers=[p.key])
+        self.assertNotEqual(asked, [])
+        self.assertEqual(len(found.view.publications), 2)
+        rig.kept.client.publish(drafts.publication(file(3)), p.signer, timeout=5.0)
+        self.assertEqual(rig.kept.store.events([Filter(kinds=(PUB,), authors=(p.key,))]), ())
+
+    def test_a_start_the_chain_server_fails_can_be_tried_again(self) -> None:
+        rig = Rig([])
+        with mock.patch.object(rig.chain, "genesis", side_effect=FuzzError("down")):
+            with self.assertRaises(FuzzError):
+                rig.kept.start(timeout=1.0)
+        self.assertFalse(rig.loop.running)
+        rig.kept.start(timeout=1.0)
+        self.assertTrue(rig.loop.running)
+        rig.kept.stop()
+
+    def test_a_start_that_fails_once_the_loop_runs_stops_it(self) -> None:
+        p = Party()
+        rig = Rig([], publishers=[p.key])
+        with mock.patch.object(rig.kept, "_update", side_effect=RuntimeError("broken")):
+            with self.assertRaises(RuntimeError):
+                rig.kept.start(timeout=1.0)
+        self.assertFalse(rig.loop.running)
 
     def test_start_and_stop_refuse_a_thread_with_a_running_loop(self) -> None:
         rig = Rig([])

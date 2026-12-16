@@ -233,7 +233,8 @@ class Loop:
 
     def follow(self, relay: str, filters: Sequence[Filter]) -> None:
         """Follow the filters' items on relay, in place of those followed
-        there before; none stops following the relay."""
+        there before; none stops following the relay. Its status says it is
+        not caught up until the loop takes the new items."""
         url = relay_url(relay)
         if url is None:
             raise RefusedError(f"{relay!r} is not a ws or wss relay URL")
@@ -243,7 +244,7 @@ class Loop:
         with self.lock:
             asked = self.asks[url] = self.asks.get(url, 0) + 1
             if items:
-                self.seen.setdefault(url, Status(url))
+                self.seen[url] = replace(self.seen.get(url, Status(url)), caught_up=False)
             else:
                 self.seen.pop(url, None)
         self.loop.call_soon_threadsafe(self.followed, url, items, asked)
@@ -260,6 +261,8 @@ class Loop:
         self.thread.join()
         self.thread = None
         self.loop = None
+        with self.lock:
+            self.seen.clear()
 
     # The loop's thread.
 

@@ -1,6 +1,7 @@
 """The kept loop's steps against a fake nostr-sdk client: live REQs swapped
 when the followed items change or the relay closes one, a store that fails,
-catch-up by REQ page by page, and a start that fails."""
+catch-up by REQ page by page, a relay not caught up from each follow
+until the loop takes it, and a start that fails."""
 
 import asyncio
 import json
@@ -273,6 +274,17 @@ class ByReq(unittest.TestCase):
             return rig.watch.unsure[name]
 
         self.assertEqual(asyncio.run(main()), (900,))
+
+
+class Seen(unittest.TestCase):
+    def test_a_follow_marks_the_relay_not_caught_up_at_once_and_stop_forgets_it(self) -> None:
+        loop = kept.Loop(MemoryStore(), "regtest")
+        loop.loop, loop.thread, loop.done = mock.Mock(), mock.Mock(), mock.Mock()
+        loop.seen[URL] = kept.Status(URL, True, True)
+        loop.follow(URL, kinds(1))
+        self.assertEqual([found.caught_up for found in loop.status()], [False])
+        loop.stop()
+        self.assertEqual(loop.status(), ())
 
 
 class Start(unittest.TestCase):
