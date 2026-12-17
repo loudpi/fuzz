@@ -2,11 +2,13 @@
 with the memory store: what it follows on each relay, a read answered from
 the store with no live read, values over a cap or a REQ budget read live,
 relays not caught up and keys a cap dropped in missed, sends kept, follow
-and unfollow, the outbox, the chain reads an update makes, and start and
-stop."""
+and unfollow, the outbox, the chain reads an update makes, start and stop,
+and the lag report."""
 
 import asyncio
 import hashlib
+import math
+import time
 import unittest
 from collections.abc import Mapping, Sequence
 from dataclasses import fields
@@ -23,6 +25,8 @@ from loudpi.fuzz.adapters.kept import Status
 from loudpi.fuzz.client import Client, Missed, Reading
 from loudpi.fuzz.drafts import Draft
 from loudpi.fuzz.keep import Caps
+from loudpi.fuzz.kept import Lag, RelayLag
+from loudpi.fuzz.kept_chain import ChainLag
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model import terms
 from loudpi.fuzz.model.chain import Transaction
@@ -177,7 +181,8 @@ class Served:
 
 class Loop:
     """The kept loop, faked: the filters followed on each relay, the relays
-    caught up, and the items over each relay's REQ budget. With auto, each
+    caught up, the time each was last caught up, and the items over each
+    relay's REQ budget. With auto, each
     relay is caught up once followed; with late, each relay followed is
     caught up at the late-th status call."""
 
@@ -188,6 +193,7 @@ class Loop:
         self.on: dict[str, tuple[Filter, ...]] = {}
         self.up: set[str] = set()
         self.left: dict[str, frozenset[str]] = {}
+        self.last: dict[str, float] = {}
         self.auto = False
         self.late = 0
         self.running = False
@@ -212,10 +218,14 @@ class Loop:
         if self.late:
             self.late -= 1
             self.up = set(self.on) if not self.late else self.up
-        return tuple(
-            Status(url, url in self.up, url in self.up, left=self.left.get(url, frozenset()))
-            for url in self.on
-        )
+        found = []
+        for url in self.on:
+            left = self.left.get(url, frozenset())
+            last = self.last.get(url)
+            found.append(
+                Status(url, url in self.up, url in self.up, last, False, len(left), left=left)
+            )
+        return tuple(found)
 
     def deliver(self, events: Sequence[Raw]) -> None:
         """The events a followed filter matches, into the store."""
@@ -569,6 +579,54 @@ class Runs(unittest.TestCase):
 
         asyncio.run(main())
         self.assertFalse(rig.loop.running)
+
+
+class Lags(unittest.TestCase):
+    def test_lag_names_each_relay_followed_the_chain_and_the_keys_a_cap_dropped(self) -> None:
+        p, q = Party(), Party()
+        lists = p.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
+        events = [lists, p.record(), p.publication(1, at=1), p.publication(2, at=2)]
+        rig = Rig(events, publishers=[p.key, q.key], caps=Caps(publications=1))
+        rig.settle()
+        found = rig.kept.lag()
+        self.assertEqual(
+            found,
+            Lag(
+                (
+                    RelayLag(READ, True, True, True, 0.0, False, 0, ()),
+                    RelayLag(OUT, True, False, True, 0.0, False, 0, ()),
+                ),
+                ChainLag(TIP, 0.0, ()),
+                ((p.key, PUB),),
+                0.0,
+                0,
+            ),
+        )
+        rig.loop.up.clear()
+        rig.loop.last[READ] = time.time() - 60.0
+        found = rig.kept.lag()
+        self.assertAlmostEqual(found.relays[0].behind, 60.0, delta=5.0)
+        self.assertEqual(found.read_relays_behind, found.relays[0].behind)
+        self.assertEqual((found.relays[1].behind, found.outbox_not_caught_up), (math.inf, 1))
+
+    def test_a_relay_followed_with_no_status_yet_is_behind_without_bound(self) -> None:
+        p = Party()
+        rig = Rig([], publishers=[p.key])
+        rig.kept._update()
+        rig.loop.on.clear()
+        found = rig.kept.lag()
+        self.assertEqual(
+            found.relays, (RelayLag(READ, False, True, False, math.inf, False, 0, ()),)
+        )
+        self.assertEqual(found.read_relays_behind, math.inf)
+
+    def test_once_stopped_lag_names_nothing(self) -> None:
+        p = Party()
+        rig = Rig([p.publication(1)], publishers=[p.key])
+        rig.loop.auto = True
+        with rig.kept:
+            pass
+        self.assertEqual(rig.kept.lag(), Lag((), ChainLag(None, 0.0, ()), (), 0.0, 0))
 
 
 if __name__ == "__main__":

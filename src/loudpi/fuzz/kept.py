@@ -43,9 +43,12 @@ change. It holds no Signer and no Wallet.
 - kept.client is a fuzz.Client of the client's settings with kept.relays
   and kept.chain in its slots. Once stopped, kept.chain asks the client's
   chain server.
+- lag() says how far behind it is, from the kept loop's status, kept.chain
+  and the store's caps, without waiting on the network.
 """
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -62,7 +65,7 @@ from .client import Client, item_filters, left, owners, records_naming, step_two
 from .events.nip01 import problem
 from .events.tags import values
 from .keep import Caps
-from .kept_chain import KeptChain
+from .kept_chain import ChainLag, KeptChain
 from .memory import MemoryStore, unique
 from .model import terms
 from .model.events import DELETION_REQUEST, SET, AddressRecord, NostrSet, SignedEvent, held
@@ -158,6 +161,57 @@ class _Recorded:
 
     def close(self) -> None:
         self.store.close()
+
+
+@dataclass(frozen=True, slots=True)
+class RelayLag:
+    """How far one relay followed is behind: whether it is connected, one of
+    the read relays (else an outbox relay) and caught up; behind, the
+    seconds since it was last caught up, 0.0 while it is, inf when it never
+    was; whether its last catch-up used NIP-77; unfollowed, its items over
+    its REQ budget, read live; and unsure, each item and second whose
+    events paging could not read whole."""
+
+    relay: str
+    connected: bool
+    read: bool
+    caught_up: bool
+    behind: float
+    negentropy: bool
+    unfollowed: int
+    unsure: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Lag:
+    """How far the kept mode is behind: each relay followed, the chain,
+    each key and kind a store cap dropped events of, the largest behind of
+    the read relays, and how many outbox relays are not caught up."""
+
+    relays: tuple[RelayLag, ...]
+    chain: ChainLag
+    capped: tuple[tuple[Key, int], ...]
+    read_relays_behind: float
+    outbox_not_caught_up: int
+
+
+def _relay_lag(url: str, status: Status | None, read: bool, now: float) -> RelayLag:
+    if status is None:
+        return RelayLag(url, False, read, False, math.inf, False, 0, ())
+    if status.caught_up:
+        behind = 0.0
+    else:
+        behind = math.inf if status.last is None else max(0.0, now - status.last)
+    return RelayLag(
+        url,
+        status.connected,
+        read,
+        status.caught_up,
+        behind,
+        status.negentropy,
+        status.unfollowed,
+        status.unsure,
+    )
 
 
 def _units(item: Filter) -> frozenset[str]:
@@ -372,6 +426,28 @@ class Kept:
         with self.lock:
             urls = [url for url in self.read_relays if url in self.followed.filters]
         return all(url in statuses and statuses[url].caught_up for url in urls)
+
+    def lag(self) -> Lag:
+        """How far behind it is, read without waiting on the network; once
+        stopped, nothing, since every read is live."""
+        statuses = {found.relay: found for found in self.loop.status()}
+        with self.lock:
+            if self.stopped:
+                return Lag((), ChainLag(None, 0.0, ()), (), 0.0, 0)
+            urls = list(self.followed.filters)
+        now = time.time()
+        relays = tuple(
+            _relay_lag(url, statuses.get(url), url in self.read_relays, now) for url in urls
+        )
+        keys, at = self.store.capped()
+        capped = unique([*keys, *((k, kind) for kind, k, _ in map(parts_of, at))])
+        return Lag(
+            relays,
+            self.chain.lag(),
+            capped,
+            max((found.behind for found in relays if found.read), default=0.0),
+            sum(not found.caught_up for found in relays if not found.read),
+        )
 
     def _poll(self) -> None:
         while not self.stopping.wait(_EVERY):

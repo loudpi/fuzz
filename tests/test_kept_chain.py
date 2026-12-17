@@ -2,16 +2,17 @@
 answered with no call, the rest passed to the server, the tip and each
 head every poll, a reorg above the floor, the blocks of the newest six
 heights asked again at a new tip, a history with a block off the best
-chain read whole, the daily whole read, kept transactions, failures and
-close."""
+chain read whole, the daily whole read, kept transactions, failures,
+close and the lag report."""
 
 import hashlib
+import math
 import time
 import unittest
 from collections.abc import Sequence
 from unittest import mock
 
-from loudpi.fuzz.kept_chain import DAY, KeptChain
+from loudpi.fuzz.kept_chain import DAY, ChainLag, KeptChain
 from loudpi.fuzz.model.chain import Transaction
 from loudpi.fuzz.model.values import BitcoinAddress, BlockHash, FuzzError, Txid
 from loudpi.fuzz.network import GENESIS
@@ -526,6 +527,47 @@ class Transactions(unittest.TestCase):
         rig.server.at = block(5, "tip")
         rig.poll([], [txid(1)])
         self.assertIsNone(rig.chain.kept_transaction(txid(1)))
+
+
+class Lags(unittest.TestCase):
+    def test_lag_counts_from_the_tip_read_due_and_names_each_history_not_current(self) -> None:
+        rig = Rig()
+        a, b = address(1), address(2)
+        rig.server.place(a, tx(1, 10))
+        rig.server.place(b, tx(2, 11))
+        self.assertEqual(rig.chain.lag(), ChainLag(None, math.inf, ()))
+        rig.update([a, b])
+        self.assertEqual(rig.chain.lag(), ChainLag(rig.server.at, 0.0, ()))
+        rig.clock.now += EVERY + 5.0
+        self.assertEqual(rig.chain.lag().behind, 5.0)
+        rig.server.at = block(1, "tip")
+        head = rig.server.head
+
+        def failing(found: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+            if found == b:
+                raise FuzzError("down")
+            return head(found, kept, timeout)
+
+        with mock.patch.object(rig.server, "head", failing):
+            rig.update([a, b])
+        self.assertEqual(rig.chain.lag(), ChainLag(block(1, "tip"), 0.0, (b,)))
+        rig.server.down = True
+        rig.poll([a, b])
+        rig.clock.now += 10.0
+        self.assertEqual(rig.chain.lag(), ChainLag(block(1, "tip"), 10.0, (b,)))
+
+    def test_a_history_given_in_part_is_named_and_once_closed_lag_names_nothing(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        cut = Head((), (), False, False)
+        with mock.patch.object(rig.server, "head", return_value=cut):
+            rig.update([a])
+        self.assertEqual(rig.chain.lag().addresses, (a,))
+        rig.poll([a])
+        self.assertEqual(rig.chain.lag().addresses, ())
+        rig.chain.close()
+        self.assertEqual(rig.chain.lag(), ChainLag(None, 0.0, ()))
 
 
 if __name__ == "__main__":

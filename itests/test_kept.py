@@ -2,9 +2,12 @@
 127.0.0.1: live events after EOSE, a drop and its catch-up with and without
 NIP-77, a backdated event, a key followed later, a set of 500 items, a
 follow change across REQs, a relay followed again at once, the REQ budget,
-the host guard, fuzz.Client beside it on the main thread, and kept.chain on
+the host guard, fuzz.Client beside it on the main thread, kept.chain on
 bitcoind through a payment, its block and a reorg, a read of kept.client
-asking it nothing."""
+asking it nothing, and fuzz.Kept whole: kept.client reads as client reads
+through a publish, a payment, a block and a relay drop, the lag report
+through the drop, and a withdrawal and a deletion that the relay applies
+and the store does not."""
 
 import hashlib
 import json
@@ -23,13 +26,23 @@ from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import drafts, testing
 from loudpi.fuzz.adapters.kept import Loop, Status
 from loudpi.fuzz.adapters.relays import NostrRelays
-from loudpi.fuzz.client import Missed, Reading
+from loudpi.fuzz.client import Client, Missed, Reading
+from loudpi.fuzz.drafts import Draft
 from loudpi.fuzz.kept import Kept
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.events import record_message
-from loudpi.fuzz.model.terms import is_publication
-from loudpi.fuzz.model.values import BitcoinAddress, BlockHash, Coordinate, Key, Sats, Txid
-from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Store
+from loudpi.fuzz.model.terms import is_publication, is_publisher, is_withdrawn
+from loudpi.fuzz.model.values import (
+    BitcoinAddress,
+    BlockHash,
+    Coordinate,
+    FileHash,
+    Key,
+    Sats,
+    Seconds,
+    Txid,
+)
+from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Signer, Store
 
 PUB = fuzz.PUBLICATION_KIND
 SANDBOX: list[testing.Sandbox] = []
@@ -352,6 +365,102 @@ class Chain(unittest.TestCase):
             again = sandbox.mine()
             self.assertTrue(until(placed(txid, again)))
             same()
+
+
+def placed(kept: Kept, address: BitcoinAddress, txid: Txid, block: BlockHash | None) -> bool:
+    """kept.chain holds txid in address's history, in block."""
+    found = kept.chain.kept_history(address)
+    txs = () if found is None else found.transactions
+    return any(t.transaction.txid == txid and t.block == block for t in txs)
+
+
+class Whole(unittest.TestCase):
+    def test_a_kept_read_is_a_live_read_until_the_relay_applies_a_deletion(self) -> None:
+        sandbox = SANDBOX[0]
+        relay = sandbox.restartable()
+        client = Client(
+            chain="regtest",
+            chain_server=sandbox.client().chain_server,
+            read_relays=[relay.url],
+            write_relays=[relay.url],
+            loopback=True,
+        )
+        signer, patron = sandbox.signer(), sandbox.signer()
+        wallet, payer = sandbox.wallet(), sandbox.wallet()
+        sent: list[dict[str, object]] = []
+
+        def signed(draft: Draft, by: Signer) -> dict[str, object]:
+            found = by.sign(draft.unsigned(by.key, Seconds(int(time.time()))))
+            sent.append(found)
+            return found
+
+        def post(draft: Draft, by: Signer = signer) -> dict[str, object]:
+            found = signed(draft, by)
+            outcomes = client.send(found, timeout=10.0)
+            self.assertEqual([o.status for o in outcomes], ["accepted"])
+            return found
+
+        def read(of: Client) -> Reading:
+            return of.read(publishers=[signer.key], patrons=[patron.key], timeout=10.0)
+
+        def same(kept: Kept) -> Reading:
+            until(lambda: seen(read(kept.client)) == seen(read(client)))
+            live, found = read(client), read(kept.client)
+            self.assertEqual(seen(found), seen(live))
+            self.assertEqual(found.missed, Missed())
+            self.assertEqual(kept.lag().read_relays_behind, 0.0)
+            return found
+
+        signature = wallet.sign_message(record_message(signer.key))
+        post(drafts.address_record(wallet.address_text, signature, "regtest"))
+        one, two = FileHash(file(1, "whole")), FileHash(file(2, "whole"))
+        first = post(drafts.publication(one))
+        named, patrons = [signer.key], [patron.key]
+        with Kept(client, publishers=named, patrons=patrons, chain_every=0.2) as kept:
+            same(kept)
+            second = post(drafts.publication(two))
+            self.assertEqual(len(same(kept).view.publications), 2)
+            txid = sandbox.pay(payer, [(wallet.address_text, Sats(10_000))], patron.key)
+            self.assertTrue(until(partial(placed, kept, wallet.bitcoin_address, txid, None)))
+            same(kept)
+            block = sandbox.mine()
+            self.assertTrue(until(partial(placed, kept, wallet.bitcoin_address, txid, block)))
+            same(kept)
+
+            relay.stop()
+            self.assertTrue(until(lambda: not kept.lag().relays[0].connected))
+            lag = kept.lag()
+            self.assertEqual([found.relay for found in lag.relays], [relay.url])
+            self.assertFalse(lag.relays[0].caught_up)
+            self.assertGreater(lag.read_relays_behind, 0.0)
+            self.assertEqual(read(kept.client).missed.relays, (relay.url,))
+            proof = signed(drafts.patron_proof(txid), patron)
+            relay.start(sent)
+            self.assertTrue(until(partial(held, kept.store, proof)))
+            same(kept)
+
+            at_one = Coordinate(f"{PUB}:{signer.key}:{one}")
+            at_two = Coordinate(f"{PUB}:{signer.key}:{two}")
+            withdrawal = post(Draft(5, (("a", at_one), ("k", str(PUB))), ""))
+            deletion = post(Draft(5, (("e", str(second["id"])),), ""))
+            self.assertTrue(until(partial(held, kept.store, withdrawal, deletion)))
+            live, found = read(client), read(kept.client)
+            self.assertEqual(found.missed, Missed())
+            self.assertEqual(set(found.view.withdrawals), set(live.view.withdrawals))
+            self.assertTrue(is_publication(found.view, at_one))
+            self.assertTrue(is_publication(found.view, at_two))
+            self.assertTrue(is_withdrawn(found.view, at_one))
+            self.assertFalse(is_withdrawn(found.view, at_two))
+            self.assertTrue(is_publisher(found.view, signer.key))
+            self.assertFalse(is_publication(live.view, at_one))
+            self.assertFalse(is_publication(live.view, at_two))
+            self.assertFalse(is_publisher(live.view, signer.key))
+            self.assertTrue(held(kept.store, first, second))
+
+        with Kept(client, publishers=named, patrons=patrons, chain_every=0.2) as later:
+            found = same(later)
+            self.assertFalse(is_publication(found.view, at_one))
+            self.assertFalse(is_publisher(found.view, signer.key))
 
 
 if __name__ == "__main__":

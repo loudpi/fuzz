@@ -49,6 +49,9 @@ if TYPE_CHECKING:
     from .file import FileStore as FileStore
     from .keep import Caps as Caps
     from .kept import Kept as Kept
+    from .kept import Lag as Lag
+    from .kept import RelayLag as RelayLag
+    from .kept_chain import ChainLag as ChainLag
     from .memory import MemoryStore as MemoryStore
     from .model.values import BitcoinAddress as BitcoinAddress
     from .model.values import Coordinate as Coordinate
@@ -106,8 +109,12 @@ PUBLIC: Final[dict[str, str]] = {
     "BlossomServers": ".adapters.blossom",
     "NoFileError": ".client",
     "Uploaded": ".client",
-    # The kept mode, and the stores it keeps events in under their caps.
+    # The kept mode, its lag report, and the stores it keeps events in
+    # under their caps.
     "Kept": ".kept",
+    "Lag": ".kept",
+    "RelayLag": ".kept",
+    "ChainLag": ".kept_chain",
     "Store": ".ports",
     "MemoryStore": ".memory",
     "FileStore": ".file",
