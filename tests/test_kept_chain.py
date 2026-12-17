@@ -109,6 +109,10 @@ class Server:
         self.note("transaction", asked)
         return self.txs.get(asked)
 
+    def header(self, asked: BlockHash, timeout: float) -> bytes:
+        self.note("header", asked)
+        return bytes(80)
+
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         self.note("broadcast")
         return txid(99)
@@ -166,10 +170,11 @@ class Answers(unittest.TestCase):
         chain.in_best_chain(block(20), 1.0)
         chain.transaction(txid(9), 1.0)
         chain.head(a, None, 1.0)
+        chain.header(block(10), 1.0)
         chain.broadcast(b"raw", 1.0)
         self.assertEqual(
             [name for name, _ in rig.server.calls],
-            ["history", "history", "in_best_chain", "transaction", "head", "broadcast"],
+            ["history", "history", "in_best_chain", "transaction", "head", "header", "broadcast"],
         )
 
     def test_once_closed_every_call_goes_to_the_server(self) -> None:

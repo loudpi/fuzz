@@ -1,9 +1,10 @@
 """The Esplora adapter: the chain server of fuzz.Client, as fuzz.Esplora(url).
 
 Esplora is a ChainSource (loudpi.fuzz.ports): it reads the genesis, the tip,
-whether a block is on the best chain, the history of a Bitcoin address by
-its output script and the newest part of it, one transaction, and sends a
-signed one. fuzz.Client checks the server's genesis, /block-height/0,
+whether a block is on the best chain, a block's header, the history of a
+Bitcoin address by its output script and the newest part of it, one
+transaction, each with its block's height and time, and sends a signed
+one. fuzz.Client checks the server's genesis, /block-height/0,
 against GENESIS of its chain before its first chain call. A Call, one
 call's reads within one timeout, does the same itself when given a chain,
 and refuses the server with WrongChainError when it is another's, or with
@@ -1044,6 +1045,14 @@ class Esplora:
         found = self.call(timeout).tx(txid)
         return None if found is None else chain_tx(found)
 
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        """The 80 byte header of block; EsploraError for one that does not
+        hash to it."""
+        found = bytes.fromhex(self.call(timeout).block_header(block))
+        if hashlib.sha256(hashlib.sha256(found).digest()).digest()[::-1].hex() != block:
+            raise EsploraError(self.host, f"sent a header that is not block {block}'s")
+        return found
+
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         """Sends a signed transaction; its txid, as the server says it. The
         server's first block is read first, and a mainnet server is sent to
@@ -1077,4 +1086,4 @@ def chain_tx(tx: Tx) -> ports.ChainTx | None:
     at = tx.confirmation
     if at is None or at.block_hash is None:
         return ports.ChainTx(transaction, None)
-    return ports.ChainTx(transaction, BlockHash(at.block_hash), at.height)
+    return ports.ChainTx(transaction, BlockHash(at.block_hash), at.height, at.time)

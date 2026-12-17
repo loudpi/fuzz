@@ -123,6 +123,9 @@ SITES: dict[str, dict[str, Route]] = {
         f"/tx/{TXID}": (200, recorded("tx.json")),
         f"/block/{BLOCK}/status": (200, recorded("block_status.json")),
         f"/block/{UNKNOWN}/status": (200, recorded("block_status_unknown.json")),
+        f"/block/{BLOCK}/header": (200, recorded("block_header.txt")),
+        # A header sent for a block it does not hash to.
+        f"/block/{UNKNOWN}/header": (200, recorded("block_header.txt")),
         "POST /tx": (200, TXID),
     },
     # A mainnet server, to show a broadcast there needs live=True.
@@ -361,6 +364,24 @@ class ChainSourceReads(unittest.TestCase):
         assert found is not None
         self.assertEqual((found.transaction.txid, found.block), (TXID, BLOCK))
         self.assertIsNone(self.source.transaction(Txid(UNKNOWN), 5.0))
+
+    def test_a_transaction_carries_its_block_s_height_and_time(self) -> None:
+        found = self.source.transaction(Txid(TXID), 5.0)
+        assert found is not None
+        self.assertEqual((found.height, found.time), (326091, 1791832801))
+
+    def test_a_history_carries_each_block_s_time(self) -> None:
+        found = self.source.history(SCRIPT, BlockHash(BLOCK), 5.0)
+        self.assertEqual([tx.time for tx in found.transactions], [1791832801])
+
+    def test_a_block_s_header_is_its_80_bytes(self) -> None:
+        found = self.source.header(BlockHash(BLOCK), 5.0)
+        self.assertEqual(found, bytes.fromhex(recorded("block_header.txt").strip()))
+        self.assertIn(f"/block/{BLOCK}/header", served().asked(self.base))
+
+    def test_a_header_that_does_not_hash_to_its_block_is_refused(self) -> None:
+        with self.assertRaises(esplora.EsploraError):
+            self.source.header(BlockHash(UNKNOWN), 5.0)
 
     def test_a_broadcast_posts_the_hex_and_reads_the_txid(self) -> None:
         raw = bytes.fromhex(recorded("tx_hex.txt").strip())

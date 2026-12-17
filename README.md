@@ -98,7 +98,11 @@ sync and keeps nothing once it returns. The library logs to a
 
 A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
 the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
-full page holds a confirmed transaction of a kept `History`.
+full page holds a confirmed transaction of a kept `History`. Each
+`ChainTx` carries its block, and that block's height and time as the
+server gives them, so a program shows a payment's time without reading
+the header. `header` reads a block's 80 byte header; `fuzz.Esplora`
+refuses one that does not hash to the block.
 `ports.kept_up` brings the kept history up to date with the head, and
 marks it not complete when it may lack a transaction. A reorg that reaches
 the height of the oldest transaction the head read shows only when the

@@ -153,6 +153,10 @@ class Chain:
         self.asked.append(txid)
         return self.txs.get(txid)
 
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        self.calls.append("header")
+        return bytes(80)
+
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         raise NotImplementedError
 

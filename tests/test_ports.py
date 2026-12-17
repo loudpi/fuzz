@@ -134,6 +134,9 @@ class KeptUp(unittest.TestCase):
     def test_a_chain_tx_made_as_before_has_no_height(self) -> None:
         self.assertIsNone(ChainTx(tx(1).transaction, BlockHash("ab" * 32)).height)
 
+    def test_a_chain_tx_made_as_before_has_no_time(self) -> None:
+        self.assertIsNone(ChainTx(tx(1).transaction, BlockHash("ab" * 32), 5).time)
+
     def test_new_transactions_come_first_and_those_below_the_floor_stay(self) -> None:
         kept = History((tx(6), tx(2, 8), tx(1, 5)), True)
         head = Head((tx(5),), (tx(4, 12), tx(3, 10)), whole=False, complete=True)

@@ -33,8 +33,8 @@ them.
   time of the last tip read, read of the last one that succeeded.
 - genesis is read once. tip, history at the kept tip, in_best_chain of a
   kept block and transaction of a kept txid answer from what it keeps;
-  anything else, head and broadcast go to the chain server. Once closed,
-  every call but genesis goes to the chain server.
+  anything else, head, header and broadcast go to the chain server. Once
+  closed, every call but genesis goes to the chain server.
 - lag gives the kept tip, the seconds past the time the next tip read was
   due, and each followed address whose history is not kept, not complete
   or not at the kept tip.
@@ -333,6 +333,9 @@ class KeptChain:
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
         found = self.kept_transaction(txid)
         return self.server.transaction(txid, timeout) if found is None else found
+
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        return self.server.header(block, timeout)
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         return self.server.broadcast(raw, timeout, live=live)

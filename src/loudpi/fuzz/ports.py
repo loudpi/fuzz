@@ -39,12 +39,14 @@ from .model.values import (
 class ChainTx:
     """A transaction as the chain server gives it, with the output each input
     spends (the server is trusted for them), the block that holds it, None
-    while it is in the mempool, and that block's height, None when the
-    server gives none."""
+    while it is in the mempool, and that block's height and time, in
+    seconds since 1970 as its header holds it, each None when the server
+    gives none."""
 
     transaction: Transaction
     block: BlockHash | None
     height: int | None = None
+    time: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,10 @@ class ChainSource(Protocol):
         ...
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None: ...
+
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        """The 80 byte header of block."""
+        ...
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         """Send a signed transaction; refuse mainnet unless live is True."""

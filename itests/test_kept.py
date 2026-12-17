@@ -319,6 +319,10 @@ class Asked:
         self.note("transaction")
         return self.server.transaction(txid, timeout)
 
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        self.note("header")
+        return self.server.header(block, timeout)
+
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         self.note("broadcast")
         return self.server.broadcast(raw, timeout, live=live)
