@@ -185,8 +185,9 @@ class RelayLag:
 @dataclass(frozen=True, slots=True)
 class Lag:
     """How far the kept mode is behind: each relay followed, the chain,
-    each key and kind a store cap dropped events of, the largest behind of
-    the read relays, and how many outbox relays are not caught up."""
+    each key and kind a store cap dropped events of that a filter followed
+    may match, the largest behind of the read relays, and how many outbox
+    relays are not caught up."""
 
     relays: tuple[RelayLag, ...]
     chain: ChainLag
@@ -435,12 +436,14 @@ class Kept:
             if self.stopped:
                 return Lag((), ChainLag(None, 0.0, ()), (), 0.0, 0)
             urls = list(self.followed.filters)
+            on = [f for filters in self.followed.filters.values() for f in filters]
         now = time.time()
         relays = tuple(
             _relay_lag(url, statuses.get(url), url in self.read_relays, now) for url in urls
         )
         keys, at = self.store.capped()
-        capped = unique([*keys, *((k, kind) for kind, k, _ in map(parts_of, at))])
+        noted = unique([*keys, *((k, kind) for kind, k, _ in map(parts_of, at))])
+        capped = tuple((k, kind) for k, kind in noted if any(_covers(f, kind, k) for f in on))
         return Lag(
             relays,
             self.chain.lag(),

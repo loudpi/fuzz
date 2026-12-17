@@ -404,11 +404,23 @@ class Whole(unittest.TestCase):
             return of.read(publishers=[signer.key], patrons=[patron.key], timeout=10.0)
 
         def same(kept: Kept) -> Reading:
-            until(lambda: seen(read(kept.client)) == seen(read(client)))
-            live, found = read(client), read(kept.client)
+            last: list[tuple[Reading, Reading, float]] = []
+
+            def matched() -> bool:
+                live, found = read(client), read(kept.client)
+                last[:] = [(live, found, kept.lag().read_relays_behind)]
+                return (
+                    live.missed == found.missed == Missed()
+                    and last[0][2] == 0.0
+                    and seen(found) == seen(live)
+                )
+
+            until(matched)
+            live, found, behind = last[0]
             self.assertEqual(seen(found), seen(live))
+            self.assertEqual(live.missed, Missed())
             self.assertEqual(found.missed, Missed())
-            self.assertEqual(kept.lag().read_relays_behind, 0.0)
+            self.assertEqual(behind, 0.0)
             return found
 
         signature = wallet.sign_message(record_message(signer.key))

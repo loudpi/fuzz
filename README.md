@@ -194,8 +194,8 @@ coordinate whose events a store cap dropped is in `Missed.keys` or
 `Missed.coordinates`. `kept.client.send` and `publish` send live, and keep
 an event a relay accepted when a filter followed matches it. Every method
 is sync; `start` and `stop` refuse a thread with a running asyncio loop,
-and run through `asyncio.to_thread`.
-Once stopped, every read and send is live.
+so call them from such a thread through `asyncio.to_thread`. Once stopped,
+every read and send is live.
 
 The store is `fuzz.MemoryStore`, lost at exit, or `fuzz.FileStore(path)`,
 one `sqlite3` file held across a restart. Both keep the newest version per
@@ -211,15 +211,20 @@ coordinate and every kind 5, up to the counts per key in `fuzz.Caps`.
   whose events paging could not read whole.
 - `read_relays_behind`: the largest `behind` of the read relays.
 - `outbox_not_caught_up`: how many outbox relays are not caught up.
-- `capped`: each key and kind a store cap dropped events of.
+- `capped`: each key and kind a store cap dropped events of that a filter
+  followed may match.
 - `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the
-  time the next tip read was due, 0.0 while reads come every `chain_every`;
-  and each followed address whose history is not current, which a read
-  asks the chain server.
+  time the next tip read was due, and while reads come on time up to a
+  second plus the time of an update, since the kept mode checks once a
+  second whether one is due; and
+  `addresses`, each followed address whose history is not kept, not
+  complete or not at the kept tip. A read of a history not kept or not at
+  that tip asks the chain server; a read of one kept at that tip in part
+  gets it with `complete` False.
 
-A store keeps every kind 5 and drops no event a kind 5 names: the View
-applies deletions as the Fuzz text reads them. Relays apply NIP-09
-themselves, and drop what a kind 5 names. So once the kept mode holds an
+A store does not drop an event because a kind 5 names it: the View
+applies deletions as the Fuzz text reads them. A relay that applies NIP-09,
+as nak does, drops what a kind 5 names. So once the kept mode holds an
 event, a kept read and a live read can differ. After a publisher withdraws
 a publication by its coordinate, or deletes one by its id, the kept read
 still holds it, withdrawn in the first case, so `is_publication` is True

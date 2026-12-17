@@ -181,9 +181,10 @@ class Served:
 
 class Loop:
     """The kept loop, faked: the filters followed on each relay, the relays
-    caught up, the time each was last caught up, and the items over each
-    relay's REQ budget. With auto, each
-    relay is caught up once followed; with late, each relay followed is
+    caught up, the time each was last caught up, the relays whose last
+    catch-up used NIP-77, the items and seconds paging could not read whole
+    on each relay, and the items over each relay's REQ budget. With auto,
+    each relay is caught up once followed; with late, each relay followed is
     caught up at the late-th status call."""
 
     made: ClassVar[list[Loop]] = []
@@ -194,6 +195,8 @@ class Loop:
         self.up: set[str] = set()
         self.left: dict[str, frozenset[str]] = {}
         self.last: dict[str, float] = {}
+        self.negentropy: set[str] = set()
+        self.unsure: dict[str, tuple[tuple[str, int], ...]] = {}
         self.auto = False
         self.late = 0
         self.running = False
@@ -220,11 +223,10 @@ class Loop:
             self.up = set(self.on) if not self.late else self.up
         found = []
         for url in self.on:
-            left = self.left.get(url, frozenset())
+            up, left = url in self.up, self.left.get(url, frozenset())
+            used, unsure = url in self.negentropy, self.unsure.get(url, ())
             last = self.last.get(url)
-            found.append(
-                Status(url, url in self.up, url in self.up, last, False, len(left), left=left)
-            )
+            found.append(Status(url, up, up, last, used, len(left), unsure, left=left))
         return tuple(found)
 
     def deliver(self, events: Sequence[Raw]) -> None:
@@ -608,6 +610,17 @@ class Lags(unittest.TestCase):
         self.assertAlmostEqual(found.relays[0].behind, 60.0, delta=5.0)
         self.assertEqual(found.read_relays_behind, found.relays[0].behind)
         self.assertEqual((found.relays[1].behind, found.outbox_not_caught_up), (math.inf, 1))
+        rig.loop.left[READ] = frozenset(("over",))
+        rig.loop.negentropy.add(READ)
+        rig.loop.unsure[READ] = (("item", 5),)
+        found = rig.kept.lag()
+        self.assertEqual(found.relays[0].negentropy, True)
+        self.assertEqual(found.relays[0].unfollowed, 1)
+        self.assertEqual(found.relays[0].unsure, (("item", 5),))
+        self.assertEqual(found.relays[1].negentropy, False)
+        rig.kept.unfollow(publishers=[p.key])
+        rig.settle()
+        self.assertEqual(rig.kept.lag().capped, ())
 
     def test_a_relay_followed_with_no_status_yet_is_behind_without_bound(self) -> None:
         p = Party()

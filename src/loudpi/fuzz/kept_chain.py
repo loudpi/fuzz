@@ -74,9 +74,12 @@ class _Kept:
 class ChainLag:
     """How far kept.chain is behind: tip, the tip it keeps, None before the
     first tip read; behind, the seconds past the time the next tip read was
-    due, 0.0 while reads come every chain_every, inf before the first; and
-    addresses, each followed address whose history is not kept, not
-    complete or not at that tip, which a read asks the chain server."""
+    due, inf before the first, and while reads come on time up to a second
+    plus the time of an update, since the kept mode checks once a second
+    whether one is due; and addresses, each followed address whose history
+    is not kept, not complete or not at that tip. A read of a history not
+    kept or not at that tip asks the chain server; a read of one kept at
+    that tip in part gets it with complete False."""
 
     tip: BlockHash | None
     behind: float
