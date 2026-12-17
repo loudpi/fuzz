@@ -245,6 +245,16 @@ class Capped(InMemory):
         self.assertNotIn((late["id"], 1), store.items([Filter(kinds=(ADDR,))]))
         self.assertEqual(store.add([late]).kept, (late["id"],))
 
+    def test_a_record_set_aside_then_refused_does_not_come_back(self) -> None:
+        store = self.store()
+        store.follow(Follows(addresses=frozenset({X})))
+        store.add([record(K1, X), record(K2, X)])
+        aside = record(K3, X)
+        store.add([aside])
+        store.refuse([keep.entry(aside)])
+        other = record(K3, Z)
+        self.assertEqual(store.add([other]).kept, (other["id"],))
+
     def test_the_refused_table_forgets_the_oldest_recorded_first(self) -> None:
         store = self.store(Caps(refused=2))
         entries = [Refused(c * 64, at, f"1:{P}:") for c, at in (("a", 5), ("b", 1), ("c", 3))]
@@ -276,6 +286,76 @@ class Whole(InMemory):
         )
         self.assertEqual(ids(store), {e["id"] for e in own[:3]})
         self.assertIn((own[3]["id"], 1), store.items([Filter(kinds=(PUB,))]))
+
+    def test_an_event_taken_from_a_derived_key_comes_back_once_the_key_is_named(self) -> None:
+        store = self.store(Caps(events=2))
+        store.follow(Follows(keys=frozenset({P})))
+        taken, mine = publication(Q, "a" * 64), publication(P, "a" * 64)
+        store.add([taken, mine, publication(P, "b" * 64)])
+        pubs = [Filter(kinds=(PUB,))]
+        store.follow(Follows(keys=frozenset({P}), addresses=frozenset({X})))
+        self.assertIn((taken["id"], 1), store.items(pubs))
+        self.assertEqual(store.add([taken]).kept, ())
+        store.follow(Follows(keys=frozenset({Q})))
+        self.assertNotIn((taken["id"], 1), store.items(pubs))
+        added = store.add([taken])
+        self.assertEqual((added.kept, added.dropped), ((taken["id"],), (mine["id"],)))
+
+    def test_an_own_event_dropped_while_full_comes_back_once_room_is_made(self) -> None:
+        store = self.store(Caps(events=2))
+        store.follow(Follows(keys=frozenset({P, Q})))
+        mine, late = publication(P, "a" * 64), publication(Q, "b" * 64)
+        store.add([mine, publication(Q, "a" * 64)])
+        self.assertTrue(store.add([late]).full)
+        store.follow(Follows(keys=frozenset({Q})))
+        self.assertNotIn((late["id"], 1), store.items([Filter(kinds=(PUB,))]))
+        added = store.add([late])
+        self.assertEqual(
+            (added.kept, added.dropped, added.full), ((late["id"],), (mine["id"],), False)
+        )
+
+    def test_own_events_stored_first_go_first_once_their_key_is_not_named(self) -> None:
+        store = self.store(Caps(events=3))
+        store.follow(Follows(keys=frozenset({P})))
+        old = [publication(P, c * 64) for c in "ab"]
+        first = publication(Q, "a" * 64)
+        store.add([*old, first])
+        self.assertEqual(store.add([publication(Q, "b" * 64)]).dropped, (first["id"],))
+        store.follow(Follows(keys=frozenset({Q})))
+        self.assertEqual(store.add([publication(Q, "c" * 64)]).dropped, (old[0]["id"],))
+
+    def test_records_naming_a_followed_address_go_after_every_other_derived_event(self) -> None:
+        store = self.store(Caps(events=4))
+        store.follow(Follows(keys=frozenset({P}), addresses=frozenset({X})))
+        records = [record(k, X) for k in (P, K1, K2)]
+        store.add(records)
+        first, second = publication(Q, "a" * 64), publication(Q, "b" * 64)
+        store.add([first])
+        self.assertEqual(store.add([second]).dropped, (first["id"],))
+        self.assertEqual(store.add([publication(P, "a" * 64)]).dropped, (second["id"],))
+        added = store.add([publication(P, "b" * 64)])
+        self.assertEqual((added.dropped, added.full), ((records[1]["id"],), False))
+
+    def test_a_derived_kind_5_goes_only_after_the_event_it_names(self) -> None:
+        store = self.store(Caps(events=2))
+        store.follow(Follows(keys=frozenset({P})))
+        target = publication(Q, "a" * 64)
+        withdrawn = event(DELETION, Q, 2, ("e", str(target["id"])))
+        store.add([withdrawn, target])
+        self.assertEqual(store.add([publication(P, "a" * 64)]).dropped, (target["id"],))
+        self.assertEqual(store.add([publication(P, "b" * 64)]).dropped, (withdrawn["id"],))
+
+    def test_a_derived_kind_5_naming_a_followed_set_held_stays_with_it(self) -> None:
+        store = self.store(Caps(events=2))
+        mine = Coordinate(f"{SET}:{Q}:mine")
+        store.follow(Follows(keys=frozenset({P}), sets=frozenset({mine})))
+        held = event(SET, Q, 1, ("d", "mine"))
+        withdrawn = event(DELETION, Q, 2, ("e", str(held["id"])))
+        store.add([held, withdrawn])
+        own = publication(P, "a" * 64)
+        added = store.add([own])
+        self.assertEqual((added.dropped, added.full), ((own["id"],), True))
+        self.assertEqual(ids(store), {held["id"], withdrawn["id"]})
 
     def test_a_followed_set_stays_while_its_key_s_other_events_go(self) -> None:
         store = self.store(Caps(events=2))
@@ -437,6 +517,28 @@ class Indexes(unittest.TestCase):
             store.close()
         self.assertLessEqual(parsed.call_count, 4)
 
+    def test_a_commit_that_fails_leaves_the_held_count_as_the_file_holds_it(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            store = FileStore(Path(folder) / "kept.db")
+            store.add([publication(P, "a" * 64)])
+            real = store.db
+
+            def fail(*given: object) -> None:
+                real.rollback()
+                raise sqlite3.OperationalError("database is locked")
+
+            failing = mock.MagicMock()
+            failing.__enter__.return_value = real
+            failing.__exit__.side_effect = fail
+            with (
+                mock.patch.object(store, "db", failing),
+                self.assertRaises(sqlite3.OperationalError),
+            ):
+                store.add([publication(P, "b" * 64)])
+            found = store.rows.total()
+            store.close()
+        self.assertEqual(found, 1)
+
     def test_two_held_events_at_one_place_are_refused_by_the_file(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "kept.db"
@@ -561,3 +663,5 @@ class Reopened(InFile):
         store.close()
         with self.assertRaises(RefusedError):
             store.events([Filter(kinds=())])
+        with self.assertRaises(RefusedError):
+            store.follow(Follows())

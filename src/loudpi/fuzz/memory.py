@@ -6,7 +6,7 @@ threads read. It holds a copy of each event added and answers with
 copies."""
 
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from . import _fuzz as fuzz
@@ -33,6 +33,12 @@ class Tables:
         self.refusals: dict[str, Refused] = {}
         # The address records set aside by key, each with a refused entry.
         self.asides: dict[str, dict[str, Event]] = {}
+        # The ids of the refused entries the whole store's cap made.
+        self.whole: dict[str, None] = {}
+        # The ids held not own() under scan, in the order stored: the
+        # records spared() at True, every other at False.
+        self.scan: Follows | None = None
+        self.queues: dict[bool, dict[str, None]] = {False: {}, True: {}}
 
     def event(self, id: str) -> Event | None:
         return self.held.get(id)
@@ -62,8 +68,16 @@ class Tables:
     def total(self) -> int:
         return len(self.held)
 
-    def first_derived(self, follows: Follows) -> Event | None:
-        return next((e for e in self.held.values() if not keep.own(e, follows)), None)
+    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
+        if follows != self.scan:
+            self.scan, self.queues = follows, {False: {}, True: {}}
+            for event in self.held.values():
+                self.queue(event)
+        return (self.held[id] for id in self.queues[spared])
+
+    def queue(self, event: Event) -> None:
+        if self.scan is not None and not keep.own(event, self.scan):
+            self.queues[keep.spared(event, self.scan)][event["id"]] = None
 
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
@@ -76,6 +90,7 @@ class Tables:
             self.tagged.setdefault((kind, key, d), {})[id] = None
         if kind == fuzz.ADDRESS_KIND:
             self.records.setdefault(keep.named(event), {})[id] = None
+        self.queue(event)
 
     def take(self, id: str) -> None:
         event = self.held.pop(id, None)
@@ -89,6 +104,8 @@ class Tables:
             drop(self.tagged, (kind, key, d), id)
         if kind == fuzz.ADDRESS_KIND:
             drop(self.records, keep.named(event), id)
+        for queue in self.queues.values():
+            queue.pop(id, None)
 
     def pool(self, filter: Filter) -> list[Event] | None:
         """The held events the filter can match, from an index, or None when
@@ -125,17 +142,21 @@ class Tables:
                         found[n].append(event)
         return found
 
-    def note(self, entry: Refused, cap: int) -> None:
+    def note(self, entry: Refused, cap: int, whole: bool = False) -> None:
+        """Record entry anew, last, no record set aside, marked whole."""
         if entry.id in self.held:
             return
-        self.refusals.pop(entry.id, None)
+        self.forget(entry.id)
         self.refusals[entry.id] = entry
+        if whole:
+            self.whole[entry.id] = None
         while len(self.refusals) > cap:
             self.forget(next(iter(self.refusals)))
 
     def forget(self, id: str) -> None:
         """Take id out of the refused table and the records set aside."""
         entry = self.refusals.pop(id, None)
+        self.whole.pop(id, None)
         if entry is not None:
             drop(self.asides, entry.place.split(":", 2)[1], id)
 
@@ -145,7 +166,7 @@ class Tables:
         for event in change.add:
             self.put(event)
         for entry in change.refuse:
-            self.note(entry, cap)
+            self.note(entry, cap, change.whole)
         for event in change.aside:
             if event["id"] in self.refusals:
                 self.asides.setdefault(event["pubkey"], {})[event["id"]] = event
@@ -163,15 +184,19 @@ class MemoryStore:
 
     def follow(self, follows: Follows) -> None:
         """Follow follows from now on, forgetting the refused sets and
-        address records it follows that the last did not."""
+        address records it follows that the last did not, and the events
+        the whole store's cap took that it makes own()."""
         with self.lock:
             tables = self.tables
+            if follows == self.follows:
+                return
+            gone = [id for id in tables.whole if keep.regained(tables.refusals[id], follows)]
             if keep.grows(self.follows, follows):
-                opened = [
+                gone += [
                     r.id for r in tables.refusals.values() if keep.opened(r, self.follows, follows)
                 ]
-                for id in opened:
-                    tables.forget(id)
+            for id in gone:
+                tables.forget(id)
             self.follows = follows
 
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:

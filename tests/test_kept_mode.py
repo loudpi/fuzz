@@ -45,7 +45,18 @@ from loudpi.fuzz.model.values import (
     coordinate_of,
 )
 from loudpi.fuzz.network import GENESIS, relay_url
-from loudpi.fuzz.ports import CAP, ChainTx, Filter, Head, History, Outcome, RelayAnswer, Store
+from loudpi.fuzz.ports import (
+    CAP,
+    Added,
+    ChainTx,
+    Filter,
+    Head,
+    History,
+    Outcome,
+    RelayAnswer,
+    Store,
+)
+from loudpi.fuzz.ports import Follows as Followed
 from loudpi.fuzz.signers import NsecSigner
 from loudpi.fuzz.wallets import WifWallet
 from loudpi.fuzz.wire import Output
@@ -649,6 +660,25 @@ class Lags(unittest.TestCase):
         rig.kept.unfollow(publishers=[p.key])
         rig.settle()
         self.assertFalse(rig.kept.lag().full)
+
+    def test_an_add_that_finds_the_store_full_during_a_follow_stays_noted(self) -> None:
+        class FullOnFollow(MemoryStore):
+            recorded: mode._Recorded | None = None
+
+            def add(self, events: Sequence[Mapping[str, object]]) -> Added:
+                return Added(full=True)
+
+            def follow(self, follows: Followed) -> None:
+                super().follow(follows)
+                if self.recorded is not None:
+                    self.recorded.add([])
+
+        store = FullOnFollow()
+        recorded = mode._Recorded(store)
+        recorded.follow(Followed(keys=frozenset({Party().key})))
+        store.recorded = recorded
+        recorded.follow(Followed())
+        self.assertTrue(recorded.full)
 
     def test_a_relay_followed_with_no_status_yet_is_behind_without_bound(self) -> None:
         p = Party()

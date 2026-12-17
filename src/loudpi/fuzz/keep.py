@@ -1,19 +1,20 @@
 """What a store keeps of the events the kept mode reads: one pure module
 every store calls, so each keeps the same events.
 
-A store keeps every kind 5 and drops no event a kind 5 names: the View
-applies deletions as the Fuzz text reads them. It keeps the newest version
-at each coordinate of an addressable or replaceable kind, the largest
-created_at, ties to the lowest id (NIP-01, terms.latest), and the newest
-address record per key and Bitcoin address. Every other event Fuzz reads
-stays up to its cap:
+A store applies no kind 5: the View applies deletions as the Fuzz text
+reads them. So no cap drops a held kind 5 while the store holds an event
+it names. A store keeps the newest version at each coordinate of an
+addressable or replaceable kind, the largest created_at, ties to the
+lowest id (NIP-01, terms.latest), and the newest address record per key
+and Bitcoin address. Every other event Fuzz reads stays up to its cap:
 
 - address records: at most Caps.addresses Bitcoin addresses per key, a
   record naming a followed address apart; and per followed address, the
   records of at most Caps.keys keys not followed. A further key's record is
   set aside, and comes back when that key names a second address, so the
   key still has no Bitcoin address. Neither cap changes what
-  terms.bitcoin_address_of answers;
+  terms.bitcoin_address_of answers. Caps.keys holds back no record of a
+  key naming another address, so only Caps.events bounds those keys;
 - publications and patron proofs: Caps.publications and Caps.proofs
   coordinates per key, the newest staying;
 - kind 5: Caps.deletions per key. Past it the oldest naming no event or
@@ -21,9 +22,14 @@ stays up to its cap:
   one goes;
 - sets: the followed coordinates only;
 - relay lists (NIP-65): the newest per key;
-- the whole store: Caps.events. Past it the event of a derived key stored
-  longest ago goes; with none left, the arriving event goes and the store
-  is full.
+- the whole store: Caps.events. Past it a derived event goes, one not
+  own(): the one stored longest ago, an address record naming a followed
+  address only once no other is left, and a kind 5 naming a held event
+  only after that event, so not while that event is own(). Taking a
+  record can change what
+  terms.bitcoin_address_of answers. With none left, the arriving event
+  goes and the store is full. A follow() under which an event this cap
+  took is own() forgets its refused entry, so the event is read again.
 
 decide() says what one arriving event changes, and evict() what the whole
 store's cap takes, each as a Change the store applies. Each reads the
@@ -31,7 +37,7 @@ store through Held. An event a cap drops, one superseded and one refused
 go to the store's refused table, as a ports.Refused.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any, Protocol
 
@@ -81,9 +87,10 @@ class Caps:
 @dataclass(frozen=True, slots=True)
 class Change:
     """What a store does for one event: hold add, taking each out of the
-    refused table; remove the held ids; record refuse; set aside the
-    address records of aside with their refused entries; and report
-    dropped, keys, coordinates and full in its Added."""
+    refused table; remove the held ids; record refuse, marked as the whole
+    store's cap's when whole; set aside the address records of aside with
+    their refused entries; and report dropped, keys, coordinates and full
+    in its Added."""
 
     add: tuple[Event, ...] = ()
     remove: tuple[str, ...] = ()
@@ -93,6 +100,7 @@ class Change:
     coordinates: tuple[Coordinate, ...] = ()
     aside: tuple[Event, ...] = ()
     full: bool = False
+    whole: bool = False
 
 
 class Held(Protocol):
@@ -134,8 +142,9 @@ class Held(Protocol):
         """How many events are held."""
         ...
 
-    def first_derived(self, follows: Follows) -> Event | None:
-        """The held event stored longest ago that is not own()."""
+    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
+        """The held events not own(), in the order stored: with spared the
+        address records naming a followed address, else every other."""
         ...
 
 
@@ -165,6 +174,17 @@ def newer(one: Event, other: Event) -> bool:
 def own(event: Event, follows: Follows) -> bool:
     """The event is of the program's own keys or of a set it follows."""
     return event["pubkey"] in follows.keys or place(event) in follows.sets
+
+
+def spared(event: Event, follows: Follows) -> bool:
+    """The event is an address record naming a followed address."""
+    return event["kind"] == fuzz.ADDRESS_KIND and named(event) in follows.addresses
+
+
+def regained(refused: Refused, follows: Follows) -> bool:
+    """The refused event is own() under follows, as its place says."""
+    _, key, _ = refused.place.split(":", 2)
+    return key in follows.keys or refused.place in follows.sets
 
 
 def opened(refused: Refused, before: Follows, after: Follows) -> bool:
@@ -305,12 +325,15 @@ def newest(held: Held, event: Event, cap: int) -> Change:
 
 def names_held(held: Held, deletion: Event) -> bool:
     """The kind 5 names an event or coordinate of its own key the store holds."""
+    return bool(named_held(held, deletion))
+
+
+def named_held(held: Held, deletion: Event) -> list[Event]:
+    """The held events of its own key the kind 5 names, by id or coordinate."""
     key, tags = deletion["pubkey"], deletion["tags"]
-    for id in values(tags, "e"):
-        found = held.event(id)
-        if found is not None and found["pubkey"] == key:
-            return True
-    return any(own_coordinate(at, key) and held.at(at) is not None for at in values(tags, "a"))
+    found = [held.event(id) for id in values(tags, "e")]
+    found += [held.at(at) for at in values(tags, "a") if own_coordinate(at, key)]
+    return [e for e in found if e is not None and e["pubkey"] == key]
 
 
 def deletion(held: Held, event: Event, caps: Caps) -> Change:
@@ -327,19 +350,26 @@ def deletion(held: Held, event: Event, caps: Caps) -> Change:
 
 
 def evict(held: Held, arriving: Sequence[Event], follows: Follows, caps: Caps) -> Change:
-    """What the whole store's cap takes once arriving is held: the oldest
-    event of a derived key, else the last of arriving still held, and the
-    store is full."""
+    """What the whole store's cap takes once arriving is held: the derived
+    event stored longest ago, the records spared() last. For a kind 5
+    naming held events, the first of them, or none while one is own().
+    With none to take, the first of arriving still held, and the store is
+    full."""
     if held.total() <= caps.events:
         return Change()
-    gone = held.first_derived(follows)
-    full = gone is None
-    if gone is None:
-        gone = next((e for e in reversed(arriving) if held.event(e["id"]) is not None), None)
-    if gone is None:
-        return Change()
+    for records in (False, True):
+        for found in held.derived(follows, records):
+            named = named_held(held, found) if found["kind"] == DELETION else []
+            if not any(own(e, follows) for e in named):
+                return taking((*named, found)[0], full=False)
+    gone = next((e for e in arriving if held.event(e["id"]) is not None), None)
+    return Change() if gone is None else taking(gone, full=True)
+
+
+def taking(gone: Event, *, full: bool) -> Change:
+    """The held event the whole store's cap takes."""
     change = dropping(gone, key=True, at=addressable(gone["kind"]))
-    return replace(change, remove=(gone["id"],), full=full)
+    return replace(change, remove=(gone["id"],), full=full, whole=True)
 
 
 def ranked(events: Sequence[Event]) -> list[Event]:

@@ -147,11 +147,13 @@ class _Recorded:
             return tuple(self.keys), tuple(self.coordinates)
 
     def follow(self, follows: Follows) -> None:
-        self.store.follow(follows)
+        """Clear full before the store follows follows, so an add that
+        finds the store full under follows stays noted."""
         with self.lock:
             before, self.follows = self.follows, follows
             if before.keys - follows.keys or before.sets - follows.sets:
                 self.full = False
+        self.store.follow(follows)
 
     def refuse(self, refused: Sequence[Refused]) -> None:
         self.store.refuse(refused)
