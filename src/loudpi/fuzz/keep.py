@@ -9,7 +9,10 @@ address record per key and Bitcoin address. Every other event Fuzz reads
 stays up to its cap:
 
 - address records: at most Caps.addresses Bitcoin addresses per key, a
-  record naming a followed address apart, which changes nothing
+  record naming a followed address apart; and per followed address, the
+  records of at most Caps.keys keys not followed. A further key's record is
+  set aside, and comes back when that key names a second address, so the
+  key still has no Bitcoin address. Neither cap changes what
   terms.bitcoin_address_of answers;
 - publications and patron proofs: Caps.publications and Caps.proofs
   coordinates per key, the newest staying;
@@ -17,12 +20,15 @@ stays up to its cap:
   coordinate the store holds goes, and when each names one, the arriving
   one goes;
 - sets: the followed coordinates only;
-- relay lists (NIP-65): the newest per key.
+- relay lists (NIP-65): the newest per key;
+- the whole store: Caps.events. Past it the event of a derived key stored
+  longest ago goes; with none left, the arriving event goes and the store
+  is full.
 
-decide() says what one arriving event changes, as a Change the store
-applies, and reads the store through Held. An event a cap drops, one
-superseded and one refused go to the store's refused table, as a
-ports.Refused.
+decide() says what one arriving event changes, and evict() what the whole
+store's cap takes, each as a Change the store applies. Each reads the
+store through Held. An event a cap drops, one superseded and one refused
+go to the store's refused table, as a ports.Refused.
 """
 
 from collections.abc import Sequence
@@ -56,11 +62,13 @@ class Caps:
     step 5 follows, which the kept loop applies, not the store."""
 
     addresses: int = 2
+    keys: int = 2
     publications: int = 2000
     proofs: int = 2000
     deletions: int = 2000
     paid: int = 500
     paid_keys: int = 2
+    events: int = 200_000
     refused: int = 20_000
 
     def __post_init__(self) -> None:
@@ -73,8 +81,9 @@ class Caps:
 @dataclass(frozen=True, slots=True)
 class Change:
     """What a store does for one event: hold add, taking each out of the
-    refused table; remove the held ids; record refuse; and report dropped,
-    keys and coordinates in its Added."""
+    refused table; remove the held ids; record refuse; set aside the
+    address records of aside with their refused entries; and report
+    dropped, keys, coordinates and full in its Added."""
 
     add: tuple[Event, ...] = ()
     remove: tuple[str, ...] = ()
@@ -82,6 +91,8 @@ class Change:
     dropped: tuple[str, ...] = ()
     keys: tuple[tuple[Key, int], ...] = ()
     coordinates: tuple[Coordinate, ...] = ()
+    aside: tuple[Event, ...] = ()
+    full: bool = False
 
 
 class Held(Protocol):
@@ -109,7 +120,23 @@ class Held(Protocol):
         and key that has one held."""
         ...
 
+    def keys_naming(self, address: str) -> set[str]:
+        """The keys of the held address records naming address."""
+        ...
+
     def refused(self, id: str) -> bool: ...
+
+    def aside(self, key: str) -> list[Event]:
+        """The address records of key set aside."""
+        ...
+
+    def total(self) -> int:
+        """How many events are held."""
+        ...
+
+    def first_derived(self, follows: Follows) -> Event | None:
+        """The held event stored longest ago that is not own()."""
+        ...
 
 
 def named(event: Event) -> str:
@@ -133,6 +160,30 @@ def entry(event: Event) -> Refused:
 def newer(one: Event, other: Event) -> bool:
     """one is the newer version: a larger created_at, ties to the lower id."""
     return (one["created_at"], other["id"]) > (other["created_at"], one["id"])
+
+
+def own(event: Event, follows: Follows) -> bool:
+    """The event is of the program's own keys or of a set it follows."""
+    return event["pubkey"] in follows.keys or place(event) in follows.sets
+
+
+def opened(refused: Refused, before: Follows, after: Follows) -> bool:
+    """after follows the place of a refused set or address record that
+    before did not, so the event is read again."""
+    kind, key, rest = refused.place.split(":", 2)
+    if int(kind) == SET:
+        return refused.place in after.sets - before.sets
+    if int(kind) == fuzz.ADDRESS_KIND:
+        address = rest.removeprefix(ADDRESS)
+        return address in after.addresses - before.addresses or key in after.keys - before.keys
+    return False
+
+
+def grows(before: Follows, after: Follows) -> bool:
+    """after follows a key, address or set before did not."""
+    return bool(
+        after.keys - before.keys or after.addresses - before.addresses or after.sets - before.sets
+    )
 
 
 def matches(filter: Filter, event: Event) -> bool:
@@ -206,11 +257,39 @@ def dropping(event: Event, *, key: bool = False, at: bool = False) -> Change:
 def record(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
     """A record of an address no held record of its key names. Each held
     record of the key names an address of its own, so their count is the
-    count of addresses."""
-    full = held.count(fuzz.ADDRESS_KIND, event["pubkey"]) >= caps.addresses
-    if full and named(event) not in follows.addresses:
+    count of addresses. A key not followed that names no other address has
+    its record naming a followed address set aside while Caps.keys other
+    such keys name it; else its records set aside come back with it."""
+    key, address = event["pubkey"], named(event)
+    names = held.count(fuzz.ADDRESS_KIND, key)
+    back = [] if key in follows.keys else returned(held, key, address)
+    if address in follows.addresses and key not in follows.keys:
+        others = held.keys_naming(address) - follows.keys - {key}
+        if len(others) >= caps.keys and not names and not back:
+            return replace(dropping(event, key=True), aside=(event,))
+    elif names >= caps.addresses and address not in follows.addresses:
         return dropping(event)
-    return Change(add=(event,))
+    remove = [older for found in back if (older := held.at(place(found))) is not None]
+    return Change(
+        add=(event, *back),
+        remove=tuple(older["id"] for older in remove),
+        refuse=tuple(entry(older) for older in remove),
+    )
+
+
+def returned(held: Held, key: str, address: str) -> list[Event]:
+    """The records of key set aside that come back with a record naming
+    address: the newest per other address, when no newer one is held."""
+    back: dict[str, Event] = {}
+    for found in held.aside(key):
+        other = named(found)
+        if other != address and (other not in back or newer(found, back[other])):
+            back[other] = found
+    return [
+        found
+        for found in back.values()
+        if (older := held.at(place(found))) is None or newer(found, older)
+    ]
 
 
 def newest(held: Held, event: Event, cap: int) -> Change:
@@ -245,6 +324,22 @@ def deletion(held: Held, event: Event, caps: Caps) -> Change:
     if gone is event:
         return dropping(event, key=True)
     return replace(dropping(gone, key=True), add=(event,), remove=(gone["id"],))
+
+
+def evict(held: Held, arriving: Sequence[Event], follows: Follows, caps: Caps) -> Change:
+    """What the whole store's cap takes once arriving is held: the oldest
+    event of a derived key, else the last of arriving still held, and the
+    store is full."""
+    if held.total() <= caps.events:
+        return Change()
+    gone = held.first_derived(follows)
+    full = gone is None
+    if gone is None:
+        gone = next((e for e in reversed(arriving) if held.event(e["id"]) is not None), None)
+    if gone is None:
+        return Change()
+    change = dropping(gone, key=True, at=addressable(gone["kind"]))
+    return replace(change, remove=(gone["id"],), full=full)
 
 
 def ranked(events: Sequence[Event]) -> list[Event]:

@@ -1,8 +1,9 @@
 """MemoryStore, the kept mode's store in memory. It holds its events in
-dicts, indexed by place, by kind and key, and by kind, key and d, and loses
-them at exit. Every method holds one lock, so the kept loop's thread writes
-while a program's threads read. It holds a copy of each event added and
-answers with copies."""
+dicts, indexed by place, by kind and key, by kind, key and d, and by the
+Bitcoin address an address record names, and loses them at exit. Every
+method holds one lock, so the kept loop's thread writes while a program's
+threads read. It holds a copy of each event added and answers with
+copies."""
 
 import threading
 from collections.abc import Iterable, Mapping, Sequence
@@ -26,8 +27,12 @@ class Tables:
         self.by: dict[tuple[int, str], dict[str, None]] = {}
         # The ids by kind, key and each value of their d tags.
         self.tagged: dict[tuple[int, str, str], dict[str, None]] = {}
+        # The ids of the address records naming each Bitcoin address.
+        self.records: dict[str, dict[str, None]] = {}
         # Each refused entry by id, in the order recorded.
         self.refusals: dict[str, Refused] = {}
+        # The address records set aside by key, each with a refused entry.
+        self.asides: dict[str, dict[str, Event]] = {}
 
     def event(self, id: str) -> Event | None:
         return self.held.get(id)
@@ -45,18 +50,32 @@ class Tables:
     def oldest(self, kind: int, key: str) -> Event:
         return keep.ranked(self.of(kind, key))[-1]
 
+    def keys_naming(self, address: str) -> set[str]:
+        return {self.held[id]["pubkey"] for id in self.records.get(address, {})}
+
     def refused(self, id: str) -> bool:
         return id in self.refusals
 
+    def aside(self, key: str) -> list[Event]:
+        return list(self.asides.get(key, {}).values())
+
+    def total(self) -> int:
+        return len(self.held)
+
+    def first_derived(self, follows: Follows) -> Event | None:
+        return next((e for e in self.held.values() if not keep.own(e, follows)), None)
+
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
-        self.refusals.pop(id, None)
+        self.forget(id)
         self.held[id] = event
         if kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind):
             self.places[keep.place(event)] = id
         self.by.setdefault((kind, key), {})[id] = None
         for d in ds(event):
             self.tagged.setdefault((kind, key, d), {})[id] = None
+        if kind == fuzz.ADDRESS_KIND:
+            self.records.setdefault(keep.named(event), {})[id] = None
 
     def take(self, id: str) -> None:
         event = self.held.pop(id, None)
@@ -68,6 +87,8 @@ class Tables:
         drop(self.by, (kind, key), id)
         for d in ds(event):
             drop(self.tagged, (kind, key, d), id)
+        if kind == fuzz.ADDRESS_KIND:
+            drop(self.records, keep.named(event), id)
 
     def pool(self, filter: Filter) -> list[Event] | None:
         """The held events the filter can match, from an index, or None when
@@ -110,7 +131,13 @@ class Tables:
         self.refusals.pop(entry.id, None)
         self.refusals[entry.id] = entry
         while len(self.refusals) > cap:
-            del self.refusals[next(iter(self.refusals))]
+            self.forget(next(iter(self.refusals)))
+
+    def forget(self, id: str) -> None:
+        """Take id out of the refused table and the records set aside."""
+        entry = self.refusals.pop(id, None)
+        if entry is not None:
+            drop(self.asides, entry.place.split(":", 2)[1], id)
 
     def apply(self, change: Change, cap: int) -> None:
         for id in change.remove:
@@ -119,6 +146,9 @@ class Tables:
             self.put(event)
         for entry in change.refuse:
             self.note(entry, cap)
+        for event in change.aside:
+            if event["id"] in self.refusals:
+                self.asides.setdefault(event["pubkey"], {})[event["id"]] = event
 
 
 class MemoryStore:
@@ -132,7 +162,16 @@ class MemoryStore:
         self.lock = threading.Lock()
 
     def follow(self, follows: Follows) -> None:
+        """Follow follows from now on, forgetting the refused sets and
+        address records it follows that the last did not."""
         with self.lock:
+            tables = self.tables
+            if keep.grows(self.follows, follows):
+                opened = [
+                    r.id for r in tables.refusals.values() if keep.opened(r, self.follows, follows)
+                ]
+                for id in opened:
+                    tables.forget(id)
             self.follows = follows
 
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:
@@ -145,11 +184,15 @@ class MemoryStore:
                 tables.apply(change, cap)
                 changes.append(change)
                 kept += [e["id"] for e in change.add]
+                while (evicted := keep.evict(tables, change.add, self.follows, self.caps)).remove:
+                    tables.apply(evicted, cap)
+                    changes.append(evicted)
             return Added(
                 kept=unique(id for id in kept if id in tables.held),
                 dropped=unique(id for c in changes for id in c.dropped),
                 keys=unique(key for c in changes for key in c.keys),
                 coordinates=unique(at for c in changes for at in c.coordinates),
+                full=any(c.full for c in changes),
             )
 
     def refuse(self, refused: Sequence[Refused]) -> None:
@@ -201,7 +244,7 @@ def ds(event: Event) -> tuple[str, ...]:
     return unique(values(event["tags"], "d"))
 
 
-def drop[T](index: dict[T, dict[str, None]], at: T, id: str) -> None:
+def drop[T, V](index: dict[T, dict[str, V]], at: T, id: str) -> None:
     """Take id out of index[at], and drop at once it holds no id."""
     ids = index.get(at, {})
     ids.pop(id, None)

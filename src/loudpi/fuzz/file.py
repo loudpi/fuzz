@@ -1,10 +1,10 @@
 """FileStore, the kept mode's store in one sqlite3 file. It keeps events by
 the same rules as MemoryStore, in tables indexed by id, by place, by kind
-and key, and by kind, key and d, and holds them, the refused table and the
-marks across a restart. Every method holds one lock over the one
-connection, opened with check_same_thread=False, so the kept loop's thread
-writes while a program's threads read. Follows are held in memory: the kept
-mode gives them again at each start."""
+and key, by kind, key and d, and by the Bitcoin address an address record
+names, and holds them, the refused table, the records set aside, the
+marks and the last Follows given across a restart. Every method holds one
+lock over the one connection, opened with check_same_thread=False, so the
+kept loop's thread writes while a program's threads read."""
 
 import json
 import sqlite3
@@ -17,28 +17,35 @@ from . import keep
 from .events import addressable, replaceable
 from .keep import Caps, Change, Event
 from .memory import copied, ds, unique
-from .model.values import RefusedError
+from .model.values import Coordinate, Key, RefusedError
 from .ports import Added, Filter, Follows, Refused
 
 # The layout of the tables, as PRAGMA user_version holds it; 0 in a new file.
-LAYOUT = 1
+LAYOUT = 2
 TABLES = (
     # Each held event, n is the order stored, created its created_at up to
     # TOP, place set for an event of which only the newest version at its
-    # place is held.
+    # place is held, address set for an address record, the Bitcoin
+    # address it names.
     """CREATE TABLE held (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
     kind INTEGER NOT NULL, key TEXT NOT NULL, created INTEGER NOT NULL, place TEXT,
-    event TEXT NOT NULL)""",
+    address TEXT, event TEXT NOT NULL)""",
     "CREATE INDEX held_by ON held (kind, key, created)",
     "CREATE UNIQUE INDEX held_at ON held (place)",
+    "CREATE INDEX held_named ON held (address, key) WHERE address IS NOT NULL",
     # The ids by kind, key and each value of their d tags.
     "CREATE TABLE ds (kind INTEGER, key TEXT, d TEXT, id TEXT, PRIMARY KEY (kind, key, d, id))",
     "CREATE INDEX ds_id ON ds (id)",
     # Each refused entry, n is the order recorded, created_at in decimal
-    # text, as it may pass TOP.
+    # text, as it may pass TOP; key and aside set for an address record set
+    # aside, aside the event.
     """CREATE TABLE refused (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL, place TEXT NOT NULL)""",
+    created_at TEXT NOT NULL, place TEXT NOT NULL, key TEXT, aside TEXT)""",
+    "CREATE INDEX refused_aside ON refused (key) WHERE aside IS NOT NULL",
     "CREATE TABLE marks (relay TEXT, item TEXT, at INTEGER, PRIMARY KEY (relay, item))",
+    # The last Follows given, its keys, addresses and sets as JSON lists, in
+    # one row once one is given.
+    "CREATE TABLE follows (keys TEXT NOT NULL, addresses TEXT NOT NULL, sets TEXT NOT NULL)",
 )
 # A list of values as one parameter.
 LISTED = "(SELECT value FROM json_each(?))"
@@ -52,6 +59,8 @@ class Rows:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
+        # How many events are held, once counted; None after a rollback.
+        self.size: int | None = None
 
     def read(self, sql: str, *given: object) -> list[Event]:
         return [json.loads(text) for (text,) in self.db.execute(sql, given)]
@@ -82,26 +91,55 @@ class Rows:
     def holds(self, id: str) -> bool:
         return self.db.execute("SELECT 1 FROM held WHERE id = ?", (id,)).fetchone() is not None
 
+    def keys_naming(self, address: str) -> set[str]:
+        found = self.db.execute("SELECT DISTINCT key FROM held WHERE address = ?", (address,))
+        return {key for (key,) in found}
+
     def refused(self, id: str) -> bool:
         return self.db.execute("SELECT 1 FROM refused WHERE id = ?", (id,)).fetchone() is not None
+
+    def aside(self, key: str) -> list[Event]:
+        return self.read(
+            "SELECT aside FROM refused WHERE key = ? AND aside IS NOT NULL ORDER BY n", key
+        )
+
+    def total(self) -> int:
+        if self.size is None:
+            (self.size,) = self.db.execute("SELECT count(*) FROM held").fetchone()
+        return self.size
+
+    def first_derived(self, follows: Follows) -> Event | None:
+        found = self.read(
+            f"SELECT event FROM held WHERE key NOT IN {LISTED}"
+            f" AND (place IS NULL OR place NOT IN {LISTED}) ORDER BY n LIMIT 1",
+            json.dumps(sorted(follows.keys)),
+            json.dumps(sorted(follows.sets)),
+        )
+        return next(iter(found), None)
 
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
         self.db.execute("DELETE FROM refused WHERE id = ?", (id,))
         single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
+        address = keep.named(event) if kind == fuzz.ADDRESS_KIND else None
         self.db.execute(
-            "INSERT INTO held (id, kind, key, created, place, event) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO held (id, kind, key, created, place, address, event)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 *(id, kind, key, min(event["created_at"], TOP)),
-                *(keep.place(event) if single else None, json.dumps(event)),
+                *(keep.place(event) if single else None, address, json.dumps(event)),
             ),
         )
+        if self.size is not None:
+            self.size += 1
         self.db.executemany(
             "INSERT INTO ds VALUES (?, ?, ?, ?)", [(kind, key, d, id) for d in ds(event)]
         )
 
     def take(self, id: str) -> None:
-        self.db.execute("DELETE FROM held WHERE id = ?", (id,))
+        gone = self.db.execute("DELETE FROM held WHERE id = ?", (id,)).rowcount
+        if self.size is not None:
+            self.size -= gone
         self.db.execute("DELETE FROM ds WHERE id = ?", (id,))
 
     def pool(self, filter: Filter) -> list[Event] | None:
@@ -172,6 +210,11 @@ class Rows:
             self.put(event)
         for entry in change.refuse:
             self.note(entry, cap)
+        for event in change.aside:
+            self.db.execute(
+                "UPDATE refused SET key = ?, aside = ? WHERE id = ?",
+                (event["pubkey"], json.dumps(event), event["id"]),
+            )
 
 
 class FileStore:
@@ -208,6 +251,12 @@ class FileStore:
                 for sql in TABLES:
                     self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
+            for keys, addresses, sets in self.db.execute("SELECT * FROM follows"):
+                self.follows = Follows(
+                    frozenset(map(Key, json.loads(keys))),
+                    frozenset(json.loads(addresses)),
+                    frozenset(map(Coordinate, json.loads(sets))),
+                )
 
     def open(self) -> sqlite3.Connection:
         """The connection, for a caller holding the lock."""
@@ -216,7 +265,27 @@ class FileStore:
         return self.db
 
     def follow(self, follows: Follows) -> None:
+        """Follow follows from now on, forgetting the refused sets and
+        address records it follows that the last did not."""
         with self.lock:
+            if follows == self.follows:
+                return
+            with self.open():
+                if keep.grows(self.follows, follows):
+                    entries = self.db.execute("SELECT id, created_at, place FROM refused")
+                    refused = [Refused(id, int(at), place) for id, at, place in entries]
+                    opened = [r.id for r in refused if keep.opened(r, self.follows, follows)]
+                    self.db.executemany(
+                        "DELETE FROM refused WHERE id = ?", [(id,) for id in opened]
+                    )
+                self.db.execute("DELETE FROM follows")
+                self.db.execute(
+                    "INSERT INTO follows VALUES (?, ?, ?)",
+                    [
+                        json.dumps(sorted(found))
+                        for found in (follows.keys, follows.addresses, follows.sets)
+                    ],
+                )
             self.follows = follows
 
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:
@@ -224,16 +293,24 @@ class FileStore:
         changes: list[Change] = []
         with self.lock, self.open():
             rows, cap = self.rows, self.caps.refused
-            for given in events:
-                change = keep.decide(rows, copied(given), self.follows, self.caps)
-                rows.apply(change, cap)
-                changes.append(change)
-                kept += [e["id"] for e in change.add]
+            try:
+                for given in events:
+                    change = keep.decide(rows, copied(given), self.follows, self.caps)
+                    rows.apply(change, cap)
+                    changes.append(change)
+                    kept += [e["id"] for e in change.add]
+                    while (evicted := keep.evict(rows, change.add, self.follows, self.caps)).remove:
+                        rows.apply(evicted, cap)
+                        changes.append(evicted)
+            except BaseException:
+                rows.size = None
+                raise
             return Added(
                 kept=unique(id for id in kept if rows.holds(id)),
                 dropped=unique(id for c in changes for id in c.dropped),
                 keys=unique(key for c in changes for key in c.keys),
                 coordinates=unique(at for c in changes for at in c.coordinates),
+                full=any(c.full for c in changes),
             )
 
     def refuse(self, refused: Sequence[Refused]) -> None:

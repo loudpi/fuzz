@@ -600,6 +600,7 @@ class Lags(unittest.TestCase):
                 ),
                 ChainLag(TIP, 0.0, ()),
                 ((p.key, PUB),),
+                False,
                 0.0,
                 0,
             ),
@@ -622,6 +623,33 @@ class Lags(unittest.TestCase):
         rig.settle()
         self.assertEqual(rig.kept.lag().capped, ())
 
+    def test_derived_keys_go_first_then_the_store_is_full_of_the_program_s_own(self) -> None:
+        p, a = Party(), Party()
+        events = [p.record(), p.publication(1, at=1), a.record()]
+        rig = Rig(events, publishers=[p.key], caps=Caps(events=3))
+        rig.chain.histories[p.address] = (paying(1, a.address),)
+        rig.settle()
+        everything = [Filter(kinds=())]
+        self.assertEqual(
+            {e["id"] for e in rig.kept.store.events(everything)}, {e["id"] for e in events}
+        )
+        rig.relays.events.append(p.publication(2, at=2))
+        rig.settle()
+        kept = {e["id"] for e in rig.kept.store.events(everything)}
+        self.assertNotIn(a.record()["id"], kept)
+        self.assertEqual(len(kept), 3)
+        self.assertFalse(rig.kept.lag().full)
+        rig.relays.events.append(p.publication(3, at=3))
+        rig.settle()
+        found = rig.kept.lag()
+        self.assertTrue(found.full)
+        self.assertIn((p.key, PUB), found.capped)
+        reading, _ = rig.read(publishers=[p.key])
+        self.assertIn(p.key, reading.missed.keys)
+        rig.kept.unfollow(publishers=[p.key])
+        rig.settle()
+        self.assertFalse(rig.kept.lag().full)
+
     def test_a_relay_followed_with_no_status_yet_is_behind_without_bound(self) -> None:
         p = Party()
         rig = Rig([], publishers=[p.key])
@@ -639,7 +667,7 @@ class Lags(unittest.TestCase):
         rig.loop.auto = True
         with rig.kept:
             pass
-        self.assertEqual(rig.kept.lag(), Lag((), ChainLag(None, 0.0, ()), (), 0.0, 0))
+        self.assertEqual(rig.kept.lag(), Lag((), ChainLag(None, 0.0, ()), (), False, 0.0, 0))
 
 
 if __name__ == "__main__":

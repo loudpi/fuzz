@@ -199,7 +199,12 @@ every read and send is live.
 
 The store is `fuzz.MemoryStore`, lost at exit, or `fuzz.FileStore(path)`,
 one `sqlite3` file held across a restart. Both keep the newest version per
-coordinate and every kind 5, up to the counts per key in `fuzz.Caps`.
+coordinate and every kind 5, up to the counts per key in `fuzz.Caps`. Of
+the address records naming a followed Bitcoin address, those of at most
+`Caps.keys` keys not followed are kept; a further key's record comes back
+once that key names a second address. Past `Caps.events` events in all,
+the events of keys the program does not name go first, those stored
+longest ago first.
 
 `kept.lag()` returns a `fuzz.Lag` without waiting on the network:
 
@@ -213,6 +218,9 @@ coordinate and every kind 5, up to the counts per key in `fuzz.Caps`.
 - `outbox_not_caught_up`: how many outbox relays are not caught up.
 - `capped`: each key and kind a store cap dropped events of that a filter
   followed may match.
+- `full`: True once the store held `Caps.events` events, each of a key or
+  set followed, and dropped an arriving one, until fewer keys or sets are
+  followed.
 - `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the
   time the next tip read was due, and while reads come on time up to a
   second plus the time of an update, since the kept mode checks once a
