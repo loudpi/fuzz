@@ -1,4 +1,4 @@
-# The checks the README's Setup runs, on every push and pull request.
+# The checks the README runs, on every push and pull request.
 name: ci
 
 on:

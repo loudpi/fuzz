@@ -1,0 +1,82 @@
+# The Client
+
+`fuzz.Client` reads a chain server only once its first block is that of the
+Bitcoin network named, and mainnet only with `live=True`; a broadcast to
+mainnet is refused without it, by the client and by `fuzz.Esplora` itself.
+It trusts its one chain server for transactions, spent outputs, the tip and
+the best chain, and checks only its genesis. It sends to its write relays
+and the relays a call names, never to a relay an event names. A read
+through `Relays.query` takes at most a cap of events per filter and relay.
+A `Filter` refuses an id that is not 64 lowercase hex characters, a `since`
+or `until` below zero, and a `limit` below one.
+It answers a `RelayAnswer`: its events, the write relays asked for each
+outbox key, and one `RelayReport` per relay tried. A report says whether the
+relay sent EOSE, whether it hit the cap, its error, and the ids of the events
+it sent. A relay that sent CLOSED, with any reason, or no EOSE in time, or
+that hit the cap, is missed, in the answer and in `Reading.missed`. A store
+that keeps events can fill the same report. Each call is
+sync and keeps nothing once it returns. The library logs to a
+`logging.NullHandler` until the program adds a handler of its own.
+
+A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
+the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
+full page holds a confirmed transaction of a kept `History`. Each
+`ChainTx` carries its block, and that block's height and time as the
+server gives them, so a program shows a payment's time without reading
+the header. `header` reads a block's 80 byte header; `fuzz.Esplora`
+refuses one that does not hash to the block.
+`ports.kept_up` brings the kept history up to date with the head, and
+marks it not complete when it may lack a transaction. A reorg that reaches
+the height of the oldest transaction the head read shows only when the
+history is read whole again.
+
+Every relay, Blossom server and bunker relay passes the host guard first:
+a public host, or a loopback one with `loopback=True`. The guard is the
+library's own check before nostr-sdk is given a URL, not a slot a program
+fills (`admit=`): nostr-sdk calls a Python admit policy from its own
+threads, which have no event loop, and a guard a program may leave out
+would not hold for every connection. nostr-sdk resolves a name again
+itself, so an answer can change between the check and the connect.
+
+The library signs only through what the caller passes in per call: a
+`fuzz.Signer` for Nostr events (`fuzz.NsecSigner`, with `from_ncryptsec`, or
+`fuzz.BunkerSigner` for a NIP-46 bunker) and a `fuzz.Wallet` for Bitcoin
+(`fuzz.WifWallet`). It keeps no key: each adapter's repr shows the public
+key alone, and pickling one is refused. `fuzz.key`, `fuzz.coordinate`,
+`fuzz.bitcoin_address` and the other parsers refuse what they cannot read,
+and never echo a secret key.
+
+`fuzz.nip19` writes and reads the text NIP-19 shows a key or an event as:
+`npub()` and `from_npub()` for a key, `note()` and `from_note()` for an
+event id, and `nprofile()`, `nevent()` and `naddr()`, with `from_nprofile()`,
+`from_nevent()` and `from_naddr()`, for an `Nprofile`, an `Nevent` and an
+`Naddr`, which add the relays where each is more likely found. A text that is
+not the form asked, or longer than `nip19.LONGEST`, the 1023 characters
+nostr-sdk reads and writes, raises `fuzz.RefusedError`, and so does a value
+whose text would be longer. It reads no nsec: the library holds no key.
+
+A Fuzz client sits the test vectors through `loudpi.fuzz.test_vectors`: `load()`
+reads a `test-vectors.json`, and `grade()` asks the client each question a test vector holds
+and returns each answer that differs. A client may lack a method only for the
+questions Definitions And Test Vectors, Conformance And Test Vectors lets it
+skip, which `skips()` names. From the
+root of a clone:
+
+```python
+from pathlib import Path
+from loudpi.fuzz import test_vectors
+from loudpi.fuzz.model.client import Client
+
+for vector in test_vectors.load(Path("tests/test-vectors/test-vectors.json")).vectors:
+    print(
+        vector.id,
+        test_vectors.grade(vector, Client),
+        test_vectors.skips(vector, Client(vector.situation)),
+    )
+```
+
+`Client`, the model sitting the test vectors, answers every reading question,
+checks the bytes offered for a file's hash, and drafts the events a key is
+asked to sign and the payments it is asked to make through
+`loudpi.fuzz.drafts`. It passes all 126 of the text's test vectors, as the
+README's table says.
