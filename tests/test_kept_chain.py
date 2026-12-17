@@ -293,7 +293,6 @@ class Polls(unittest.TestCase):
         old = rig.chain.tip(1.0)
         rig.server.down = True
         rig.poll([a])
-        self.assertEqual(rig.chain.tip(1.0), old)
         self.assertEqual(ids(rig.chain.history(a, old, 1.0)), [(txid(1), block(10))])
         rig.server.down = False
         rig.server.at = block(11, "tip")
@@ -314,6 +313,135 @@ class Polls(unittest.TestCase):
         self.assertFalse(rig.chain.history(a, rig.chain.tip(1.0), 1.0).complete)
         self.assertIn(("head", (a, True)), rig.poll([a]))
         self.assertTrue(rig.chain.history(a, rig.chain.tip(1.0), 1.0).complete)
+
+    def test_after_a_failed_tip_read_the_tip_is_read_live_until_one_succeeds(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        rig.update([a])
+        read = rig.chain.read
+        rig.server.down = True
+        rig.poll([a])
+        self.assertEqual(rig.chain.read, read)
+        self.assertFalse(rig.chain.due())
+        rig.server.calls.clear()
+        with self.assertRaises(FuzzError):
+            rig.chain.tip(1.0)
+        self.assertEqual(rig.server.calls, [("tip", None)])
+        rig.server.down = False
+        rig.poll([a])
+        self.assertEqual(rig.chain.read, rig.clock.now)
+        rig.server.calls.clear()
+        rig.chain.tip(1.0)
+        self.assertEqual(rig.server.calls, [])
+
+    def test_a_failed_tip_read_is_tried_again_at_the_next_poll(self) -> None:
+        rig = Rig()
+        rig.server.down = True
+        self.assertEqual(rig.update([address(1)]), [("tip", None)])
+        self.assertEqual(rig.update([address(1)]), [])
+        self.assertEqual(rig.poll([address(1)]), [("tip", None)])
+
+    def test_a_head_out_of_time_keeps_the_history_and_reads_from_it_at_the_next_poll(
+        self,
+    ) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(2), tx(1, 10))
+        rig.update([a])
+        rig.server.at = block(11, "tip")
+        with mock.patch.object(rig.server, "head", return_value=Head((), (), False, False)):
+            rig.poll([a])
+        kept = rig.chain.kept_history(a)
+        assert kept is not None
+        self.assertEqual(ids(kept), [(txid(2), None), (txid(1), block(10))])
+        self.assertTrue(kept.complete)
+        rig.server.calls.clear()
+        rig.chain.history(a, block(11, "tip"), 1.0)
+        self.assertEqual(rig.server.calls, [("history", a)])
+        self.assertEqual(rig.update([a]), [])
+        self.assertIn(("head", (a, False)), rig.poll([a]))
+        self.assertEqual(ids(rig.chain.history(a, block(11, "tip"), 1.0))[0], (txid(2), None))
+
+    def test_a_failed_head_at_a_new_tip_is_tried_again_at_the_next_poll(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        rig.update([a])
+        rig.server.at = block(11, "tip")
+        with mock.patch.object(rig.server, "head", side_effect=FuzzError("down")):
+            rig.poll([a])
+        self.assertEqual(rig.update([a]), [])
+        self.assertIn(("head", (a, False)), rig.poll([a]))
+
+    def test_each_poll_reads_the_addresses_in_turn(self) -> None:
+        rig = Rig()
+        a, b, c = address(1), address(2), address(3)
+        for n, found in enumerate((a, b, c)):
+            rig.server.place(found, tx(n, 10))
+        rig.update([a, b, c])
+        firsts = set()
+        for _ in range(3):
+            heads = [asked for name, asked in rig.poll([a, b, c]) if name == "head"]
+            firsts.add(heads[0])
+        self.assertEqual(firsts, {(a, False), (b, False), (c, False)})
+
+    def test_a_failed_daily_read_keeps_what_it_read(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10), tx(2, 9))
+        rig.update([a], [txid(2)])
+        rig.clock.now += DAY
+        down = FuzzError("down")
+        with (
+            mock.patch.object(rig.server, "head", side_effect=down),
+            mock.patch.object(rig.server, "transaction", side_effect=down),
+            mock.patch.object(rig.server, "in_best_chain", side_effect=down),
+        ):
+            rig.update([a], [txid(2)])
+        kept = rig.chain.kept_history(a)
+        assert kept is not None
+        self.assertEqual(ids(kept), [(txid(1), block(10)), (txid(2), block(9))])
+        self.assertEqual(rig.chain.kept_transaction(txid(2)), tx(2, 9))
+        rig.server.calls.clear()
+        self.assertTrue(rig.chain.in_best_chain(block(10), 1.0))
+        self.assertEqual(rig.server.calls, [])
+        calls = rig.poll([a], [txid(2)])
+        self.assertIn(("head", (a, True)), calls)
+        self.assertIn(("transaction", txid(2)), calls)
+
+    def test_a_whole_read_out_of_time_at_the_daily_read_keeps_the_history(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        rig.update([a])
+        rig.clock.now += DAY
+        with mock.patch.object(rig.server, "head", return_value=Head((), (), True, False)):
+            rig.update([a])
+        kept = rig.chain.kept_history(a)
+        assert kept is not None
+        self.assertEqual(ids(kept), [(txid(1), block(10))])
+        self.assertTrue(kept.complete)
+        self.assertIn(("head", (a, True)), rig.poll([a]))
+
+    def test_a_history_off_the_best_chain_whose_whole_read_fails_is_dropped(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, *(tx(n, n) for n in range(8, 0, -1)))
+        rig.update([a])
+        rig.server.best.discard(block(4))
+        rig.server.at = block(9, "tip")
+        whole = FuzzError("down")
+
+        def head(found: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+            if kept is None:
+                raise whole
+            return Server.head(rig.server, found, kept, timeout)
+
+        with mock.patch.object(rig.server, "head", side_effect=head):
+            rig.poll([a])
+        self.assertIsNone(rig.chain.kept_history(a))
+        self.assertIn(("head", (a, True)), rig.poll([a]))
 
 
 class Transactions(unittest.TestCase):
@@ -360,6 +488,44 @@ class Transactions(unittest.TestCase):
         self.assertEqual(
             [name for name, _ in rig.server.calls], ["history", "transaction", "in_best_chain"]
         )
+
+    def test_a_transaction_in_a_block_off_the_best_chain_is_read_again_at_once(self) -> None:
+        rig = Rig()
+        rig.server.txs[txid(1)] = tx(1, 10)
+        rig.server.best.add(block(10))
+        rig.update([], [txid(1)])
+        rig.server.best.discard(block(10))
+        moved = tx(1, 10, "again")
+        rig.server.txs[txid(1)] = moved
+        rig.server.best.add(block(10, "again"))
+        rig.server.at = block(11, "tip")
+        calls = rig.poll([], [txid(1)])
+        self.assertIn(("in_best_chain", block(10)), calls)
+        self.assertIn(("transaction", txid(1)), calls)
+        rig.server.calls.clear()
+        self.assertEqual(rig.chain.transaction(txid(1), 1.0), moved)
+        self.assertTrue(rig.chain.in_best_chain(block(10, "again"), 1.0))
+        self.assertEqual(rig.server.calls, [])
+
+    def test_a_failed_read_again_of_a_mempool_transaction_keeps_it(self) -> None:
+        rig = Rig()
+        rig.server.txs[txid(1)] = tx(1)
+        rig.update([], [txid(1)])
+        rig.server.at = block(5, "tip")
+        with mock.patch.object(rig.server, "transaction", side_effect=FuzzError("down")):
+            rig.poll([], [txid(1)])
+        self.assertEqual(rig.chain.kept_transaction(txid(1)), tx(1))
+        self.assertEqual(rig.update([], [txid(1)]), [])
+        self.assertIn(("transaction", txid(1)), rig.poll([], [txid(1)]))
+
+    def test_a_mempool_transaction_the_server_no_longer_gives_is_dropped(self) -> None:
+        rig = Rig()
+        rig.server.txs[txid(1)] = tx(1)
+        rig.update([], [txid(1)])
+        del rig.server.txs[txid(1)]
+        rig.server.at = block(5, "tip")
+        rig.poll([], [txid(1)])
+        self.assertIsNone(rig.chain.kept_transaction(txid(1)))
 
 
 if __name__ == "__main__":

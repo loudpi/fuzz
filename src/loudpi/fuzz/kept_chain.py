@@ -4,25 +4,33 @@ what it read, so a read of kept.client asks the chain server nothing for
 them.
 
 - Every chain_every seconds an update reads the tip, then the head of each
-  followed address, and brings the address's history up with kept_up. An
-  address newly followed, or whose history is not complete, is read whole
-  at once. A history that still holds a block off the best chain after
-  kept_up is read whole too, since kept_up cannot see a reorg below its
-  floor.
+  followed address, and brings the address's history up with kept_up. The
+  addresses are read in turn, each poll starting one further on. An
+  address newly followed is read whole at once; a history not complete is
+  read whole at the next poll. A history that still holds a block off the
+  best chain after kept_up is read whole too, since kept_up cannot see a
+  reorg below its floor; if that read fails, the history is dropped.
 - Each followed txid is read once and kept. One in the mempool is read
-  again at each new tip; one the server did not give, or whose read
-  failed, once the tip is read again; one in a block off the best chain at
-  once.
+  again at each new tip; one in a block off the best chain is dropped and
+  read again at once; one the server did not give, or whose read failed,
+  once the tip is read again.
 - in_best_chain is kept for each block of what it keeps, for one tip. At a
   new tip the blocks of the newest HEIGHTS heights it keeps, and every
   block of no height, are asked again; a reorg HEIGHTS blocks deep or less
   changes no block below those. The rest stand until the daily read.
-- Once a DAY every history is read whole, every txid read again and every
-  block asked again.
+- Once a DAY, at a tip read, every history is read whole, every txid read
+  again and every block asked again.
 - An update's reads are answered from once all are done, so a read sees
-  one tip and what was read at it. A tip read that fails leaves all as it
-  was; a head read that fails leaves the history at the tip it was read
-  at, so a read at the new tip asks the server.
+  one tip and what was read at it. A head or transaction read that fails,
+  or a head that runs out of time on a complete history, keeps what was
+  read before and is tried again at the next tip read; a history kept so
+  stays at the tip it was read at, so a read at the new tip asks the
+  server. An in_best_chain ask that fails keeps what was asked before and
+  is asked again at the next update. A transaction the server no longer
+  gives is dropped.
+- After a tip read that failed, tip asks the server until one succeeds,
+  so a read while the server is down reports it missed. polled is the
+  time of the last tip read, read of the last one that succeeded.
 - genesis is read once. tip, history at the kept tip, in_best_chain of a
   kept block and transaction of a kept txid answer from what it keeps;
   anything else, head and broadcast go to the chain server. Once closed,
@@ -72,7 +80,7 @@ def _off(history: History, off: set[BlockHash]) -> bool:
 
 
 class KeptChain:
-    """kept.chain, on the chain server server; every is the seconds between
+    """kept.chain over server, the chain server; every is the seconds between
     tip reads, clock the monotonic clock. update runs on one thread at a
     time; every other method may be called from any thread."""
 
@@ -87,17 +95,25 @@ class KeptChain:
         self.every = every
         self.clock = clock
         self.lock = threading.Lock()
-        self.kept = _Kept()
+        self.held = _Kept()
         self.closed = False
         self.first: BlockHash | None = None
-        self.polled = float("-inf")
+        self.polled = self.read = float("-inf")
         self.day = clock()
-        # The txids not given since the tip was last read.
+        self.turn = 0
+        # What failed or was not given since the tip was last read.
         self.misses: set[Txid] = set()
+        self.failed: set[BitcoinAddress] = set()
+        # What is kept but to be read again until a read succeeds.
+        self.whole: set[BitcoinAddress] = set()
+        self.again: set[Txid] = set()
+        self.asks: set[BlockHash] = set()
 
     def due(self) -> bool:
         """Whether chain_every seconds passed since the last tip read."""
-        return self.clock() - self.polled >= self.every
+        with self.lock:
+            polled = self.polled
+        return self.clock() - polled >= self.every
 
     def update(
         self, addresses: Iterable[BitcoinAddress], txids: Iterable[Txid], until: float
@@ -108,47 +124,57 @@ class KeptChain:
         with self.lock:
             if self.closed:
                 return
-            was = self.kept
+            was = self.held
         followed, wanted = list(dict.fromkeys(addresses)), list(dict.fromkeys(txids))
         histories = {a: was.histories[a] for a in followed if a in was.histories}
         transactions = {t: was.transactions[t] for t in wanted if t in was.transactions}
         best = dict(was.best)
+        self.whole &= set(followed)
+        self.again &= set(wanted)
         tip, now = was.tip, self.clock()
-        polled = tip is None or now - self.polled >= self.every
+        polled = now - self.polled >= self.every
         if polled:
-            self.polled = now
             try:
                 tip = self.server.tip(left(until))
             except FuzzError, OSError:
+                with self.lock:
+                    self.polled = now
                 return
+            with self.lock:
+                self.polled = self.read = now
             self.misses.clear()
+            self.failed.clear()
+            self.turn += 1
         if tip is None:
             return
-        if now - self.day >= DAY:
+        blocks = _blocks((h for _, h in histories.values()), transactions.values())
+        if polled and now - self.day >= DAY:
             self.day = now
-            histories, transactions, best = {}, {}, {}
+            self.whole.update(followed)
+            self.again.update(wanted)
+            self.asks.update(blocks)
         if tip != was.tip and was.tip is not None:
-            blocks = _blocks((h for _, h in histories.values()), transactions.values())
             heights = sorted({h for h in blocks.values() if h is not None}, reverse=True)
             newest = set(heights[:HEIGHTS])
-            for block, height in blocks.items():
-                if height is None or height in newest:
-                    best.pop(block, None)
-            self._ask(blocks, best, until)
-            transactions = {t: tx for t, tx in transactions.items() if tx.block is not None}
+            self.asks.update(b for b, h in blocks.items() if h is None or h in newest)
+            self.again.update(t for t, tx in transactions.items() if tx.block is None)
+        self._ask(blocks, best, until)
         off = {block for block, on in best.items() if not on}
-        for address in followed:
+        turn = self.turn % len(followed) if followed else 0
+        for address in (*followed[turn:], *followed[:turn]):
             self._history(address, tip, polled, histories, off, until)
         transactions = {t: tx for t, tx in transactions.items() if tx.block not in off}
         for txid in wanted:
-            if txid not in transactions and txid not in self.misses:
-                self._transaction(txid, transactions, until)
+            if txid in self.misses or (txid in transactions and txid not in self.again):
+                continue
+            self._transaction(txid, transactions, until)
         blocks = _blocks((h for _, h in histories.values()), transactions.values())
         best = {block: on for block, on in best.items() if block in blocks}
+        self.asks &= blocks.keys()
         self._ask(blocks, best, until)
         with self.lock:
             if not self.closed:
-                self.kept = _Kept(tip, histories, transactions, best)
+                self.held = _Kept(tip, histories, transactions, best)
 
     def _history(
         self,
@@ -159,67 +185,85 @@ class KeptChain:
         off: set[BlockHash],
         until: float,
     ) -> None:
-        """Bring address's history up to tip: from a head when it is kept,
-        whole when it is not, and whole again when it still holds a block
-        off the best chain."""
+        """Bring address's history up to tip: from a head when it is kept
+        complete, whole when it is not or is due a whole read, and whole
+        again when it still holds a block off the best chain. A history kept
+        stays when the read fails, or when its head runs out of time."""
         old = histories.get(address)
-        if old is not None and old[0] == tip and not polled:
+        if address in self.failed or (old is not None and not polled):
             return
-        base = None if old is None or not old[1].complete else old[1]
-        found = self._head(address, base, until)
+        kept = None if old is None or not old[1].complete else old[1]
+        base = None if address in self.whole else kept
+        found = self._head(address, base, kept is not None, until)
         if found is not None and base is not None and _off(found, off):
-            found = self._head(address, None, until)
+            found = self._head(address, None, True, until)
             if found is None:
                 histories.pop(address, None)
-        if found is not None:
+        if found is None:
+            self.failed.add(address)
+        else:
             histories[address] = (tip, found)
+            self.whole.discard(address)
 
-    def _head(self, address: BitcoinAddress, base: History | None, until: float) -> History | None:
-        """base brought up by a head read, or None when the read failed."""
+    def _head(
+        self, address: BitcoinAddress, base: History | None, keep: bool, until: float
+    ) -> History | None:
+        """base brought up by a head read, or the whole history when base is
+        None; None when the read failed, or when keep and it ran out of
+        time."""
         try:
             head: Head = self.server.head(address, base, left(until))
         except FuzzError, OSError:
             return None
+        if keep and not head.complete:
+            return None
         return kept_up(_EMPTY if base is None else base, head)
 
     def _transaction(self, txid: Txid, transactions: dict[Txid, ChainTx], until: float) -> None:
+        """Read txid: kept when given, dropped when the server gives none,
+        and kept as it was when the read fails."""
         try:
             found = self.server.transaction(txid, left(until))
         except FuzzError, OSError:
-            found = None
+            self.misses.add(txid)
+            return
+        self.again.discard(txid)
         if found is None:
             self.misses.add(txid)
+            transactions.pop(txid, None)
         else:
             transactions[txid] = found
 
     def _ask(
         self, blocks: Mapping[BlockHash, int | None], best: dict[BlockHash, bool], until: float
     ) -> None:
-        """Ask in_best_chain of each block not in best; a failed ask is
-        asked again at the next update."""
+        """Ask in_best_chain of each block not in best or to be asked again;
+        a failed ask keeps what was asked before and is asked again at the
+        next update."""
         for block in blocks:
-            if block not in best:
+            if block not in best or block in self.asks:
                 try:
                     best[block] = self.server.in_best_chain(block, left(until))
                 except FuzzError, OSError:
                     continue
+                self.asks.discard(block)
 
     def close(self) -> None:
         """Keep nothing more; every call but genesis goes to the server."""
         with self.lock:
             self.closed = True
-            self.kept = _Kept()
+            self.held = _Kept()
 
     def kept_history(self, address: BitcoinAddress) -> History | None:
         """The history kept of address, at whichever tip it was read."""
         with self.lock:
-            found = self.kept.histories.get(address)
+            found = self.held.histories.get(address)
         return None if found is None else found[1]
 
     def kept_transaction(self, txid: Txid) -> ChainTx | None:
         """The transaction kept of txid."""
         with self.lock:
-            return self.kept.transactions.get(txid)
+            return self.held.transactions.get(txid)
 
     def genesis(self, timeout: float) -> BlockHash:
         with self.lock:
@@ -232,17 +276,17 @@ class KeptChain:
 
     def tip(self, timeout: float) -> BlockHash:
         with self.lock:
-            tip = self.kept.tip
+            tip = self.held.tip if self.read >= self.polled else None
         return self.server.tip(timeout) if tip is None else tip
 
     def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
         with self.lock:
-            found = self.kept.best.get(block)
+            found = self.held.best.get(block)
         return self.server.in_best_chain(block, timeout) if found is None else found
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
         with self.lock:
-            found = self.kept.histories.get(address)
+            found = self.held.histories.get(address)
         if found is not None and found[0] == tip:
             return found[1]
         return self.server.history(address, tip, timeout)
