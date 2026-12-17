@@ -35,8 +35,12 @@ them.
   kept block and transaction of a kept txid answer from what it keeps;
   anything else, head and broadcast go to the chain server. Once closed,
   every call but genesis goes to the chain server.
+- lag gives the kept tip, the seconds past the time the next tip read was
+  due, and each followed address whose history is not kept, not complete
+  or not at the kept tip.
 """
 
+import math
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -64,6 +68,22 @@ class _Kept:
     histories: Mapping[BitcoinAddress, tuple[BlockHash, History]] = field(default_factory=dict)
     transactions: Mapping[Txid, ChainTx] = field(default_factory=dict)
     best: Mapping[BlockHash, bool] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ChainLag:
+    """How far kept.chain is behind: tip, the tip it keeps, None before the
+    first tip read; behind, the seconds past the time the next tip read was
+    due, inf before the first, and while reads come on time up to a second
+    plus the time of an update, since the kept mode checks once a second
+    whether one is due; and addresses, each followed address whose history
+    is not kept, not complete or not at that tip. A read of a history not
+    kept or not at that tip asks the chain server; a read of one kept at
+    that tip in part gets it with complete False."""
+
+    tip: BlockHash | None
+    behind: float
+    addresses: tuple[BitcoinAddress, ...]
 
 
 def _blocks(histories: Iterable[History], txs: Iterable[ChainTx]) -> dict[BlockHash, int | None]:
@@ -96,6 +116,7 @@ class KeptChain:
         self.clock = clock
         self.lock = threading.Lock()
         self.held = _Kept()
+        self.followed: tuple[BitcoinAddress, ...] = ()
         self.closed = False
         self.first: BlockHash | None = None
         self.polled = self.read = float("-inf")
@@ -121,11 +142,11 @@ class KeptChain:
         """Bring what is kept up for the addresses and txids followed, the
         rest dropped, reading the tip when due; until is the monotonic time
         the reads end by."""
+        followed, wanted = list(dict.fromkeys(addresses)), list(dict.fromkeys(txids))
         with self.lock:
             if self.closed:
                 return
-            was = self.held
-        followed, wanted = list(dict.fromkeys(addresses)), list(dict.fromkeys(txids))
+            was, self.followed = self.held, tuple(followed)
         histories = {a: was.histories[a] for a in followed if a in was.histories}
         transactions = {t: was.transactions[t] for t in wanted if t in was.transactions}
         best = dict(was.best)
@@ -253,6 +274,21 @@ class KeptChain:
         with self.lock:
             self.closed = True
             self.held = _Kept()
+
+    def lag(self) -> ChainLag:
+        """How far it is behind; once closed, nothing, since every read
+        asks the chain server."""
+        with self.lock:
+            if self.closed:
+                return ChainLag(None, 0.0, ())
+            held, read, followed = self.held, self.read, self.followed
+        behind = max(0.0, self.clock() - read - self.every) if read > -math.inf else math.inf
+        stale = []
+        for address in followed:
+            found = held.histories.get(address)
+            if found is None or found[0] != held.tip or not found[1].complete:
+                stale.append(address)
+        return ChainLag(held.tip, behind, tuple(stale))
 
     def kept_history(self, address: BitcoinAddress) -> History | None:
         """The history kept of address, at whichever tip it was read."""

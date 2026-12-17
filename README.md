@@ -153,6 +153,89 @@ asked to sign and the payments it is asked to make through
 `loudpi.fuzz.drafts`. It passes all 126 of the text's test vectors, as the
 table above says.
 
+## Kept Mode
+
+`fuzz.Kept` keeps what a read of the keys and sets a program names would
+read, and answers that program's reads from what it keeps. It runs beside a
+`fuzz.Client`, which stays as it is, on threads of its own, and holds no
+Signer and no Wallet. The program names every key it follows. With the
+client and the key above:
+
+```python
+kept = fuzz.Kept(
+    client,
+    publishers=[signer.key],
+    store=fuzz.MemoryStore(),  # the default; or fuzz.FileStore(path)
+    chain_every=30.0,  # seconds between reads of the chain's tip
+)
+kept.start(timeout=30.0)  # returns once the read relays are caught up, or at the timeout
+reading = kept.client.read(publishers=[signer.key])
+lag = kept.lag()
+if lag.read_relays_behind > 120.0 or lag.chain.behind > 120.0:
+    reading = client.read(publishers=[signer.key])  # read live
+kept.follow(patrons=[signer.key])  # and unfollow()
+kept.stop()  # or: with fuzz.Kept(...) as kept:
+```
+
+On each read relay it follows the filters `Client.read` asks of those keys
+and sets. Among them are the Bitcoin addresses the followed histories and
+proven transactions pay, at most `Caps.paid` per key, and the keys whose
+address records name them, at most `Caps.paid_keys` per address. On
+each followed key's write relays (NIP-65, at most 20) it follows that key's
+own events. Live REQs hold the filters; after each connect a relay is caught
+up by negentropy (NIP-77) where it answers it, else by REQ since the time it
+was last caught up less 10 minutes. `kept.chain` reads the tip and the head
+of each followed Bitcoin address every `chain_every` seconds.
+
+`kept.client` is a `fuzz.Client` with `kept.relays` and `kept.chain` in its
+slots. The values followed are answered from the store, the rest are read
+live. A relay not caught up is in `Reading.missed.relays`, and a key or
+coordinate whose events a store cap dropped is in `Missed.keys` or
+`Missed.coordinates`. `kept.client.send` and `publish` send live, and keep
+an event a relay accepted when a filter followed matches it. Every method
+is sync; `start` and `stop` refuse a thread with a running asyncio loop,
+so call them from such a thread through `asyncio.to_thread`. Once stopped,
+every read and send is live.
+
+The store is `fuzz.MemoryStore`, lost at exit, or `fuzz.FileStore(path)`,
+one `sqlite3` file held across a restart. Both keep the newest version per
+coordinate and every kind 5, up to the counts per key in `fuzz.Caps`.
+
+`kept.lag()` returns a `fuzz.Lag` without waiting on the network:
+
+- `relays`: a `fuzz.RelayLag` for each relay followed. It says whether the
+  relay is connected, a read relay and caught up, and whether its last
+  catch-up used NIP-77. `behind` is the seconds since it was last caught
+  up, 0.0 while it is and inf when it never was. `unfollowed` counts its
+  items over its REQ budget, read live. `unsure` names each item and second
+  whose events paging could not read whole.
+- `read_relays_behind`: the largest `behind` of the read relays.
+- `outbox_not_caught_up`: how many outbox relays are not caught up.
+- `capped`: each key and kind a store cap dropped events of that a filter
+  followed may match.
+- `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the
+  time the next tip read was due, and while reads come on time up to a
+  second plus the time of an update, since the kept mode checks once a
+  second whether one is due; and
+  `addresses`, each followed address whose history is not kept, not
+  complete or not at the kept tip. A read of a history not kept or not at
+  that tip asks the chain server; a read of one kept at that tip in part
+  gets it with `complete` False.
+
+A store does not drop an event because a kind 5 names it: the View
+applies deletions as the Fuzz text reads them. A relay that applies NIP-09,
+as nak does, drops what a kind 5 names. So once the kept mode holds an
+event, a kept read and a live read can differ. After a publisher withdraws
+a publication by its coordinate, or deletes one by its id, the kept read
+still holds it, withdrawn in the first case, so `is_publication` is True
+and the key stays a publisher. The live read from a relay that dropped it
+does not hold it, so `is_publication` is False, and `is_publisher` is False
+for a key with no other publication. An address record a kind 5 names
+stays in the kept read too, so `bitcoin_address_of` can differ. A kept mode
+started after the deletion never holds the event, and answers as the live
+read. A program that reads live when the kept mode lags can see these
+answers change.
+
 ## Structure
 
 - `src/loudpi/fuzz/`: the pure core, and the adapters beside it.
@@ -173,10 +256,11 @@ table above says.
   restart. `kept.py` holds `fuzz.Kept`, the kept mode beside a
   `fuzz.Client`: it follows on relays what a read of the keys and sets a
   program names asks, keeps it in a `Store`, and answers `kept.client`'s
-  reads from it, the values it does not follow read live. `kept_chain.py`
-  holds `kept.chain`, which keeps the tip, the followed histories, the
-  proven transactions and which of their blocks are on the best chain,
-  and passes every other chain call to the chain server. `network.py`
+  reads from it, the values it does not follow read live. It also holds
+  the lag report, `Lag` and `RelayLag`. `kept_chain.py` holds `kept.chain`,
+  which keeps the tip, the followed histories, the proven transactions and
+  which of their blocks are on the best chain, and passes every other chain
+  call to the chain server. It also holds `ChainLag`. `network.py`
   holds each network's first block and the forms of a relay URL and an
   Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,
