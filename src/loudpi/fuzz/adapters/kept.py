@@ -33,9 +33,10 @@ each relay and keeps the store current with them.
   once every MARKS seconds.
 - Every event is checked as it comes: it must match a filter asked, its id
   and signature must hold, then Fuzz must read it (model.events.held), a
-  relay list (NIP-65) apart. One that Fuzz does not read goes to the store's
-  refused table; one whose id or signature does not hold is dropped and not
-  recorded, so it cannot keep the event with the id it claims away.
+  relay list (NIP-65) and an event extra says the program names apart. One
+  that Fuzz does not read goes to the store's refused table; one whose id
+  or signature does not hold is dropped and not recorded, so it cannot
+  keep the event with the id it claims away.
 
 uniffi_set_event_loop is never called, and nostr-sdk is given no Python
 object it would call: no database, no admit policy, no monitor. A relay's
@@ -195,12 +196,23 @@ def sdk(filter: Filter | dict[str, object]) -> SdkFilter:
 
 class Loop:
     """The kept loop on relays, writing to store; events are read on chain's
-    network; loopback admits relays on loopback hosts past the guard."""
+    network; loopback admits relays on loopback hosts past the guard; extra
+    says whether a filter the program names matches an event, which the
+    store then takes whether Fuzz reads it or not. It is called on the
+    loop's thread."""
 
-    def __init__(self, store: Store, chain: BitcoinNetwork, *, loopback: bool = False) -> None:
+    def __init__(
+        self,
+        store: Store,
+        chain: BitcoinNetwork,
+        *,
+        loopback: bool = False,
+        extra: Callable[[JsonObject], bool] | None = None,
+    ) -> None:
         self.store = store
         self.chain = chain
         self.loopback = loopback
+        self.extra = extra
         self.watches: dict[str, Watch] = {}
         self.subs: dict[str, tuple[Watch, Sub]] = {}
         self.answers: dict[str, Answer] = {}
@@ -385,7 +397,11 @@ class Loop:
         for raw in raws:
             if problem(raw) is not None or not any(keep.matches(f, raw) for f in filters):
                 continue
-            if raw["kind"] == keep.RELAY_LIST or held(raw, self.chain) is not None:
+            if (
+                raw["kind"] == keep.RELAY_LIST
+                or (self.extra is not None and self.extra(raw))
+                or held(raw, self.chain) is not None
+            ):
                 good.append(raw)
             else:
                 refused.append(keep.entry(raw))

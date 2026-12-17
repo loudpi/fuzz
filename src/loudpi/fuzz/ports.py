@@ -260,11 +260,14 @@ class Follows:
     """What the kept mode follows, as a store reads it for its caps: the
     program's own keys, every other key being derived; the Bitcoin
     addresses followed, as the strings that name them, bech32 in lower case;
-    and the set coordinates followed, their items among them."""
+    the set coordinates followed, their items among them; and the filters
+    the program names beside the Fuzz kinds, whose events a store keeps as
+    the program's own."""
 
     keys: frozenset[Key] = frozenset()
     addresses: frozenset[str] = frozenset()
     sets: frozenset[Coordinate] = frozenset()
+    extra: frozenset[Filter] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,7 +299,8 @@ class Added:
 
 class Store(Protocol):
     """The events the kept mode holds, under its caps: add takes events
-    whose id and signature already hold and that Fuzz reads, or relay lists;
+    whose id and signature already hold and that Fuzz reads, relay lists, or
+    events a filter of Follows.extra matches;
     events and items answer filters from what it holds, items with the
     refused ids too, for negentropy; marks hold, per relay and followed
     item, the local time it was last caught up. Every method may be called

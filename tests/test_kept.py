@@ -8,6 +8,7 @@ import json
 import sqlite3
 import unittest
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import cast
 from unittest import mock
 
@@ -31,7 +32,7 @@ from loudpi.fuzz.adapters import kept
 from loudpi.fuzz.events.nip01 import JsonObject
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key
-from loudpi.fuzz.ports import Added, Filter, Refused
+from loudpi.fuzz.ports import Added, Filter, Follows, Refused
 
 URL = "ws://127.0.0.1:1"
 P = Key("a" * 64)
@@ -285,6 +286,20 @@ class Seen(unittest.TestCase):
         self.assertEqual([found.caught_up for found in loop.status()], [False])
         loop.stop()
         self.assertEqual(loop.status(), ())
+
+
+class Take(unittest.TestCase):
+    def test_an_event_fuzz_does_not_read_is_kept_when_an_extra_filter_matches_it(self) -> None:
+        keys = Keys.generate()
+        found = [EventBuilder(Kind(n), "{}").finalize(keys) for n in (0, 1)]
+        profile, note = (cast(JsonObject, json.loads(e.as_json())) for e in found)
+        named = Filter(kinds=(0,), authors=(Key(keys.public_key().to_hex()),))
+        store = MemoryStore()
+        store.follow(Follows(extra=frozenset({named})))
+        loop = kept.Loop(store, "regtest", extra=partial(keep.matches, named))
+        loop.take([profile, note], [Filter(kinds=(0, 1))])
+        self.assertEqual([e["id"] for e in store.events([Filter(kinds=())])], [profile["id"]])
+        self.assertEqual(store.items([Filter(kinds=(1,))]), ((note["id"], note["created_at"]),))
 
 
 class Start(unittest.TestCase):

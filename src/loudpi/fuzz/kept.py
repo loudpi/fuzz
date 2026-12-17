@@ -11,6 +11,13 @@ change. It holds no Signer and no Wallet.
   the publications and kind 5s of those records' keys. It follows the
   relay lists (NIP-65) of step 2's keys on the read relays, and each key's
   step 2 items on its first MAX_OUTBOX write relays.
+- Beside them it follows the filters the program names, the library
+  choosing no kind of its own: kinds, those kinds of each key of step 2,
+  and filters, each naming its kinds and authors and reading by no id,
+  time or limit. They come after the Fuzz filters on each read relay, so a
+  REQ budget leaves them out first, and the items of a key of step 2 go to
+  its write relays with its step 2 items. Their events are kept whether
+  Fuzz reads them or not, as the program's own (keep, Caps.extra).
 - Step 5 is capped: Caps.paid addresses per publisher or patron, those its
   newest transactions pay, mempool first, and Caps.paid_keys keys per
   address, those whose records are oldest. The rest are not followed, and
@@ -26,18 +33,22 @@ change. It holds no Signer and no Wallet.
   (adapters.kept) follows the relays.
 - kept.relays answers each filter asked of the read relays from the store
   for its values followed on every relay asked, within each one's REQ
-  budget, and live through the client's Relays for the rest. When one is
-  answered from the store, each relay asked that is not caught up is
-  missed, and so is each write relay of an outbox key asked that is not
-  caught up or has one of the key's items over its REQ budget, and every
-  relay asked when the store held the filter's limit or the cap. A write
-  relay follows only its key's own step 2 items, where a live read asks it
-  every filter. The keys and coordinates a store cap dropped events of
+  budget, and live through the client's Relays for the rest. A value is
+  followed when its kinds are followed for its author with the same tags,
+  or with no tags at all. When one is answered from the store, each relay
+  asked that is not caught up is missed, and so is each write relay of an
+  outbox key asked that is not caught up or has one of the key's items
+  over its REQ budget, and every relay asked when the store held the
+  filter's limit or the cap. A write relay follows only its key's own step
+  2 items and the items of the filters named of that key alone, where a
+  live read asks it every filter. The keys and coordinates a store cap dropped events of
   that a filter answered from the store covers are named in the answer,
   at most _DROPPED coordinates for each key and kind, the key and kind
   past that.
 - kept.relays sends live, and an event a relay accepted goes into the
-  store at once when a filter followed on the read relays matches it.
+  store at once when a filter followed on the read relays matches it, and
+  Fuzz reads it, it is a relay list or a filter the program names matches
+  it.
 - Once stopped, it follows nothing: kept.relays reads and sends live and
   stores nothing.
 - kept.client is a fuzz.Client of the client's settings with kept.relays
@@ -105,6 +116,8 @@ _WAIT = 10.0
 _DROPPED = 100
 # The kinds that change what is followed.
 _SHAPING = frozenset((fuzz.ADDRESS_KIND, fuzz.PATRON_PROOF_KIND, SET))
+# The largest Nostr kind.
+_KIND = 65535
 
 
 class _Recorded:
@@ -112,7 +125,7 @@ class _Recorded:
     and kind, and each coordinate, its caps dropped events of: at most
     _DROPPED coordinates of a key and kind, then the key and kind. It notes
     full from an add that found the store full, until a follow() names
-    fewer keys or sets than the last."""
+    fewer keys, sets or extra filters than the last."""
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -151,9 +164,16 @@ class _Recorded:
         finds the store full under follows stays noted."""
         with self.lock:
             before, self.follows = self.follows, follows
-            if before.keys - follows.keys or before.sets - follows.sets:
+            fewer = before.keys - follows.keys, before.sets - follows.sets
+            if any(fewer) or before.extra - follows.extra:
                 self.full = False
         self.store.follow(follows)
+
+    def extra(self, event: Mapping[str, object]) -> bool:
+        """A filter the program names, as the last follow() gave them, matches the event."""
+        with self.lock:
+            follows = self.follows
+        return keep.extra(dict(event), follows)
 
     def refuse(self, refused: Sequence[Refused]) -> None:
         self.store.refuse(refused)
@@ -198,7 +218,7 @@ class Lag:
     """How far the kept mode is behind: each relay followed, the chain,
     each key and kind a store cap dropped events of that a filter followed
     may match, whether the store dropped an event as it held only the events
-    of the keys and sets the program names, the largest behind of the read
+    of the keys, sets and filters the program names, the largest behind of the read
     relays, and how many outbox relays are not caught up."""
 
     relays: tuple[RelayLag, ...]
@@ -283,6 +303,39 @@ def _named(
     return [key(t) for t in publishers], [key(t) for t in patrons], [coordinate(t) for t in sets]
 
 
+def _kinds(given: Iterable[int]) -> list[int]:
+    """The kinds given; RefusedError for one string, or a kind that is not a
+    whole number from 0 to 65535."""
+    if isinstance(given, str):
+        raise RefusedError("kinds is a list, not one string")
+    found = list(given)
+    for kind in found:
+        if type(kind) is not int or not 0 <= kind <= _KIND:
+            raise RefusedError(f"a kind is a whole number from 0 to {_KIND}, not {kind!r}")
+    return found
+
+
+def _filters(given: Iterable[Filter]) -> list[Filter]:
+    """The filters given, each author checked; RefusedError for one Filter,
+    or one that names no kind or no author, or reads by id, time or limit,
+    or a tag by a name of more than one letter or with no value."""
+    if isinstance(given, Filter):
+        raise RefusedError("filters is a list, not one Filter")
+    found = []
+    for filter in given:
+        _kinds(filter.kinds)
+        if not filter.kinds or not filter.authors:
+            raise RefusedError("a filter followed names its kinds and its authors")
+        times = (filter.since, filter.until, filter.limit)
+        if filter.ids or any(number is not None for number in times):
+            raise RefusedError("a filter followed reads by no id, since, until or limit")
+        for letter, wanted in filter.tags:
+            if len(letter) != 1 or not letter.isalpha() or not wanted:
+                raise RefusedError(f"a filter followed names one letter and a value for {letter!r}")
+        found.append(replace(filter, authors=tuple(key(k) for k in filter.authors)))
+    return found
+
+
 def _store_text(address: BitcoinAddress, chain: BitcoinNetwork) -> str:
     """An address as ports.Follows names it, bech32 in lower case."""
     found = address_text(address, chain)
@@ -291,9 +344,10 @@ def _store_text(address: BitcoinAddress, chain: BitcoinNetwork) -> str:
 
 class Kept:
     """The kept mode of client, following the publishers, patrons and sets
-    named. store, a MemoryStore under caps by default, keeps what it
-    follows under its own caps; caps bound step 5. chain_every is the
-    seconds between reads of the chain's tip."""
+    named, and beside them kinds of each of their keys and of each set's
+    key, and filters. store, a MemoryStore under caps by default, keeps
+    what it follows under its own caps; caps bound step 5. chain_every is
+    the seconds between reads of the chain's tip."""
 
     def __init__(
         self,
@@ -302,6 +356,8 @@ class Kept:
         publishers: Iterable[str] = (),
         patrons: Iterable[str] = (),
         sets: Iterable[str] = (),
+        kinds: Iterable[int] = (),
+        filters: Iterable[Filter] = (),
         store: Store | None = None,
         caps: Caps | None = None,
         chain_every: float = 30.0,
@@ -314,14 +370,16 @@ class Kept:
         self.publishers: dict[Key, None] = {}
         self.patrons: dict[Key, None] = {}
         self.sets: dict[Coordinate, None] = {}
+        self.kinds: dict[int, None] = {}
+        self.filters: dict[Filter, None] = {}
         self.dirty = True
-        self.follow(publishers=publishers, patrons=patrons, sets=sets)
+        self.follow(publishers=publishers, patrons=patrons, sets=sets, kinds=kinds, filters=filters)
         self.read_relays = tuple(relay_url(url) or url for url in client.read_relays)
         self.followed = _followed({}, {}, {})
         self.seen = -1
         # Each stored event checked, by id.
         self.checked: dict[str, SignedEvent | None] = {}
-        self.loop = Loop(self.store, client.chain, loopback=client.loopback)
+        self.loop = Loop(self.store, client.chain, loopback=client.loopback, extra=self.store.extra)
         self.thread: threading.Thread | None = None
         self.stopping = threading.Event()
         self.started = self.stopped = False
@@ -346,13 +404,19 @@ class Kept:
         publishers: Iterable[str] = (),
         patrons: Iterable[str] = (),
         sets: Iterable[str] = (),
+        kinds: Iterable[int] = (),
+        filters: Iterable[Filter] = (),
     ) -> None:
-        """Follow more keys and sets, from the next update on."""
+        """Follow more keys, sets, kinds of each key and filters, from the
+        next update on."""
         found = _named(publishers, patrons, sets)
+        extra = _kinds(kinds), _filters(filters)
         with self.lock:
             self.publishers.update(dict.fromkeys(found[0]))
             self.patrons.update(dict.fromkeys(found[1]))
             self.sets.update(dict.fromkeys(found[2]))
+            self.kinds.update(dict.fromkeys(extra[0]))
+            self.filters.update(dict.fromkeys(extra[1]))
             self.dirty = True
 
     def unfollow(
@@ -361,9 +425,13 @@ class Kept:
         publishers: Iterable[str] = (),
         patrons: Iterable[str] = (),
         sets: Iterable[str] = (),
+        kinds: Iterable[int] = (),
+        filters: Iterable[Filter] = (),
     ) -> None:
-        """Stop following keys and sets, from the next update on."""
+        """Stop following keys, sets, kinds of each key and filters, from
+        the next update on."""
         found = _named(publishers, patrons, sets)
+        extra = _kinds(kinds), _filters(filters)
         with self.lock:
             for k in found[0]:
                 self.publishers.pop(k, None)
@@ -371,6 +439,10 @@ class Kept:
                 self.patrons.pop(k, None)
             for at in found[2]:
                 self.sets.pop(at, None)
+            for kind in extra[0]:
+                self.kinds.pop(kind, None)
+            for filter in extra[1]:
+                self.filters.pop(filter, None)
             self.dirty = True
 
     def start(self, timeout: float = 30.0) -> None:
@@ -486,7 +558,8 @@ class Kept:
                     return False
                 self.dirty, self.seen = False, adds
                 asked = list(self.publishers), list(self.patrons), list(self.sets)
-            found, follows = self._wanted(*asked, until)
+                extra = list(self.kinds), list(self.filters)
+            found, follows = self._wanted(*asked, *extra, until)
             self.store.follow(follows)
             with self.lock:
                 if self.stopped:
@@ -500,13 +573,21 @@ class Kept:
             return found != before
 
     def _wanted(
-        self, publishers: list[Key], patrons: list[Key], sets: list[Coordinate], until: float
+        self,
+        publishers: list[Key],
+        patrons: list[Key],
+        sets: list[Coordinate],
+        kinds: list[int],
+        filters: list[Filter],
+        until: float,
     ) -> tuple[_Followed, Follows]:
         """What to follow on each relay, and the store's Follows."""
         chain = self.base.chain
         checked: dict[str, SignedEvent | None] = {}
         two = step_two(publishers, patrons, sets)
         keys = owners(publishers, patrons, sets)
+        extra = [Filter(kinds=tuple(kinds), authors=tuple(keys))] if kinds and keys else []
+        extra += filters
         lists = [Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(keys))] if keys else []
         seen = self._signed(two, checked)
         named = {
@@ -534,21 +615,21 @@ class Kept:
         derived = self._paid_keys(five, checked)
         self.checked = checked
         if derived:
-            kinds = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
-            five.append(Filter(kinds=kinds, authors=tuple(sorted(derived))))
-        read = [*two, *lists, *three, *item_filters(items), *five]
+            published = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
+            five.append(Filter(kinds=published, authors=tuple(sorted(derived))))
+        read = [*two, *lists, *three, *item_filters(items), *five, *extra]
         on: dict[str, list[Filter]] = {url: read for url in self.read_relays if read}
         write = _outbox.outboxes(cast(Iterable[dict[str, object]], self.store.events(lists)))
         outboxes = {k: write[k][:MAX_OUTBOX] for k in keys if k in write}
         own: dict[Key, frozenset[str]] = {}
         for k, urls in outboxes.items():
-            mine = [item for item in _reqs.items(two) if item.authors == (k,)]
+            mine = [item for item in _reqs.items([*two, *extra]) if item.authors == (k,)]
             own[k] = frozenset(_reqs.name(item) for item in mine)
             for url in urls:
                 if url not in self.read_relays:
                     on.setdefault(url, []).extend(mine)
         addresses = frozenset(_store_text(a, chain) for a in (*named, *paid))
-        follows = Follows(frozenset(keys), addresses, frozenset([*sets, *items]))
+        follows = Follows(frozenset(keys), addresses, frozenset([*sets, *items]), frozenset(extra))
         return _followed(on, outboxes, own), follows
 
     def _held(
@@ -624,12 +705,14 @@ class Kept:
         return {k for keys in each.values() for k in keys}
 
     def _sent(self, event: Mapping[str, object]) -> None:
-        """Store an event a relay accepted, when it holds, Fuzz reads it or
-        it is a relay list, and a filter followed on the read relays matches it."""
+        """Store an event a relay accepted, when it holds, Fuzz reads it, it
+        is a relay list or a filter the program names matches it, and a
+        filter followed on the read relays matches it."""
         raw = dict(event)
         if problem(raw) is not None:
             return
-        if raw.get("kind") != keep.RELAY_LIST and held(raw, self.base.chain) is None:
+        named = raw.get("kind") == keep.RELAY_LIST or self.store.extra(raw)
+        if not named and held(raw, self.base.chain) is None:
             return
         with self.lock:
             filters = [f for url in self.read_relays for f in self.followed.filters.get(url, ())]
@@ -704,7 +787,10 @@ class KeptRelays:
 
         def held(item: Filter) -> bool:
             need = _units(item)
-            return bool(need and asked and not named) and all(need <= on for on in have)
+            bare = _units(replace(item, tags=())) if item.authors and item.tags else need
+            return bool(need and asked and not named) and all(
+                need <= on or bare <= on for on in have
+            )
 
         stored: list[Filter] = []
         rest: list[Filter] = []

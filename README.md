@@ -188,6 +188,38 @@ up by negentropy (NIP-77) where it answers it, else by REQ since the time it
 was last caught up less 10 minutes. `kept.chain` reads the tip and the head
 of each followed Bitcoin address every `chain_every` seconds.
 
+Beside the Fuzz kinds, the kept mode follows the kinds and filters the
+program names, and no others; the library chooses none. `kinds` are kinds
+of each key the program names and of each followed set's key. `filters`
+are `fuzz.Filter`s of any keys, each naming its kinds and its authors, and
+tag values if it likes, but no ids, `since`, `until` or `limit`. A web
+client that shows profiles, file server lists and lists of the keys it
+follows, and keeps its own curation sets and mute list:
+
+```python
+kept = fuzz.Kept(
+    client,
+    publishers=[signer.key],
+    kinds=[0, 10063, 30003],  # these kinds of each key named
+    filters=[fuzz.Filter(kinds=(30003, 10000), authors=(signer.key,))],  # its own sets, mutes
+)
+kept.start(timeout=30.0)
+profiles = fuzz.Filter(kinds=(0,), authors=(signer.key,))
+answer = kept.relays.query([profiles], client.read_relays, outbox=[], timeout=10.0)
+kept.unfollow(kinds=[10063])  # and follow(kinds=..., filters=...)
+```
+
+They follow on the read relays after the Fuzz filters, so a relay's REQ
+budget leaves them out first, and where a filter's author is a key named,
+on that key's write relays too. Their events are kept whether Fuzz reads
+them or not, and `kept.relays.query` answers a filter from the store when
+its kinds are followed for each author asked, with the same tags or with
+none. They are caught up, capped and reported as the rest: the answer's
+`missed` names each relay asked that is not caught up, its `keys` and
+`coordinates` what a cap dropped, and `kept.lag()` says the same. The store
+applies no kind 5 to them: a filter that names kind 5 keeps its authors'
+deletions too, for the program to apply.
+
 `kept.client` is a `fuzz.Client` with `kept.relays` and `kept.chain` in its
 slots. The values followed are answered from the store, the rest are read
 live. A relay not caught up is in `Reading.missed.relays`, and a key or
@@ -205,12 +237,17 @@ the address records naming a followed Bitcoin address, those of at most
 `Caps.keys` keys the program does not name are kept; a further key's
 record comes back once that key names a second address. A key whose
 records name two addresses or more is kept past `Caps.keys`, so only
-`Caps.events` bounds how many such keys are held. Past `Caps.events`
+`Caps.events` bounds how many such keys are held. Of the kinds and filters
+the program names, a kind Fuzz reads is kept by its own rule, and any other
+kind, and sets not followed, up to `Caps.extra` events or coordinates per
+key and kind, the newest staying. Past `Caps.events`
 events in all, the events of keys the program does not name go first,
 those stored longest ago first, except events at a set the program
-follows. Their address records naming a followed address go last, and a
-kind 5 goes only after the events it names. An event this cap dropped is
-read again once the program names its key.
+follows or that a filter it names matches. Their address records naming
+a followed address go last, and a kind 5 goes only after the events it
+names. An event this cap dropped is read again once the program names its
+key or a filter matching it. A `FileStore` file of 0.3.0 opens, and is
+brought to the layout that holds the filters named.
 
 `kept.lag()` returns a `fuzz.Lag` without waiting on the network:
 
@@ -225,8 +262,9 @@ read again once the program names its key.
 - `capped`: each key and kind a store cap dropped events of that a filter
   followed may match.
 - `full`: True once the store held `Caps.events` events, each of a key the
-  program names or at a set it follows, and dropped an arriving one, until
-  the program names fewer keys or sets. The events dropped are then read
+  program names, at a set it follows or matched by a filter it names, and
+  dropped an arriving one, until the program names fewer keys, sets or
+  filters. The events dropped are then read
   again.
 - `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the
   time the next tip read was due, and while reads come on time up to a

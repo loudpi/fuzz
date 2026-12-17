@@ -10,7 +10,7 @@ import hashlib
 import math
 import time
 import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields
 from typing import ClassVar
 from unittest import mock
@@ -66,6 +66,7 @@ from .test_signers import wif
 READ, WRITE, OUT = "ws://read.example", "ws://write.example", "ws://out.example"
 ADDR, PUB, PROOF = fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, fuzz.PATRON_PROOF_KIND
 DELETION, RELAY_LIST = 5, 10002
+PROFILE, MUTES, FILES, SET = 0, 10000, 10063, 30003
 TIP = BlockHash("11" * 32)
 
 type Raw = dict[str, object]
@@ -200,8 +201,16 @@ class Loop:
 
     made: ClassVar[list[Loop]] = []
 
-    def __init__(self, store: Store, chain: str, *, loopback: bool = False) -> None:
+    def __init__(
+        self,
+        store: Store,
+        chain: str,
+        *,
+        loopback: bool = False,
+        extra: Callable[[Mapping[str, object]], bool] | None = None,
+    ) -> None:
         self.store = store
+        self.extra = extra
         self.on: dict[str, tuple[Filter, ...]] = {}
         self.up: set[str] = set()
         self.left: dict[str, frozenset[str]] = {}
@@ -258,6 +267,8 @@ class Rig:
         publishers: Sequence[str] = (),
         patrons: Sequence[str] = (),
         sets: Sequence[str] = (),
+        kinds: Sequence[int] = (),
+        filters: Sequence[Filter] = (),
     ) -> None:
         self.chain = Chain()
         self.relays = Served(events)
@@ -274,6 +285,8 @@ class Rig:
                 publishers=publishers,
                 patrons=patrons,
                 sets=sets,
+                kinds=kinds,
+                filters=filters,
                 store=MemoryStore(caps),
                 caps=caps,
             )
@@ -524,6 +537,128 @@ class Follows(unittest.TestCase):
         rig.kept._update()
         self.assertEqual(rig.chain.asked, [unknown, new.transaction.txid, old.transaction.txid])
         self.assertIn(Filter(kinds=(ADDR,), tags=(("i", (text(b.address),)),)), rig.loop.on[READ])
+
+
+class Extra(unittest.TestCase):
+    """The filters a program names beside the Fuzz kinds."""
+
+    def test_kinds_of_each_followed_key_are_followed_and_read_from_the_store(self) -> None:
+        p, s, other = Party(), Party(), Party()
+        mine = coordinate_of(SET, s.key, "mine")
+        profile, files = p.sign(Draft(PROFILE, (), "{}")), p.sign(Draft(FILES, (), ""))
+        books = p.sign(Draft(SET, (("d", "books"),), ""))
+        events = [profile, files, books, s.sign(Draft(SET, (("d", "mine"),), ""))]
+        events += [s.sign(Draft(PROFILE, (), "{}")), other.sign(Draft(PROFILE, (), "{}"))]
+        rig = Rig(events, publishers=[p.key], sets=[mine], kinds=[PROFILE, FILES, SET])
+        rig.settle()
+        named = Filter(kinds=(PROFILE, FILES, SET), authors=(p.key, s.key))
+        self.assertEqual(rig.loop.on[READ][-1], named)
+        asked = [
+            Filter(kinds=(PROFILE, FILES), authors=(p.key, s.key)),
+            Filter(kinds=(SET,), authors=(p.key,), tags=(("d", ("books",)),)),
+        ]
+        found = rig.kept.relays.query(asked, [READ], outbox=[], timeout=5.0)
+        self.assertEqual(rig.relays.asked, [])
+        self.assertEqual(found.missed, ())
+        self.assertEqual(
+            {e["id"] for e in found.events}, {e["id"] for e in events[:3] + events[4:5]}
+        )
+        theirs = Filter(kinds=(PROFILE,), authors=(other.key,))
+        found = rig.kept.relays.query([theirs], [READ], outbox=[], timeout=5.0)
+        self.assertEqual(rig.relays.asked, [(theirs,)])
+        self.assertEqual(len(found.events), 1)
+
+    def test_filters_of_other_keys_are_followed_until_unfollowed(self) -> None:
+        p, c = Party(), Party()
+        curation = Filter(kinds=(SET, MUTES), authors=(c.key,))
+        events = [c.sign(Draft(SET, (("d", "picks"),), "")), c.sign(Draft(MUTES, (), ""))]
+        rig = Rig([*events, c.publication(1)], publishers=[p.key], filters=[curation])
+        rig.settle()
+        self.assertIn(curation, rig.loop.on[READ])
+        found = rig.kept.relays.query([curation], [READ], outbox=[], timeout=5.0)
+        self.assertEqual((rig.relays.asked, found.missed), ([], ()))
+        self.assertEqual({e["id"] for e in found.events}, {e["id"] for e in events})
+        reading, asked = rig.read(publishers=[p.key])
+        self.assertEqual((reading.view.publications, asked), ((), []))
+        rig.kept.unfollow(filters=[curation])
+        rig.settle()
+        self.assertNotIn(curation, rig.loop.on[READ])
+        rig.kept.relays.query([curation], [READ], outbox=[], timeout=5.0)
+        self.assertEqual(rig.relays.asked, [(curation,)])
+
+    def test_follow_adds_kinds_and_filters_and_unfollow_takes_them_out(self) -> None:
+        p, c = Party(), Party()
+        rig = Rig([], publishers=[p.key])
+        rig.settle()
+        mutes = Filter(kinds=(MUTES,), authors=(c.key,))
+        rig.kept.follow(kinds=[PROFILE], filters=[mutes])
+        rig.settle()
+        self.assertIn(Filter(kinds=(PROFILE,), authors=(p.key,)), rig.loop.on[READ])
+        self.assertIn(mutes, rig.loop.on[READ])
+        rig.kept.unfollow(kinds=[PROFILE], filters=[mutes])
+        rig.settle()
+        self.assertEqual(rig.loop.on[READ][-1], Filter(kinds=(RELAY_LIST,), authors=(p.key,)))
+
+    def test_kinds_alone_follow_nothing_until_a_key_is_named(self) -> None:
+        rig = Rig([], kinds=[PROFILE])
+        rig.settle()
+        self.assertEqual(rig.loop.on, {})
+
+    def test_a_filter_that_names_no_kind_or_no_key_or_reads_by_id_or_time_is_refused(
+        self,
+    ) -> None:
+        k = Party().key
+        rig = Rig([])
+        for bad in (
+            Filter(kinds=(), authors=(k,)),
+            Filter(kinds=(PROFILE,)),
+            Filter(kinds=(PROFILE,), authors=(Key("not a key"),)),
+            Filter(kinds=(PROFILE,), authors=(k,), ids=("a" * 64,)),
+            Filter(kinds=(PROFILE,), authors=(k,), since=1),
+            Filter(kinds=(PROFILE,), authors=(k,), until=1),
+            Filter(kinds=(PROFILE,), authors=(k,), limit=1),
+            Filter(kinds=(70000,), authors=(k,)),
+        ):
+            with self.subTest(bad), self.assertRaises(RefusedError):
+                rig.kept.follow(filters=[bad])
+        for kinds in ([-1], [65536], [True], "0"):
+            with self.subTest(kinds), self.assertRaises(RefusedError):
+                rig.kept.follow(kinds=kinds)  # type: ignore[arg-type]
+        with self.assertRaises(RefusedError):
+            rig.kept.follow(filters=Filter(kinds=(PROFILE,), authors=(k,)))  # type: ignore[arg-type]
+
+    def test_an_extra_event_a_relay_accepted_is_kept(self) -> None:
+        p = Party()
+        rig = Rig([], publishers=[p.key], kinds=[PROFILE])
+        rig.settle()
+        profile = p.sign(Draft(PROFILE, (), "{}"))
+        rig.kept.relays.send(profile, [WRITE], timeout=5.0)
+        named = Filter(kinds=(PROFILE,), authors=(p.key,))
+        self.assertEqual([e["id"] for e in rig.kept.store.events([named])], [profile["id"]])
+
+    def test_a_key_s_write_relays_follow_its_extra_items(self) -> None:
+        p, c = Party(), Party()
+        lists = p.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
+        mutes = Filter(kinds=(MUTES,), authors=(c.key,))
+        rig = Rig([lists], publishers=[p.key], kinds=[PROFILE], filters=[mutes])
+        rig.settle()
+        own = Filter(kinds=(ADDR, PUB, DELETION), authors=(p.key,))
+        self.assertEqual(rig.loop.on[OUT], (own, Filter(kinds=(PROFILE,), authors=(p.key,))))
+        rig.loop.up.discard(OUT)
+        profile = Filter(kinds=(PROFILE,), authors=(p.key,))
+        found = rig.kept.relays.query([profile], [READ], outbox=[p.key], timeout=5.0)
+        self.assertEqual((found.missed, rig.relays.asked), ((OUT,), []))
+
+    def test_an_extra_coordinate_a_cap_dropped_is_named_in_the_answer_and_the_lag(self) -> None:
+        p = Party()
+        lists = [p.sign(Draft(SET, (("d", d),), ""), at) for d, at in (("a", 1), ("b", 2))]
+        rig = Rig(lists, publishers=[p.key], kinds=[SET], caps=Caps(extra=1))
+        rig.settle()
+        asked = Filter(kinds=(SET,), authors=(p.key,))
+        found = rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        self.assertEqual([e["id"] for e in found.events], [lists[1]["id"]])
+        self.assertEqual(found.coordinates, (coordinate_of(SET, p.key, "a"),))
+        self.assertEqual(rig.kept.lag().capped, ((p.key, SET),))
 
 
 class Runs(unittest.TestCase):

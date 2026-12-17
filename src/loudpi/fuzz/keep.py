@@ -20,8 +20,13 @@ and Bitcoin address. Every other event Fuzz reads stays up to its cap:
 - kind 5: Caps.deletions per key. Past it the oldest naming no event or
   coordinate the store holds goes, and when each names one, the arriving
   one goes;
-- sets: the followed coordinates only;
+- sets: the followed coordinates, and those a filter of Follows.extra
+  matches;
 - relay lists (NIP-65): the newest per key;
+- the events a filter of Follows.extra matches, the filters the program
+  names beside the Fuzz kinds: of a kind above, by its rule; of any other
+  kind, and sets not followed, Caps.extra per key and kind, the newest
+  staying, a followed set counting for none. They are own();
 - the whole store: Caps.events. Past it a derived event goes, one not
   own(): the one stored longest ago, an address record naming a followed
   address only once no other is left, and a kind 5 naming a held event
@@ -74,6 +79,7 @@ class Caps:
     deletions: int = 2000
     paid: int = 500
     paid_keys: int = 2
+    extra: int = 2000
     events: int = 200_000
     refused: int = 20_000
 
@@ -171,9 +177,15 @@ def newer(one: Event, other: Event) -> bool:
     return (one["created_at"], other["id"]) > (other["created_at"], one["id"])
 
 
+def extra(event: Event, follows: Follows) -> bool:
+    """A filter the program names beside the Fuzz kinds matches the event."""
+    return any(matches(filter, event) for filter in follows.extra)
+
+
 def own(event: Event, follows: Follows) -> bool:
-    """The event is of the program's own keys or of a set it follows."""
-    return event["pubkey"] in follows.keys or place(event) in follows.sets
+    """The event is of the program's own keys, of a set it follows, or
+    one a filter it names matches."""
+    return event["pubkey"] in follows.keys or place(event) in follows.sets or extra(event, follows)
 
 
 def spared(event: Event, follows: Follows) -> bool:
@@ -184,12 +196,21 @@ def spared(event: Event, follows: Follows) -> bool:
 def regained(refused: Refused, follows: Follows) -> bool:
     """The refused event is own() under follows, as its place says."""
     _, key, _ = refused.place.split(":", 2)
-    return key in follows.keys or refused.place in follows.sets
+    return (
+        key in follows.keys
+        or refused.place in follows.sets
+        or any(covers(filter, refused) for filter in follows.extra)
+    )
 
 
 def opened(refused: Refused, before: Follows, after: Follows) -> bool:
     """after follows the place of a refused set or address record that
-    before did not, so the event is read again."""
+    before did not, or a filter after names may match the refused event
+    where none of before's may, so the event is read again."""
+    if any(covers(f, refused) for f in after.extra - before.extra) and not any(
+        covers(f, refused) for f in before.extra
+    ):
+        return True
     kind, key, rest = refused.place.split(":", 2)
     if int(kind) == SET:
         return refused.place in after.sets - before.sets
@@ -202,7 +223,10 @@ def opened(refused: Refused, before: Follows, after: Follows) -> bool:
 def grows(before: Follows, after: Follows) -> bool:
     """after follows a key, address or set before did not."""
     return bool(
-        after.keys - before.keys or after.addresses - before.addresses or after.sets - before.sets
+        after.keys - before.keys
+        or after.addresses - before.addresses
+        or after.sets - before.sets
+        or after.extra - before.extra
     )
 
 
@@ -245,7 +269,8 @@ def decide(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
     kind = event["kind"]
     if held.event(event["id"]) is not None or held.refused(event["id"]):
         return Change()
-    if kind not in KINDS or (kind == SET and place(event) not in follows.sets):
+    fuzzed = kind in KINDS and (kind != SET or place(event) in follows.sets)
+    if not fuzzed and not extra(event, follows):
         return Change(refuse=(entry(event),))
     single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
     older = held.at(place(event)) if single else None
@@ -261,7 +286,9 @@ def decide(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
         return newest(held, event, caps.proofs)
     if kind == DELETION:
         return deletion(held, event, caps)
-    return Change(add=(event,))
+    if fuzzed:
+        return Change(add=(event,))
+    return named_kind(held, event, follows, caps.extra)
 
 
 def dropping(event: Event, *, key: bool = False, at: bool = False) -> Change:
@@ -321,6 +348,29 @@ def newest(held: Held, event: Event, cap: int) -> Change:
     if not newer(event, oldest):
         return dropping(event, at=True)
     return replace(dropping(oldest, at=True), add=(event,), remove=(oldest["id"],))
+
+
+def named_kind(held: Held, event: Event, follows: Follows, cap: int) -> Change:
+    """A new event of a key and kind a filter the program names matches,
+    capped as newest() caps one, the followed sets held of that key and
+    kind apart. The oldest goes, the arriving one when it is the oldest,
+    its coordinate named for an addressable kind, else its key and kind."""
+    kind, key = event["kind"], event["pubkey"]
+    count = held.count(kind, key)
+    spared: list[Event] = []
+    if count >= cap and kind == SET:
+        mine = f"{kind}:{key}:"
+        spared = [e for at in follows.sets if at.startswith(mine) and (e := held.at(at))]
+    if count - len(spared) < cap:
+        return Change(add=(event,))
+    oldest = held.oldest(kind, key)
+    if spared:
+        ids = {e["id"] for e in spared}
+        oldest = ranked([e for e in held.of(kind, key) if e["id"] not in ids])[-1]
+    named = {"key": not addressable(kind), "at": addressable(kind)}
+    if not newer(event, oldest):
+        return dropping(event, **named)
+    return replace(dropping(oldest, **named), add=(event,), remove=(oldest["id"],))
 
 
 def names_held(held: Held, deletion: Event) -> bool:
