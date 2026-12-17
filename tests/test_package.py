@@ -26,6 +26,11 @@ from .test_test_vectors import VECTORS
 ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+# The README and the notes it links in docs/, where the public names are written.
+DOCS = "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+)
 # The head of the README's table of the Fuzz each range of the library speaks,
 # with the counts of its test vectors, which tests/test_model.py holds to a sitting.
 TABLE = "| loudpi-fuzz | Fuzz | Passed | Failed | Not asked |"
@@ -156,17 +161,17 @@ class Public(unittest.TestCase):
                 self.assertTrue(hasattr(decoder, name))
                 self.assertNotIn(name, fuzz.__all__)
                 self.assertFalse(hasattr(fuzz, name))
-                self.assertNotIn(f"`{name}`", README)
+                self.assertNotIn(f"`{name}`", DOCS)
 
     def test_the_decoder_s_version_is_fuzz_version(self) -> None:
         # The decoder's VERSION stays private: FUZZ_VERSION names the same Fuzz,
         # and a second public name for it could be read as the library's version.
         self.assertNotIn("VERSION", fuzz.__all__)
 
-    def test_the_readme_lists_each_public_name(self) -> None:
+    def test_the_docs_list_each_public_name(self) -> None:
         for name in (*FROM_FUZZ, *FROM_OUTBOX, *FROM_TIMESTAMPS, "timestamps.py"):
             with self.subTest(name=name):
-                self.assertIn(f"`{name}`", README)
+                self.assertIn(f"`{name}`", DOCS)
 
 
 class Namespace(unittest.TestCase):
