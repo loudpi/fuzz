@@ -33,8 +33,8 @@ class License(unittest.TestCase):
                 "This is free and unencumbered software released into the public domain."
             )
         )
-        # The SPDX text, word for word, ends with this line.
-        self.assertTrue(text.endswith("please refer to <http://unlicense.org/>\n"))
+        # GitHub's Unlicense text (gh api licenses/unlicense), unchanged, ends with this line.
+        self.assertTrue(text.endswith("please refer to <https://unlicense.org>\n\n"))
 
     def test_pyproject_names_the_unlicense(self) -> None:
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
