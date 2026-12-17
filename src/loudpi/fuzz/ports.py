@@ -258,9 +258,11 @@ class Relays(Protocol):
 @dataclass(frozen=True, slots=True)
 class Follows:
     """What the kept mode follows, as a store reads it for its caps: the
-    Bitcoin addresses followed, as the strings that name them, bech32 in
-    lower case, and the set coordinates followed, their items among them."""
+    program's own keys, every other key being derived; the Bitcoin
+    addresses followed, as the strings that name them, bech32 in lower case;
+    and the set coordinates followed, their items among them."""
 
+    keys: frozenset[Key] = frozenset()
     addresses: frozenset[str] = frozenset()
     sets: frozenset[Coordinate] = frozenset()
 
@@ -281,13 +283,15 @@ class Refused:
 @dataclass(frozen=True, slots=True)
 class Added:
     """What one Store.add did: the ids it took in, the ids a cap dropped,
-    the key and kind of each drop that can change a key's answers, and the
-    coordinates whose answers a drop can change."""
+    the key and kind of each drop that can change a key's answers, the
+    coordinates whose answers a drop can change, and full when the whole
+    store holds only the program's own events and dropped one."""
 
     kept: tuple[str, ...] = ()
     dropped: tuple[str, ...] = ()
     keys: tuple[tuple[Key, int], ...] = ()
     coordinates: tuple[Coordinate, ...] = ()
+    full: bool = False
 
 
 class Store(Protocol):

@@ -110,12 +110,16 @@ _SHAPING = frozenset((fuzz.ADDRESS_KIND, fuzz.PATRON_PROOF_KIND, SET))
 class _Recorded:
     """A Store that counts the adds that kept an event, and notes each key
     and kind, and each coordinate, its caps dropped events of: at most
-    _DROPPED coordinates of a key and kind, then the key and kind."""
+    _DROPPED coordinates of a key and kind, then the key and kind. It notes
+    full from an add that found the store full, until a follow() names
+    fewer keys or sets than the last."""
 
     def __init__(self, store: Store) -> None:
         self.store = store
         self.lock = threading.Lock()
         self.adds = 0
+        self.full = False
+        self.follows = Follows()
         self.keys: dict[tuple[Key, int], None] = {}
         self.coordinates: dict[Coordinate, None] = {}
         self.counts: dict[tuple[Key, int], int] = {}
@@ -124,6 +128,7 @@ class _Recorded:
         added = self.store.add(events)
         with self.lock:
             self.adds += bool(added.kept)
+            self.full = self.full or added.full
             self.keys.update(dict.fromkeys(added.keys))
             for at in added.coordinates:
                 kind, k, _ = parts_of(at)
@@ -142,6 +147,12 @@ class _Recorded:
             return tuple(self.keys), tuple(self.coordinates)
 
     def follow(self, follows: Follows) -> None:
+        """Clear full before the store follows follows, so an add that
+        finds the store full under follows stays noted."""
+        with self.lock:
+            before, self.follows = self.follows, follows
+            if before.keys - follows.keys or before.sets - follows.sets:
+                self.full = False
         self.store.follow(follows)
 
     def refuse(self, refused: Sequence[Refused]) -> None:
@@ -186,12 +197,14 @@ class RelayLag:
 class Lag:
     """How far the kept mode is behind: each relay followed, the chain,
     each key and kind a store cap dropped events of that a filter followed
-    may match, the largest behind of the read relays, and how many outbox
-    relays are not caught up."""
+    may match, whether the store dropped an event as it held only the events
+    of the keys and sets the program names, the largest behind of the read
+    relays, and how many outbox relays are not caught up."""
 
     relays: tuple[RelayLag, ...]
     chain: ChainLag
     capped: tuple[tuple[Key, int], ...]
+    full: bool
     read_relays_behind: float
     outbox_not_caught_up: int
 
@@ -434,7 +447,7 @@ class Kept:
         statuses = {found.relay: found for found in self.loop.status()}
         with self.lock:
             if self.stopped:
-                return Lag((), ChainLag(None, 0.0, ()), (), 0.0, 0)
+                return Lag((), ChainLag(None, 0.0, ()), (), False, 0.0, 0)
             urls = list(self.followed.filters)
             on = [f for filters in self.followed.filters.values() for f in filters]
         now = time.time()
@@ -448,6 +461,7 @@ class Kept:
             relays,
             self.chain.lag(),
             capped,
+            self.store.full,
             max((found.behind for found in relays if found.read), default=0.0),
             sum(not found.caught_up for found in relays if not found.read),
         )
@@ -534,7 +548,7 @@ class Kept:
                 if url not in self.read_relays:
                     on.setdefault(url, []).extend(mine)
         addresses = frozenset(_store_text(a, chain) for a in (*named, *paid))
-        follows = Follows(addresses, frozenset([*sets, *items]))
+        follows = Follows(frozenset(keys), addresses, frozenset([*sets, *items]))
         return _followed(on, outboxes, own), follows
 
     def _held(
