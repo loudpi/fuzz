@@ -27,7 +27,7 @@ uv run python -m unittest discover -s tests -t .
 uv run ruff check && uv run ruff format --check && uv run mypy
 ```
 
-This is version 0.2.0, imported as `from loudpi import fuzz`. Another
+This is version 0.3.0, imported as `from loudpi import fuzz`. Another
 project installs it from PyPI, with no extras: the library stands on
 nostr-sdk and bdkpython, plain dependencies:
 
@@ -49,6 +49,7 @@ not asked, since it does not yet play their role
 |---|---|---|---|---|
 | `>=0.1,<0.2` | 3.0.0 | 126 | 0 | 0 |
 | `>=0.2,<0.3` | 3.0.0 | 126 | 0 | 0 |
+| `>=0.3,<0.4` | 3.0.0 | 126 | 0 | 0 |
 
 ## Usage
 

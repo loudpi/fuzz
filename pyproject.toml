@@ -4,7 +4,7 @@ name = "loudpi-fuzz"
 # FUZZ_VERSION in the package; a new Fuzz major always brings a new major here.
 # A final version only while the pinned test vectors are "Fuzz 3.0.0":
 # tests/test_package.py fails one otherwise.
-version = "0.2.0"
+version = "0.3.0"
 # The summary PyPI shows: the Fuzz the library speaks, fuzz.FUZZ_VERSION. How
 # many test vectors of that Fuzz it passes is in the README's table and the
 # release notes, not here.
