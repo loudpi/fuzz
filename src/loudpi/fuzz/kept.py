@@ -12,12 +12,15 @@ change. It holds no Signer and no Wallet.
   relay lists (NIP-65) of step 2's keys on the read relays, and each key's
   step 2 items on its first MAX_OUTBOX write relays.
 - Beside them it follows the filters the program names, the library
-  choosing no kind of its own: kinds, those kinds of each key of step 2,
-  and filters, each naming its kinds and authors and reading by no id,
-  time or limit. They come after the Fuzz filters on each read relay, so a
-  REQ budget leaves them out first, and the items of a key of step 2 go to
-  its write relays with its step 2 items. Their events are kept whether
-  Fuzz reads them or not, as the program's own (keep, Caps.extra).
+  choosing no kind of its own: kinds, a filter for each kind of the keys
+  of step 2, and filters, each naming its kinds and authors and reading by
+  no id, time or limit. They come after the Fuzz filters on each read
+  relay, so a REQ budget leaves them out first. A filter with no tag is
+  split into an item per author, a tagged one into an item per value of
+  its first tag, all its authors in each; an item of one author, a key of
+  step 2, goes to that key's write relays with its step 2 items, so a
+  tagged filter of several authors goes to none. Their events are kept
+  whether Fuzz reads them or not, as the program's own (keep, Caps.extra).
 - Step 5 is capped: Caps.paid addresses per publisher or patron, those its
   newest transactions pay, mempool first, and Caps.paid_keys keys per
   address, those whose records are oldest. The rest are not followed, and
@@ -34,8 +37,10 @@ change. It holds no Signer and no Wallet.
 - kept.relays answers each filter asked of the read relays from the store
   for its values followed on every relay asked, within each one's REQ
   budget, and live through the client's Relays for the rest. A value is
-  followed when its kinds are followed for its author with the same tags,
-  or with no tags at all. When one is answered from the store, each relay
+  followed when its kinds are followed for its authors with the same tags,
+  or for each of its authors with no tags at all. A value by an outbox key
+  asked that is not a key of step 2, whose relay list is not followed, is
+  read live. When one is answered from the store, each relay
   asked that is not caught up is missed, and so is each write relay of an
   outbox key asked that is not caught up or has one of the key's items
   over its REQ budget, and every relay asked when the store held the
@@ -64,6 +69,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from string import ascii_letters
 from types import TracebackType
 from typing import Self, cast
 
@@ -125,7 +131,8 @@ class _Recorded:
     and kind, and each coordinate, its caps dropped events of: at most
     _DROPPED coordinates of a key and kind, then the key and kind. It notes
     full from an add that found the store full, until a follow() names
-    fewer keys, sets or extra filters than the last."""
+    fewer keys or sets than the last, or extra filters that leave out an
+    event one of the last's matches."""
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -165,7 +172,7 @@ class _Recorded:
         with self.lock:
             before, self.follows = self.follows, follows
             fewer = before.keys - follows.keys, before.sets - follows.sets
-            if any(fewer) or before.extra - follows.extra:
+            if any(fewer) or _narrower(before.extra, follows.extra):
                 self.full = False
         self.store.follow(follows)
 
@@ -257,18 +264,51 @@ def _units(item: Filter) -> frozenset[str]:
     return frozenset(_reqs.name(replace(bare, kinds=(kind,))) for kind in item.kinds)
 
 
+type _Tags = Mapping[str, frozenset[str]]
+
+
+def _scopes(filters: Iterable[Filter]) -> dict[tuple[int, Key], list[_Tags]]:
+    """The tags each filter asks, by each kind and author it names."""
+    found: dict[tuple[int, Key], list[_Tags]] = {}
+    for filter in filters:
+        tags = {letter: frozenset(wanted) for letter, wanted in filter.tags}
+        for kind in filter.kinds:
+            for author in filter.authors:
+                found.setdefault((kind, author), []).append(tags)
+    return found
+
+
+def _narrower(before: Iterable[Filter], after: Iterable[Filter]) -> bool:
+    """after, filters each naming kinds and authors as before's do, leaves
+    out an event one of before's may match: some kind and author of before
+    has no filter of after asking, of each tag letter it names, only values
+    before's filter asks too."""
+    wider = _scopes(after)
+
+    def covered(tags: _Tags, by: _Tags) -> bool:
+        return all(letter in tags and tags[letter] <= wanted for letter, wanted in by.items())
+
+    return any(
+        not any(covered(tags, by) for by in wider.get(scope, ()))
+        for scope, each in _scopes(before).items()
+        for tags in each
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Followed:
     """What the kept mode follows: the filters on each relay, the names of
     the items they hold on each relay, as the kept loop names them, the
-    units each item holds, the write relays of each key of step 2, and the
-    names of each such key's own step 2 items."""
+    units each item holds, the write relays of each key of step 2, the
+    names of each such key's own step 2 items, and the keys of step 2,
+    whose relay lists are followed."""
 
     filters: Mapping[str, tuple[Filter, ...]]
     names: Mapping[str, frozenset[str]]
     units: Mapping[str, frozenset[str]]
     outboxes: Mapping[Key, tuple[str, ...]]
     own: Mapping[Key, frozenset[str]]
+    keys: frozenset[Key] = frozenset()
 
     def held(self, url: str, status: Status | None) -> frozenset[str]:
         """The units followed on the relay, its items over its REQ budget
@@ -282,6 +322,7 @@ def _followed(
     on: Mapping[str, Sequence[Filter]],
     outboxes: Mapping[Key, tuple[str, ...]],
     own: Mapping[Key, frozenset[str]],
+    keys: Iterable[Key] = (),
 ) -> _Followed:
     names: dict[str, frozenset[str]] = {}
     held: dict[str, frozenset[str]] = {}
@@ -290,7 +331,7 @@ def _followed(
         names[url] = frozenset(found)
         held.update((name, _units(item)) for name, item in found.items())
     each = {url: tuple(f) for url, f in on.items()}
-    return _Followed(each, names, held, dict(outboxes), dict(own))
+    return _Followed(each, names, held, dict(outboxes), dict(own), frozenset(keys))
 
 
 def _named(
@@ -315,23 +356,46 @@ def _kinds(given: Iterable[int]) -> list[int]:
     return found
 
 
+def _tags(tags: object) -> None:
+    """RefusedError unless tags is a tuple of pairs, each an ASCII letter,
+    none twice, and a tuple of at least one string."""
+    if not isinstance(tags, tuple):
+        raise RefusedError("a filter followed holds its tags in a tuple")
+    letters: set[object] = set()
+    for pair in tags:
+        letter, wanted = pair if isinstance(pair, tuple) and len(pair) == 2 else (None, None)
+        if not isinstance(letter, str) or len(letter) != 1 or letter not in ascii_letters:
+            raise RefusedError(f"a filter followed names each tag by one letter, not {letter!r}")
+        if letter in letters:
+            raise RefusedError(f"a filter followed names tag {letter!r} once")
+        letters.add(letter)
+        if not isinstance(wanted, tuple) or not wanted:
+            raise RefusedError(f"a filter followed holds tag {letter!r}'s values in a tuple")
+        if not all(isinstance(value, str) for value in wanted):
+            raise RefusedError(f"a filter followed names tag {letter!r}'s values as strings")
+
+
 def _filters(given: Iterable[Filter]) -> list[Filter]:
-    """The filters given, each author checked; RefusedError for one Filter,
-    or one that names no kind or no author, or reads by id, time or limit,
-    or a tag by a name of more than one letter or with no value."""
-    if isinstance(given, Filter):
-        raise RefusedError("filters is a list, not one Filter")
+    """The filters given, each author checked; RefusedError for one Filter
+    or one string, for anything not a Filter, or one that names no kind or
+    no author, or reads by id, time or limit, holds its kinds, authors or
+    tags in anything but a tuple, or names a tag by anything but an ASCII
+    letter, twice, or with no value."""
+    if isinstance(given, (Filter, str)):
+        raise RefusedError("filters is a list, not one Filter or string")
     found = []
     for filter in given:
+        if not isinstance(filter, Filter):
+            raise RefusedError(f"a filter followed is a fuzz.Filter, not {type(filter).__name__}")
+        if not isinstance(filter.kinds, tuple) or not isinstance(filter.authors, tuple):
+            raise RefusedError("a filter followed holds its kinds and authors in tuples")
         _kinds(filter.kinds)
         if not filter.kinds or not filter.authors:
             raise RefusedError("a filter followed names its kinds and its authors")
         times = (filter.since, filter.until, filter.limit)
         if filter.ids or any(number is not None for number in times):
             raise RefusedError("a filter followed reads by no id, since, until or limit")
-        for letter, wanted in filter.tags:
-            if len(letter) != 1 or not letter.isalpha() or not wanted:
-                raise RefusedError(f"a filter followed names one letter and a value for {letter!r}")
+        _tags(filter.tags)
         found.append(replace(filter, authors=tuple(key(k) for k in filter.authors)))
     return found
 
@@ -586,7 +650,7 @@ class Kept:
         checked: dict[str, SignedEvent | None] = {}
         two = step_two(publishers, patrons, sets)
         keys = owners(publishers, patrons, sets)
-        extra = [Filter(kinds=tuple(kinds), authors=tuple(keys))] if kinds and keys else []
+        extra = [Filter(kinds=(kind,), authors=tuple(keys)) for kind in kinds] if keys else []
         extra += filters
         lists = [Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(keys))] if keys else []
         seen = self._signed(two, checked)
@@ -630,7 +694,7 @@ class Kept:
                     on.setdefault(url, []).extend(mine)
         addresses = frozenset(_store_text(a, chain) for a in (*named, *paid))
         follows = Follows(frozenset(keys), addresses, frozenset([*sets, *items]), frozenset(extra))
-        return _followed(on, outboxes, own), follows
+        return _followed(on, outboxes, own, keys), follows
 
     def _held(
         self, raw: Mapping[str, object], checked: dict[str, SignedEvent | None]
@@ -784,11 +848,15 @@ class KeptRelays:
         statuses = {status.relay: status for status in kept.loop.status()}
         asked = [relay_url(url) or url for url in relays]
         have = [found.held(url, statuses.get(url)) for url in asked]
+        unlisted = frozenset(outbox) - found.keys
 
         def held(item: Filter) -> bool:
             need = _units(item)
-            bare = _units(replace(item, tags=())) if item.authors and item.tags else need
-            return bool(need and asked and not named) and all(
+            bare = need
+            if item.authors and item.tags:
+                each = (replace(item, tags=(), authors=(a,)) for a in item.authors)
+                bare = frozenset[str]().union(*map(_units, each))
+            return bool(need and asked and not named and not unlisted & set(item.authors)) and all(
                 need <= on or bare <= on for on in have
             )
 

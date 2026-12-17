@@ -268,6 +268,10 @@ class Capped(InMemory):
             with self.subTest(field.name), self.assertRaises(RefusedError):
                 Caps(**{field.name: 0})
 
+    def test_the_caps_of_0_3_0_keep_their_places_and_extra_comes_last(self) -> None:
+        caps = Caps(2, 2, 2000, 2000, 2000, 500, 2, 7, 9, 11)
+        self.assertEqual((caps.events, caps.refused, caps.extra), (7, 9, 11))
+
 
 class Whole(InMemory):
     def test_arrivals_fill_the_store_derived_keys_go_first_then_it_is_full(self) -> None:

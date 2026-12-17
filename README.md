@@ -210,15 +210,25 @@ kept.unfollow(kinds=[10063])  # and follow(kinds=..., filters=...)
 ```
 
 They follow on the read relays after the Fuzz filters, so a relay's REQ
-budget leaves them out first, and where a filter's author is a key named,
-on that key's write relays too. Their events are kept whether Fuzz reads
-them or not, and `kept.relays.query` answers a filter from the store when
-its kinds are followed for each author asked, with the same tags or with
-none. They are caught up, capped and reported as the rest: the answer's
+budget leaves them out first. Each named kind is a filter of its own, so
+naming one more leaves what the others follow as it was. A filter with no
+tag goes, for each of its authors that is a key named, to that key's write
+relays too; a tagged filter does so only when it has one author. Their
+events are kept whether Fuzz reads them or not, and `kept.relays.query`
+answers a filter from the store when its kinds are followed for the
+authors asked with the same tags, or for each author asked with no tags.
+A filter of a key given in `outbox` that is not a key named is read live,
+as the kept mode does not follow that key's relay list. They are caught
+up, capped and reported as the rest: the answer's
 `missed` names each relay asked that is not caught up, its `keys` and
 `coordinates` what a cap dropped, and `kept.lag()` says the same. The store
 applies no kind 5 to them: a filter that names kind 5 keeps its authors'
-deletions too, for the program to apply.
+deletions too, for the program to apply. `kinds` and `filters` suit
+replaceable, addressable and other kinds a key writes few of. A kind with
+long histories, such as kind 1 or 7, is read whole from each author, and
+each event past `Caps.extra` goes to the refused table; past
+`Caps.refused` entries the oldest are forgotten, and catch-up reads those
+events again after each connect.
 
 `kept.client` is a `fuzz.Client` with `kept.relays` and `kept.chain` in its
 slots. The values followed are answered from the store, the rest are read
@@ -263,9 +273,9 @@ brought to the layout that holds the filters named.
   followed may match.
 - `full`: True once the store held `Caps.events` events, each of a key the
   program names, at a set it follows or matched by a filter it names, and
-  dropped an arriving one, until the program names fewer keys, sets or
-  filters. The events dropped are then read
-  again.
+  dropped an arriving one, until the program names fewer keys or sets, or
+  filters that leave out an event the ones before matched. The events
+  dropped are then read again.
 - `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the
   time the next tip read was due, and while reads come on time up to a
   second plus the time of an update, since the kept mode checks once a

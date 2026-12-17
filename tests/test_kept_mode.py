@@ -551,8 +551,8 @@ class Extra(unittest.TestCase):
         events += [s.sign(Draft(PROFILE, (), "{}")), other.sign(Draft(PROFILE, (), "{}"))]
         rig = Rig(events, publishers=[p.key], sets=[mine], kinds=[PROFILE, FILES, SET])
         rig.settle()
-        named = Filter(kinds=(PROFILE, FILES, SET), authors=(p.key, s.key))
-        self.assertEqual(rig.loop.on[READ][-1], named)
+        named = [Filter(kinds=(k,), authors=(p.key, s.key)) for k in (PROFILE, FILES, SET)]
+        self.assertEqual(list(rig.loop.on[READ][-3:]), named)
         asked = [
             Filter(kinds=(PROFILE, FILES), authors=(p.key, s.key)),
             Filter(kinds=(SET,), authors=(p.key,), tags=(("d", ("books",)),)),
@@ -626,6 +626,99 @@ class Extra(unittest.TestCase):
                 rig.kept.follow(kinds=kinds)  # type: ignore[arg-type]
         with self.assertRaises(RefusedError):
             rig.kept.follow(filters=Filter(kinds=(PROFILE,), authors=(k,)))  # type: ignore[arg-type]
+
+    def test_a_filter_not_built_of_tuples_or_with_a_tag_named_badly_is_refused(self) -> None:
+        k = Party().key
+        bad: list[object] = [
+            Filter(kinds=[PROFILE], authors=(k,)),  # type: ignore[arg-type]
+            Filter(kinds=(PROFILE,), authors=[k]),  # type: ignore[arg-type]
+            Filter(kinds=(SET,), authors=(k,), tags=(("d", "books"),)),  # type: ignore[arg-type]
+            Filter(kinds=(SET,), authors=(k,), tags=[("d", ("books",))]),  # type: ignore[arg-type]
+            Filter(kinds=(SET,), authors=(k,), tags=(("d", (1,)),)),  # type: ignore[arg-type]
+            Filter(kinds=(SET,), authors=(k,), tags=(("d", ("a",)), ("d", ("b",)))),
+            Filter(kinds=(SET,), authors=(k,), tags=(("é", ("a",)),)),
+            {"kinds": [PROFILE], "authors": [k]},
+            "abc",
+        ]
+        rig = Rig([])
+        for one in bad:
+            with self.subTest(one), self.assertRaises(RefusedError):
+                rig.kept.follow(filters=[one])  # type: ignore[list-item]
+        with self.assertRaises(RefusedError):
+            rig.kept.follow(filters="abc")  # type: ignore[arg-type]
+
+    def test_a_named_filter_of_an_outbox_key_whose_relay_list_is_not_followed_is_read_live(
+        self,
+    ) -> None:
+        p, c = Party(), Party()
+        lists = c.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
+        mutes = Filter(kinds=(MUTES,), authors=(c.key,))
+        rig = Rig([lists, c.sign(Draft(MUTES, (), ""))], publishers=[p.key], filters=[mutes])
+        rig.settle()
+        found = rig.kept.relays.query([mutes], [READ], outbox=[], timeout=5.0)
+        self.assertEqual((rig.relays.asked, len(found.events)), ([], 1))
+        found = rig.kept.relays.query([mutes], [READ], outbox=[c.key], timeout=5.0)
+        self.assertEqual((rig.relays.asked, len(found.events)), ([(mutes,)], 1))
+
+    def test_a_tagged_read_of_several_keys_whose_kind_is_followed_is_read_from_the_store(
+        self,
+    ) -> None:
+        p, q = Party(), Party()
+        books = [k.sign(Draft(SET, (("d", "books"),), "")) for k in (p, q)]
+        rig = Rig(books, publishers=[p.key, q.key], kinds=[SET])
+        rig.settle()
+        asked = Filter(kinds=(SET,), authors=(p.key, q.key), tags=(("d", ("books",)),))
+        found = rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        self.assertEqual((rig.relays.asked, found.missed), ([], ()))
+        self.assertEqual({e["id"] for e in found.events}, {e["id"] for e in books})
+
+    def test_a_kind_named_more_leaves_the_items_of_the_other_kinds_as_they_were(self) -> None:
+        p = Party()
+        rig = Rig([], publishers=[p.key], kinds=[PROFILE])
+        rig.settle()
+        before = set(rig.loop.on[READ])
+        rig.kept.follow(kinds=[FILES])
+        rig.settle()
+        self.assertLessEqual(before, set(rig.loop.on[READ]))
+        self.assertIn(Filter(kinds=(FILES,), authors=(p.key,)), rig.loop.on[READ])
+
+    def test_full_stays_while_the_program_names_more_and_clears_once_it_names_less(
+        self,
+    ) -> None:
+        a, b = Party().key, Party().key
+        recorded = mode._Recorded(MemoryStore())
+
+        def follow(*extra: Filter) -> bool:
+            recorded.full = True
+            recorded.follow(Followed(extra=frozenset(extra)))
+            return recorded.full
+
+        d = (("d", ("x",)),)
+        self.assertTrue(follow(Filter(kinds=(PROFILE,), authors=(a,), tags=d)))
+        self.assertTrue(follow(Filter(kinds=(PROFILE,), authors=(a,))))
+        self.assertTrue(follow(Filter(kinds=(PROFILE,), authors=(a, b))))
+        self.assertTrue(follow(Filter(kinds=(PROFILE, FILES), authors=(a, b))))
+        self.assertTrue(
+            follow(Filter(kinds=(PROFILE,), authors=(a, b)), Filter(kinds=(FILES,), authors=(a, b)))
+        )
+        self.assertFalse(follow(Filter(kinds=(PROFILE,), authors=(a, b))))
+        self.assertFalse(follow(Filter(kinds=(PROFILE,), authors=(b,))))
+        self.assertFalse(follow(Filter(kinds=(PROFILE,), authors=(b,), tags=(("d", ("x", "y")),))))
+        self.assertFalse(follow(Filter(kinds=(PROFILE,), authors=(b,), tags=(("d", ("y",)),))))
+        self.assertFalse(
+            follow(Filter(kinds=(PROFILE,), authors=(b,), tags=(("d", ("y",)), ("t", ("z",)))))
+        )
+        self.assertTrue(follow(Filter(kinds=(PROFILE,), authors=(b,), tags=(("t", ("z",)),))))
+        self.assertTrue(follow(Filter(kinds=(PROFILE,), authors=(b,), tags=(("t", ("z", "w")),))))
+
+    def test_a_key_named_more_with_kinds_named_keeps_full(self) -> None:
+        p, q = Party(), Party()
+        rig = Rig([], publishers=[p.key], kinds=[PROFILE])
+        rig.settle()
+        rig.kept.store.full = True
+        rig.kept.follow(publishers=[q.key])
+        rig.settle()
+        self.assertTrue(rig.kept.lag().full)
 
     def test_an_extra_event_a_relay_accepted_is_kept(self) -> None:
         p = Party()

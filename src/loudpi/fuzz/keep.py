@@ -79,9 +79,9 @@ class Caps:
     deletions: int = 2000
     paid: int = 500
     paid_keys: int = 2
-    extra: int = 2000
     events: int = 200_000
     refused: int = 20_000
+    extra: int = 2000
 
     def __post_init__(self) -> None:
         for field in fields(self):
