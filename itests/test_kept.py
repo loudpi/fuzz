@@ -2,27 +2,34 @@
 127.0.0.1: live events after EOSE, a drop and its catch-up with and without
 NIP-77, a backdated event, a key followed later, a set of 500 items, a
 follow change across REQs, a relay followed again at once, the REQ budget,
-the host guard, and fuzz.Client beside it on the main thread."""
+the host guard, fuzz.Client beside it on the main thread, and kept.chain on
+bitcoind through a payment, its block and a reorg, a read of kept.client
+asking it nothing."""
 
 import hashlib
 import json
 import socket
+import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from dataclasses import fields
 from functools import partial
 
 from nostr_sdk import EventBuilder, Keys, Kind, Tag, Timestamp
 
 from loudpi.fuzz import _fuzz as fuzz
-from loudpi.fuzz import testing
+from loudpi.fuzz import drafts, testing
 from loudpi.fuzz.adapters.kept import Loop, Status
 from loudpi.fuzz.adapters.relays import NostrRelays
+from loudpi.fuzz.client import Missed, Reading
+from loudpi.fuzz.kept import Kept
 from loudpi.fuzz.memory import MemoryStore
+from loudpi.fuzz.model.events import record_message
 from loudpi.fuzz.model.terms import is_publication
-from loudpi.fuzz.model.values import Coordinate, Key
-from loudpi.fuzz.ports import Filter, Store
+from loudpi.fuzz.model.values import BitcoinAddress, BlockHash, Coordinate, Key, Sats, Txid
+from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Store
 
 PUB = fuzz.PUBLICATION_KIND
 SANDBOX: list[testing.Sandbox] = []
@@ -252,6 +259,99 @@ class Beside(unittest.TestCase):
                 at = Coordinate(f"{PUB}:{key(keys)}:{d}")
                 self.assertTrue(is_publication(reading.view, at))
                 self.assertTrue(until(partial(held, store, sent), 10.0))
+
+
+def seen(reading: Reading) -> dict[str, object]:
+    """The View's fields, each tuple as a set."""
+    view = reading.view
+    found = {f.name: getattr(view, f.name) for f in fields(view)}
+    return {name: frozenset(v) if isinstance(v, tuple) else v for name, v in found.items()}
+
+
+class Asked:
+    """A chain server that notes the name of each call made on the main
+    thread."""
+
+    def __init__(self, server: ChainSource) -> None:
+        self.server = server
+        self.names: list[str] = []
+
+    def note(self, name: str) -> None:
+        if threading.current_thread() is threading.main_thread():
+            self.names.append(name)
+
+    def genesis(self, timeout: float) -> BlockHash:
+        self.note("genesis")
+        return self.server.genesis(timeout)
+
+    def tip(self, timeout: float) -> BlockHash:
+        self.note("tip")
+        return self.server.tip(timeout)
+
+    def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
+        self.note("in_best_chain")
+        return self.server.in_best_chain(block, timeout)
+
+    def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
+        self.note("history")
+        return self.server.history(address, tip, timeout)
+
+    def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+        self.note("head")
+        return self.server.head(address, kept, timeout)
+
+    def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
+        self.note("transaction")
+        return self.server.transaction(txid, timeout)
+
+    def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
+        self.note("broadcast")
+        return self.server.broadcast(raw, timeout, live=live)
+
+
+class Chain(unittest.TestCase):
+    def test_a_payment_its_block_and_a_reorg_read_as_a_live_read_reads_them(self) -> None:
+        sandbox = SANDBOX[0]
+        client = sandbox.client()
+        signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
+        signature = wallet.sign_message(record_message(signer.key))
+        record = drafts.address_record(wallet.address_text, signature, "regtest")
+        outcomes = client.publish(record, signer, timeout=10.0)
+        self.assertEqual([o.status for o in outcomes], ["accepted"])
+        with Kept(client, publishers=[signer.key], chain_every=0.2) as kept:
+            asked = Asked(kept.chain.server)
+            kept.chain.server = asked
+
+            def placed(txid: Txid, block: BlockHash | None) -> Callable[[], bool]:
+                def check() -> bool:
+                    found = kept.chain.kept_history(wallet.bitcoin_address)
+                    txs = () if found is None else found.transactions
+                    return any(t.transaction.txid == txid and t.block == block for t in txs)
+
+                return check
+
+            def same() -> None:
+                live = client.read(publishers=[signer.key], timeout=10.0)
+                asked.names.clear()
+                found = kept.client.read(publishers=[signer.key], timeout=10.0)
+                self.assertEqual(seen(found), seen(live))
+                self.assertEqual(found.missed, Missed())
+                self.assertEqual(asked.names, [])
+
+            txid = sandbox.pay(payer, [(wallet.address_text, Sats(10_000))], signer.key)
+            self.assertTrue(until(placed(txid, None)))
+            same()
+            block = sandbox.mine()
+            self.assertTrue(until(placed(txid, block)))
+            self.assertTrue(kept.chain.in_best_chain(block, 10.0))
+            same()
+            sandbox.reorg(1)
+            self.assertTrue(until(placed(txid, None)))
+            self.assertFalse(kept.chain.in_best_chain(block, 10.0))
+            same()
+            again = sandbox.mine()
+            self.assertTrue(until(placed(txid, again)))
+            same()
 
 
 if __name__ == "__main__":

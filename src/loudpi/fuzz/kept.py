@@ -20,10 +20,10 @@ change. It holds no Signer and no Wallet.
   each second, on a thread of its own, fuzz-kept-follow, when the store
   took an event, follow() or unfollow() was called, or chain_every seconds
   passed. It reads only the address records, patron proofs and sets of
-  the store, and checks each event once. A history is read again at each
-  new tip; a transaction the chain server does not give, a history it
-  gives in part and a chain read that fails are read again once the tip
-  is read again. The kept loop (adapters.kept) follows the relays.
+  the store, and checks each event once. kept.chain (kept_chain) keeps the
+  tip, each publisher's history and each followed patron's proven
+  transactions current, and step 5 reads them from there. The kept loop
+  (adapters.kept) follows the relays.
 - kept.relays answers each filter asked of the read relays from the store
   for its values followed on every relay asked, within each one's REQ
   budget, and live through the client's Relays for the rest. When one is
@@ -41,14 +41,14 @@ change. It holds no Signer and no Wallet.
 - Once stopped, it follows nothing: kept.relays reads and sends live and
   stores nothing.
 - kept.client is a fuzz.Client of the client's settings with kept.relays
-  and kept.chain in its slots. kept.chain is the client's chain server.
+  and kept.chain in its slots. Once stopped, kept.chain asks the client's
+  chain server.
 """
 
 import logging
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Self, cast
@@ -62,18 +62,16 @@ from .client import Client, item_filters, left, owners, records_naming, step_two
 from .events.nip01 import problem
 from .events.tags import values
 from .keep import Caps
+from .kept_chain import KeptChain
 from .memory import MemoryStore, unique
 from .model import terms
 from .model.events import DELETION_REQUEST, SET, AddressRecord, NostrSet, SignedEvent, held
 from .model.values import (
     BitcoinAddress,
     BitcoinNetwork,
-    BlockHash,
     Coordinate,
-    FuzzError,
     Key,
     RefusedError,
-    Txid,
     address_text,
     coordinate,
     key,
@@ -85,7 +83,6 @@ from .network import relay_url
 from .ports import (
     CAP,
     Added,
-    ChainSource,
     ChainTx,
     Filter,
     Follows,
@@ -244,7 +241,6 @@ class Kept:
         self.base = client
         self.caps = Caps() if caps is None else caps
         self.store = _Recorded(MemoryStore(self.caps) if store is None else store)
-        self.every = chain_every
         self.lock = threading.Lock()
         self.updating = threading.Lock()
         self.publishers: dict[Key, None] = {}
@@ -255,23 +251,13 @@ class Kept:
         self.read_relays = tuple(relay_url(url) or url for url in client.read_relays)
         self.followed = _followed({}, {}, {})
         self.seen = -1
-        self.tipped = float("-inf")
-        self.tip_hash: BlockHash | None = None
-        # Each history read: the tip, the tip read it is read again after
-        # (None once complete), and its transactions.
-        self.histories: dict[
-            BitcoinAddress, tuple[BlockHash, float | None, tuple[ChainTx, ...]]
-        ] = {}
-        self.transactions: dict[Txid, ChainTx] = {}
-        # The txids not given since the tip was last read.
-        self.misses: set[Txid] = set()
         # Each stored event checked, by id.
         self.checked: dict[str, SignedEvent | None] = {}
         self.loop = Loop(self.store, client.chain, loopback=client.loopback)
         self.thread: threading.Thread | None = None
         self.stopping = threading.Event()
         self.started = self.stopped = False
-        self.chain: ChainSource = client.chain_server
+        self.chain = KeptChain(client.chain_server, chain_every)
         self.relays = KeptRelays(self)
         self.client = Client(
             chain=client.chain,
@@ -332,7 +318,7 @@ class Kept:
             self.started = True
         until = time.monotonic() + timeout
         try:
-            self.base.check_genesis(left(until))
+            self.client.check_genesis(left(until))
         except BaseException:
             with self.lock:
                 self.started = False
@@ -365,6 +351,7 @@ class Kept:
         if self.thread is not None:
             self.thread.join()
         self.loop.stop()
+        self.chain.close()
         self.store.close()
 
     def __enter__(self) -> Self:
@@ -401,7 +388,7 @@ class Kept:
             until = time.monotonic() + timeout
             with self.lock:
                 adds = self.store.adds
-                due = time.monotonic() - self.tipped >= self.every
+                due = self.chain.due()
                 if self.stopped or not (self.dirty or due or adds != self.seen):
                     return False
                 self.dirty, self.seen = False, adds
@@ -504,28 +491,26 @@ class Kept:
     ) -> list[BitcoinAddress]:
         """The Bitcoin addresses other than named that the publishers'
         histories and the patrons' proven transactions pay, at most
-        Caps.paid for each key, those its newest transactions pay."""
-        tip = self._tip(until)
-        paid: dict[BitcoinAddress, None] = {}
-        histories = {}
-        for k in publishers:
-            address = terms.bitcoin_address_of(seen, k)
-            if address is not None and tip is not None:
-                histories[address] = self._history(address, tip, until)
-                txs = sorted(histories[address][2], key=_age)
-                paid.update(dict.fromkeys(_pays(txs, named)[: self.caps.paid]))
-        self.histories = histories
+        Caps.paid for each key, those its newest transactions pay. kept.chain
+        is brought up for them first."""
+        found = (terms.bitcoin_address_of(seen, k) for k in publishers)
+        followed = list(dict.fromkeys(a for a in found if a is not None))
         proofs = sorted(seen.patron_proofs, key=lambda proof: -proof.created_at)
+        proofs = [proof for proof in proofs if proof.key in patrons]
+        self.chain.update(followed, [proof.txid for proof in proofs], until)
+        paid: dict[BitcoinAddress, None] = {}
+        for address in followed:
+            history = self.chain.kept_history(address)
+            txs = sorted(() if history is None else history.transactions, key=_age)
+            paid.update(dict.fromkeys(_pays(txs, named)[: self.caps.paid]))
         for k in patrons:
             mine: tuple[BitcoinAddress, ...] = ()
             for proof in (p for p in proofs if p.key == k):
                 if len(mine) >= self.caps.paid:
                     break
-                tx = self._transaction(proof.txid, until)
+                tx = self.chain.kept_transaction(proof.txid)
                 mine = unique([*mine, *_pays([] if tx is None else [tx], named)])
             paid.update(dict.fromkeys(mine[: self.caps.paid]))
-        txids = {proof.txid for proof in proofs}
-        self.transactions = {t: tx for t, tx in self.transactions.items() if t in txids}
         return list(paid)
 
     def _paid_keys(
@@ -544,44 +529,6 @@ class Kept:
                 if len(keys) < self.caps.paid_keys:
                     keys[found.key] = None
         return {k for keys in each.values() for k in keys}
-
-    def _tip(self, until: float) -> BlockHash | None:
-        """The chain's tip, read again each chain_every seconds."""
-        if time.monotonic() - self.tipped >= self.every:
-            self.tipped = time.monotonic()
-            self.misses.clear()
-            with suppress(FuzzError, OSError):
-                self.tip_hash = self.chain.tip(left(until))
-        return self.tip_hash
-
-    def _history(
-        self, address: BitcoinAddress, tip: BlockHash, until: float
-    ) -> tuple[BlockHash, float | None, tuple[ChainTx, ...]]:
-        """address's history, read again at each new tip, and once the tip
-        is read again when it was given in part or its read failed."""
-        kept = self.histories.get(address)
-        if kept is not None and kept[0] == tip and kept[1] in (None, self.tipped):
-            return kept
-        try:
-            found = self.chain.history(address, tip, left(until))
-        except FuzzError, OSError:
-            return (tip, self.tipped, () if kept is None else kept[2])
-        return (tip, None if found.complete else self.tipped, found.transactions)
-
-    def _transaction(self, txid: Txid, until: float) -> ChainTx | None:
-        """A transaction, read once; one not given is read again once the
-        tip is read again."""
-        if txid in self.transactions or txid in self.misses:
-            return self.transactions.get(txid)
-        try:
-            found = self.chain.transaction(txid, left(until))
-        except FuzzError, OSError:
-            found = None
-        if found is None:
-            self.misses.add(txid)
-            return None
-        self.transactions[txid] = found
-        return found
 
     def _sent(self, event: Mapping[str, object]) -> None:
         """Store an event a relay accepted, when it holds, Fuzz reads it or

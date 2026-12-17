@@ -86,6 +86,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "blossom",
         "client",
         "kept",
+        "kept_chain",
         "signers",
         "testing",
         "testing._esplora",
