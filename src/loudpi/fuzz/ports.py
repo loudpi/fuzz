@@ -125,7 +125,10 @@ class ChainKept:
     the time of day of the last tip read that succeeded, and day, of the
     last whole read, each in seconds since 1970; the history of each
     followed address read at the tip; each transaction a followed patron's
-    proof names; and each block of those."""
+    proof names; and each block of those. What kept.chain is still to read
+    again is kept as not known: a history due a whole read as not
+    complete, a block to be asked again with best None, and a transaction
+    to be read again not at all."""
 
     genesis: BlockHash | None
     tip: BlockHash | None

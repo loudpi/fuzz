@@ -454,46 +454,56 @@ class FileStore:
             )
 
     def chain_kept(self) -> ChainKept | None:
-        """What keep_chain kept last; RefusedError for rows that do not read."""
-        with self.lock, self.open() as db:
-            row = db.execute("SELECT genesis, tip, read, day FROM chain").fetchone()
-            if row is None:
-                self.chain = None
-                return None
+        """What keep_chain kept last; RefusedError for rows that do not read,
+        FuzzError when the file cannot be read. Each column's type and each
+        header's length are checked; a header is not checked to hash to its
+        block, the chain server it was read from being trusted for it."""
+        with self.lock:
+            db = self.open()
             try:
-                histories = {
-                    BitcoinAddress(bytes.fromhex(address)): History(
-                        tuple(map(read_chain_tx, json.loads(txs))), bool(complete)
-                    )
-                    for address, complete, txs in db.execute(
-                        "SELECT address, complete, txs FROM chain_histories"
-                    )
-                }
-                transactions = {
-                    txid(id): read_chain_tx(json.loads(found))
-                    for id, found in db.execute("SELECT txid, tx FROM chain_transactions")
-                }
-                blocks = {
-                    block_hash(hash): KeptBlock(
-                        height, header, time, None if best is None else bool(best)
-                    )
-                    for hash, height, header, time, best in db.execute(
-                        "SELECT hash, height, header, time, best FROM chain_blocks"
-                    )
-                }
-                genesis, tip, read, day = row
-                self.chain = ChainKept(
-                    None if genesis is None else block_hash(genesis),
-                    None if tip is None else block_hash(tip),
-                    read,
-                    day,
-                    histories,
-                    transactions,
-                    blocks,
+                with db:
+                    return self.read_chain(db)
+            except sqlite3.Error as error:
+                raise FuzzError(f"the store file did not give the chain: {error}") from error
+
+    def read_chain(self, db: sqlite3.Connection) -> ChainKept | None:
+        """chain_kept, under the lock."""
+        row = db.execute("SELECT genesis, tip, read, day FROM chain").fetchone()
+        if row is None:
+            self.chain = None
+            return None
+        try:
+            histories = {
+                BitcoinAddress(bytes.fromhex(address)): History(
+                    tuple(map(read_chain_tx, json.loads(txs))), bool(complete)
                 )
-            except (ValueError, KeyError, TypeError, IndexError) as error:
-                raise RefusedError(f"a chain row that does not read: {error}") from error
-            return self.chain
+                for address, complete, txs in db.execute(
+                    "SELECT address, complete, txs FROM chain_histories"
+                )
+            }
+            transactions = {
+                txid(id): read_chain_tx(json.loads(found))
+                for id, found in db.execute("SELECT txid, tx FROM chain_transactions")
+            }
+            blocks = {
+                block_hash(hash): kept_block(*columns)
+                for hash, *columns in db.execute(
+                    "SELECT hash, height, header, time, best FROM chain_blocks"
+                )
+            }
+            genesis, tip, read, day = row
+            self.chain = ChainKept(
+                None if genesis is None else block_hash(genesis),
+                None if tip is None else block_hash(tip),
+                None if read is None else seconds(read),
+                seconds(day),
+                histories,
+                transactions,
+                blocks,
+            )
+        except (ValueError, KeyError, TypeError, IndexError) as error:
+            raise RefusedError(f"a chain row that does not read: {error}") from error
+        return self.chain
 
     def keep_chain(self, kept: ChainKept) -> None:
         """Keep kept in place of what was kept, writing only the rows that
@@ -605,6 +615,27 @@ def number(found: object) -> int:
     if type(found) is not int:
         raise TypeError(f"{found!r} is not a whole number")
     return found
+
+
+def seconds(found: object) -> float:
+    if type(found) is not float:
+        raise TypeError(f"{found!r} is not seconds")
+    return found
+
+
+def kept_block(height: object, header: object, time: object, best: object) -> KeptBlock:
+    """The KeptBlock of a chain_blocks row; TypeError or ValueError when a
+    column is of another type, or the header is not 80 bytes long."""
+    if header is not None and (not isinstance(header, bytes) or len(header) != 80):
+        raise ValueError(f"{header!r} is not an 80 byte header")
+    if best not in (None, 0, 1) or type(best) is float:
+        raise ValueError(f"{best!r} is not whether a block is on the best chain")
+    return KeptBlock(
+        None if height is None else number(height),
+        header,
+        None if time is None else number(time),
+        None if best is None else bool(best),
+    )
 
 
 def read_filter(found: Mapping[str, object]) -> Filter:

@@ -25,6 +25,7 @@ from loudpi.fuzz.model.values import (
     BitcoinAddress,
     BlockHash,
     Coordinate,
+    FuzzError,
     Key,
     RefusedError,
     Sats,
@@ -860,6 +861,8 @@ class ChainInFile(InFile):
 
     def test_a_file_store_keeps_the_chain_and_a_memory_store_does_not(self) -> None:
         self.assertIs(fuzz_package.ChainStore, ChainStore)
+        self.assertIs(fuzz_package.ChainKept, ChainKept)
+        self.assertIs(fuzz_package.KeptBlock, KeptBlock)
         store = self.file()
         self.assertIsInstance(store, ChainStore)
         self.assertNotIsInstance(MemoryStore(), ChainStore)
@@ -928,6 +931,42 @@ class ChainInFile(InFile):
         again = FileStore(path)
         self.addCleanup(again.close)
         with self.assertRaises(RefusedError):
+            again.chain_kept()
+
+    def test_a_block_row_of_the_wrong_type_or_a_header_not_80_bytes_is_refused(self) -> None:
+        path = self.folder() / "kept.db"
+        for change in (
+            "UPDATE chain_blocks SET header = x'00'",
+            "UPDATE chain_blocks SET header = 'text'",
+            "UPDATE chain_blocks SET height = 'ten'",
+            "UPDATE chain_blocks SET time = 1.5",
+            "UPDATE chain_blocks SET best = 2",
+            "UPDATE chain SET read = 'noon'",
+        ):
+            with self.subTest(change=change):
+                store = FileStore(path)
+                store.keep_chain(kept_chain(10, 11))
+                store.close()
+                with sqlite3.connect(path) as db:
+                    db.execute(change)
+                db.close()
+                again = FileStore(path)
+                with self.assertRaises(RefusedError):
+                    again.chain_kept()
+                again.keep_chain(kept_chain(10, 11))
+                again.close()
+
+    def test_a_chain_table_that_does_not_read_is_a_fuzz_error(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        store.keep_chain(kept_chain(10))
+        store.close()
+        with sqlite3.connect(path) as db:
+            db.execute("DROP TABLE chain_blocks")
+        db.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        with self.assertRaises(FuzzError):
             again.chain_kept()
 
     def test_a_closed_file_store_refuses_the_chain(self) -> None:

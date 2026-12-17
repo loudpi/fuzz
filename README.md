@@ -246,20 +246,9 @@ so call them from such a thread through `asyncio.to_thread`. Once stopped,
 every read and send is live.
 
 The store is `fuzz.MemoryStore`, lost at exit, or `fuzz.FileStore(path)`,
-one `sqlite3` file held across a restart. A `FileStore` is a
-`ChainStore` too: `kept.chain` keeps there the genesis, the tip, each
-followed history at that tip, the transactions patron proofs name, and
-each of their blocks with its height, header, time and whether it is on
-the best chain. On a file it reads each such block's header once, and
-`kept.chain.header` answers it. A kept mode started again on the file
-answers `kept.client`'s chain reads from it at once, Esplora reachable or
-not: the file's tip stands until a tip read succeeds, and
-`lag().chain.behind` counts from the time it was read. It then catches up
-as it runs: a head from each history kept, the newest blocks asked again
-at a new tip, and the whole read a day after the last one. With a
-`MemoryStore`, `kept.chain` keeps nothing across a restart and reads no
-header. Both keep the newest version per
-coordinate and every kind 5, up to the counts per key in `fuzz.Caps`. Of
+one `sqlite3` file held across a restart. `MemoryStore` and `FileStore`
+both keep the newest version per coordinate and every kind 5, up to the
+counts per key in `fuzz.Caps`. Of
 the address records naming a followed Bitcoin address, those of at most
 `Caps.keys` keys the program does not name are kept; a further key's
 record comes back once that key names a second address. A key whose
@@ -275,6 +264,28 @@ a followed address go last, and a kind 5 goes only after the events it
 names. An event this cap dropped is read again once the program names its
 key or a filter matching it. A `FileStore` file of 0.3.0 or 0.4.0 opens,
 and is brought to the layout that holds the filters named and the chain.
+
+A `FileStore` is a `fuzz.ChainStore` too, which keeps a `fuzz.ChainKept`
+with a `fuzz.KeptBlock` per block: `kept.chain` keeps there the genesis,
+the tip, each followed history at that tip, the transactions patron
+proofs name, and each of their blocks with its height, header, time and
+whether it is on the best chain. On a file it reads each such block's
+header once, at most 32 an update and after the update's other reads are
+answered from, and `kept.chain.header` answers it. What is still to be
+read again is kept as not known, so a restart reads it again. A kept mode
+started again on the file answers `kept.client`'s chain reads from it at
+once, Esplora reachable or not, and `start` succeeds with Esplora down.
+The file's tip stands, with nothing in `missed`, until a tip read
+succeeds or until it is ten minutes old (`kept_chain.STALE`); after that,
+while Esplora is down, a read reports it missed. `lag().chain.behind`
+counts from the time the file's tip was read. Before its first tip read
+the kept mode reads Esplora's genesis: when it is another chain's, the
+file's chain is dropped and a read refuses the server, as `start` does
+when it finds it. A file kept for another `chain` than the client's is
+not answered from, and is written over. It then catches up as it runs: a
+head from each history kept, the newest blocks asked again at a new tip,
+and the whole read a day after the last one. With a `MemoryStore`,
+`kept.chain` keeps nothing across a restart and reads no header.
 
 `kept.lag()` returns a `fuzz.Lag` without waiting on the network:
 
@@ -330,17 +341,19 @@ answers change.
   `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the
   shapes each of its slots takes: `ChainSource`, `Relays`, `BlobStore`,
   `Signer` and `Wallet`, and `Store`, the kept mode's slot, which holds
-  its events, and `ChainStore`, where `kept.chain` keeps what it read. `keep.py` holds the rules each store keeps events by, under its
+  its events, and `ChainStore`, where `kept.chain` keeps what it read.
+  `keep.py` holds the rules each store keeps events by, under its
   `Caps`; `memory.py` holds `MemoryStore`, and `file.py` holds `FileStore`,
   the same rules in one `sqlite3` file that holds its events, and what
-  `kept.chain` read, across a restart. `kept.py` holds `fuzz.Kept`, the kept mode beside a
-  `fuzz.Client`: it follows on relays what a read of the keys and sets a
-  program names asks, keeps it in a `Store`, and answers `kept.client`'s
-  reads from it, the values it does not follow read live. It also holds
-  the lag report, `Lag` and `RelayLag`. `kept_chain.py` holds `kept.chain`,
-  which keeps the tip, the followed histories, the proven transactions and
-  which of their blocks are on the best chain, and on a `ChainStore` their
-  headers, and passes every other chain call to the chain server. It also holds `ChainLag`. `network.py`
+  `kept.chain` read, across a restart. `kept.py` holds `fuzz.Kept`, the
+  kept mode beside a `fuzz.Client`: it follows on relays what a read of
+  the keys and sets a program names asks, keeps it in a `Store`, and
+  answers `kept.client`'s reads from it, the values it does not follow
+  read live. It also holds the lag report, `Lag` and `RelayLag`.
+  `kept_chain.py` holds `kept.chain`, which keeps the tip, the followed
+  histories, the proven transactions and which of their blocks are on the
+  best chain, and on a `ChainStore` their headers, and passes every other
+  chain call to the chain server. It also holds `ChainLag`. `network.py`
   holds each network's first block and the forms of a relay URL and an
   Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,

@@ -122,9 +122,11 @@ class Party:
 class Chain:
     """A chain server of regtest that answers each history and each head,
     whole, from histories and each transaction from txs, noting each txid
-    asked and the name of each call; with down, each call fails."""
+    asked and the name of each call; with down, each call fails. first is
+    the genesis it serves."""
 
     def __init__(self) -> None:
+        self.first = GENESIS["regtest"]
         self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
         self.txs: dict[Txid, ChainTx] = {}
         self.asked: list[Txid] = []
@@ -138,7 +140,7 @@ class Chain:
 
     def genesis(self, timeout: float) -> BlockHash:
         self.note("genesis")
-        return GENESIS["regtest"]
+        return self.first
 
     def tip(self, timeout: float) -> BlockHash:
         self.note("tip")
@@ -284,11 +286,12 @@ class Rig:
         kinds: Sequence[int] = (),
         filters: Sequence[Filter] = (),
         store: Store | None = None,
+        network: str = "regtest",
     ) -> None:
         self.chain = Chain()
         self.relays = Served(events)
         self.client = Client(
-            chain="regtest",
+            chain=network,
             chain_server=self.chain,
             read_relays=[READ],
             write_relays=[WRITE],
@@ -800,12 +803,69 @@ class Restarts(unittest.TestCase):
         self.assertEqual(seen(found), seen(live))
         self.assertEqual(found.missed, Missed())
         again.settle()
-        self.assertEqual(again.chain.calls, ["tip"])
+        self.assertEqual(again.chain.calls, ["genesis"])
         found, asked = again.read(publishers=named, patrons=patrons)
         self.assertEqual(asked, [])
-        self.assertEqual(again.chain.calls, ["tip"])
+        self.assertEqual(again.chain.calls, ["genesis"])
         self.assertEqual(seen(found), seen(live))
         self.assertEqual(found.missed, Missed())
+
+    def kept_file(self) -> tuple[Path, Rig, Reading]:
+        """A file a kept mode kept p's and q's chain reads in, the kept mode
+        stopped; a Rig that read with it, and a live read of them."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "kept.db"
+        p, q, a, b = Party(), Party(), Party(), Party()
+        proof_tx = paying(3, b.address)
+        proof = q.sign(drafts.patron_proof(proof_tx.transaction.txid))
+        events = [p.record(), a.record(), b.record(), proof, a.publication(1)]
+        rig = Rig(events, publishers=[p.key], patrons=[q.key], store=FileStore(path))
+        rig.chain.histories[p.address] = (paying(1, a.address),)
+        rig.chain.txs[proof_tx.transaction.txid] = proof_tx
+        live = rig.client.read(publishers=[p.key], patrons=[q.key], timeout=5.0)
+        rig.settle()
+        rig.read(publishers=[p.key], patrons=[q.key])
+        rig.kept.stop()
+        return path, rig, live
+
+    def test_a_start_on_a_file_with_the_chain_server_down_answers_from_the_file(self) -> None:
+        path, rig, live = self.kept_file()
+        named, patrons = list(rig.kept.publishers), list(rig.kept.patrons)
+        again = Rig(rig.relays.events, publishers=named, patrons=patrons, store=FileStore(path))
+        self.addCleanup(again.kept.stop)
+        again.chain.down = True
+        again.loop.auto = True
+        again.kept.start(timeout=1.0)
+        self.assertEqual(again.chain.calls, ["genesis"])
+        found = again.kept.client.read(publishers=named, patrons=patrons, timeout=5.0)
+        self.assertEqual(seen(found), seen(live))
+        self.assertEqual(found.missed, Missed())
+
+    def test_a_start_on_a_file_whose_chain_server_serves_another_chain_is_refused(self) -> None:
+        path, rig, _ = self.kept_file()
+        named = list(rig.kept.publishers)
+        again = Rig(rig.relays.events, publishers=named, store=FileStore(path))
+        again.chain.first = GENESIS["signet"]
+        again.loop.auto = True
+        with self.assertRaises(RefusedError):
+            again.kept.start(timeout=1.0)
+        self.assertFalse(again.loop.running)
+        self.assertIsNone(again.kept.chain.lag().tip)
+
+    def test_a_file_kept_for_another_chain_is_not_answered_from(self) -> None:
+        path, rig, _ = self.kept_file()
+        named = list(rig.kept.publishers)
+        with self.assertLogs("loudpi.fuzz.kept_chain", "WARNING"):
+            again = Rig(
+                rig.relays.events, publishers=named, store=FileStore(path), network="signet"
+            )
+        self.addCleanup(again.kept.stop)
+        again.chain.first = GENESIS["signet"]
+        self.assertIsNone(again.kept.chain.lag().tip)
+        again.loop.auto = True
+        again.kept.start(timeout=1.0)
+        self.assertEqual(again.chain.calls[:2], ["genesis", "tip"])
 
     def test_a_kept_mode_on_a_memory_store_keeps_no_chain_across_a_restart(self) -> None:
         p, a = Party(), Party()
