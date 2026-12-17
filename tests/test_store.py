@@ -1,8 +1,8 @@
 """The keep rules, MemoryStore and FileStore: the newest version per
 coordinate, every kind 5 kept, each cap, the ids negentropy is given, and
-the marks, each class run against both stores; and a file reopened. A
-store takes events already checked, so these events carry only the fields
-a store reads and no signature."""
+the marks, each class run against both stores; and a file reopened, with
+what kept.chain keeps in it. A store takes events already checked, so
+these events carry only the fields a store reads and no signature."""
 
 import hashlib
 import json
@@ -14,13 +14,36 @@ from dataclasses import fields
 from pathlib import Path
 from unittest import mock
 
+import loudpi.fuzz as fuzz_package
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import keep
 from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.keep import Caps, Event
 from loudpi.fuzz.memory import MemoryStore, Tables
-from loudpi.fuzz.model.values import Coordinate, Key, RefusedError
-from loudpi.fuzz.ports import Added, Filter, Follows, Refused, Store
+from loudpi.fuzz.model.chain import Transaction
+from loudpi.fuzz.model.values import (
+    BitcoinAddress,
+    BlockHash,
+    Coordinate,
+    FuzzError,
+    Key,
+    RefusedError,
+    Sats,
+    Txid,
+)
+from loudpi.fuzz.ports import (
+    Added,
+    ChainKept,
+    ChainStore,
+    ChainTx,
+    Filter,
+    Follows,
+    History,
+    KeptBlock,
+    Refused,
+    Store,
+)
+from loudpi.fuzz.wire import Output
 
 P, Q, K1, K2, K3 = (Key(c * 64) for c in "abcde")
 X, Y, Z = "bc1qxxxx", "bc1qyyyy", "bc1qzzzz"
@@ -742,6 +765,8 @@ class Reopened(InFile):
             db.execute("ALTER TABLE follows DROP COLUMN extra")
             db.execute("INSERT INTO follows VALUES (?, '[]', '[]')", (json.dumps([P]),))
             db.execute("PRAGMA user_version = 2")
+            for table in CHAIN_TABLES:
+                db.execute(f"DROP TABLE {table}")
         db.close()
         store = FileStore(path)
         self.assertEqual(store.follows, follows)
@@ -782,3 +807,172 @@ class Reopened(InFile):
             store.events([Filter(kinds=())])
         with self.assertRaises(RefusedError):
             store.follow(Follows())
+
+
+CHAIN_TABLES = ("chain", "chain_histories", "chain_transactions", "chain_blocks")
+
+
+def paid(n: int) -> BitcoinAddress:
+    return BitcoinAddress(b"\x00\x14" + hashlib.sha256(f"address {n}".encode()).digest()[:20])
+
+
+def hash_of(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def chain_tx(n: int, height: int | None = None) -> ChainTx:
+    """Transaction n paying address n and spending from address n + 1, at
+    height in its own block at its time, or in the mempool."""
+    outputs = (Output(paid(n), Sats(1000)), Output(b"\x6a\x01\x00", Sats(0)))
+    found = Transaction(Txid(hash_of(f"tx {n}")), outputs, (Output(paid(n + 1), Sats(5000)),))
+    if height is None:
+        return ChainTx(found, None)
+    return ChainTx(found, BlockHash(hash_of(f"block {height}")), height, 1_700_000_000 + height)
+
+
+def kept_chain(*heights: int) -> ChainKept:
+    """kept.chain's state: address 1's history, a payment in the mempool
+    and one at each height; address 2's, empty and not complete;
+    transaction 9 at the first height; and each block, the first with no
+    header read and no best chain asked."""
+    txs = (chain_tx(0), *(chain_tx(h, h) for h in heights))
+    blocks = {
+        BlockHash(hash_of(f"block {h}")): KeptBlock(
+            h, None if n == 0 else bytes([h]) * 80, 1_700_000_000 + h, None if n == 0 else True
+        )
+        for n, h in enumerate(heights)
+    }
+    return ChainKept(
+        genesis=BlockHash(hash_of("genesis")),
+        tip=BlockHash(hash_of(f"tip {max(heights)}")),
+        read=1_800_000_000.5,
+        day=1_799_990_000.25,
+        histories={paid(1): History(txs, True), paid(2): History((), False)},
+        transactions={Txid(hash_of("tx 9")): chain_tx(9, heights[0])},
+        blocks=blocks,
+    )
+
+
+class ChainInFile(InFile):
+    def file(self) -> FileStore:
+        store = FileStore(self.folder() / "kept.db")
+        self.addCleanup(store.close)
+        return store
+
+    def test_a_file_store_keeps_the_chain_and_a_memory_store_does_not(self) -> None:
+        self.assertIs(fuzz_package.ChainStore, ChainStore)
+        self.assertIs(fuzz_package.ChainKept, ChainKept)
+        self.assertIs(fuzz_package.KeptBlock, KeptBlock)
+        store = self.file()
+        self.assertIsInstance(store, ChainStore)
+        self.assertNotIsInstance(MemoryStore(), ChainStore)
+        self.assertIsNone(store.chain_kept())
+
+    def test_a_reopened_file_holds_the_chain_kept(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        kept = kept_chain(10, 11)
+        store.keep_chain(kept)
+        self.assertEqual(store.chain_kept(), kept)
+        store.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        self.assertEqual(again.chain_kept(), kept)
+
+    def test_keeping_again_drops_what_is_gone_and_holds_what_changed(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        store.keep_chain(kept_chain(10, 11))
+        later = kept_chain(11, 12)
+        moved = dict(later.histories)
+        del moved[paid(2)]
+        store.keep_chain(ChainKept(later.genesis, later.tip, 5.0, 6.0, moved, {}, later.blocks))
+        store.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        found = again.chain_kept()
+        assert found is not None
+        self.assertEqual(found.histories, moved)
+        self.assertEqual(found.transactions, {})
+        self.assertEqual(found.blocks, later.blocks)
+        self.assertEqual((found.tip, found.read, found.day), (later.tip, 5.0, 6.0))
+
+    def test_a_chain_with_no_tip_or_genesis_yet_is_kept(self) -> None:
+        store = self.file()
+        empty = ChainKept(None, None, None, 7.0, {}, {}, {})
+        store.keep_chain(empty)
+        self.assertEqual(store.chain_kept(), empty)
+
+    def test_a_file_of_layout_3_opens_and_keeps_the_chain_after(self) -> None:
+        path = self.folder() / "kept.db"
+        FileStore(path).close()
+        with sqlite3.connect(path) as db:
+            for table in CHAIN_TABLES:
+                db.execute(f"DROP TABLE {table}")
+            db.execute("PRAGMA user_version = 3")
+        db.close()
+        store = FileStore(path)
+        self.assertIsNone(store.chain_kept())
+        kept = kept_chain(10)
+        store.keep_chain(kept)
+        store.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        self.assertEqual(again.chain_kept(), kept)
+
+    def test_a_chain_row_that_does_not_read_is_refused(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        store.keep_chain(kept_chain(10))
+        store.close()
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE chain_transactions SET tx = '{}'")
+        db.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        with self.assertRaises(RefusedError):
+            again.chain_kept()
+
+    def test_a_block_row_of_the_wrong_type_or_a_header_not_80_bytes_is_refused(self) -> None:
+        path = self.folder() / "kept.db"
+        for change in (
+            "UPDATE chain_blocks SET header = x'00'",
+            "UPDATE chain_blocks SET header = 'text'",
+            "UPDATE chain_blocks SET height = 'ten'",
+            "UPDATE chain_blocks SET time = 1.5",
+            "UPDATE chain_blocks SET best = 2",
+            "UPDATE chain SET read = 'noon'",
+        ):
+            with self.subTest(change=change):
+                store = FileStore(path)
+                store.keep_chain(kept_chain(10, 11))
+                store.close()
+                with sqlite3.connect(path) as db:
+                    db.execute(change)
+                db.close()
+                again = FileStore(path)
+                with self.assertRaises(RefusedError):
+                    again.chain_kept()
+                again.keep_chain(kept_chain(10, 11))
+                again.close()
+
+    def test_a_chain_table_that_does_not_read_is_a_fuzz_error(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        store.keep_chain(kept_chain(10))
+        store.close()
+        with sqlite3.connect(path) as db:
+            db.execute("DROP TABLE chain_blocks")
+        db.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        with self.assertRaises(FuzzError):
+            again.chain_kept()
+
+    def test_a_closed_file_store_refuses_the_chain(self) -> None:
+        store = FileStore(self.folder() / "kept.db")
+        store.close()
+        with self.assertRaises(RefusedError):
+            store.chain_kept()
+        with self.assertRaises(RefusedError):
+            store.keep_chain(kept_chain(10))

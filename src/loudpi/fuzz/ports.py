@@ -4,6 +4,8 @@ slot of fuzz.Client (everything the library plugs in is a slot).
 - ChainSource, the chain server, and what it answers: ChainTx, History,
   and Head, the newest part of a history, which kept_up brings a kept
   History up to date with.
+- ChainStore, where kept.chain keeps what it read across a restart, as a
+  ChainKept with a KeptBlock per block: FileStore is one.
 - Relays, the Nostr relays, asked with Filters, answering a RelayAnswer
   with a RelayReport per relay read, and an Outcome per relay sent to.
 - Store, a slot of the kept mode, not of fuzz.Client: the events the kept
@@ -20,7 +22,7 @@ Each timeout is the seconds the call has left.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from .model.chain import Transaction
 from .model.values import (
@@ -39,12 +41,14 @@ from .model.values import (
 class ChainTx:
     """A transaction as the chain server gives it, with the output each input
     spends (the server is trusted for them), the block that holds it, None
-    while it is in the mempool, and that block's height, None when the
-    server gives none."""
+    while it is in the mempool, and that block's height and time, in
+    seconds since 1970 as its header holds it, each None when the server
+    gives none."""
 
     transaction: Transaction
     block: BlockHash | None
     height: int | None = None
+    time: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,9 +97,58 @@ class ChainSource(Protocol):
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None: ...
 
+    def header(self, block: BlockHash, timeout: float) -> bytes:
+        """The 80 byte header of block."""
+        ...
+
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         """Send a signed transaction; refuse mainnet unless live is True."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class KeptBlock:
+    """A block of what kept.chain keeps: its height, None when the server
+    gave none; its 80 byte header, None until read; its time, from the
+    header once read, else as the server gave it; and whether it is on the
+    best chain of the kept tip, None until asked."""
+
+    height: int | None
+    header: bytes | None
+    time: int | None
+    best: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class ChainKept:
+    """What kept.chain keeps across a restart: the genesis; the tip; read,
+    the time of day of the last tip read that succeeded, and day, of the
+    last whole read, each in seconds since 1970; the history of each
+    followed address read at the tip; each transaction a followed patron's
+    proof names; and each block of those. What kept.chain is still to read
+    again is kept as not known: a history due a whole read as not
+    complete, a block to be asked again with best None, and a transaction
+    to be read again not at all."""
+
+    genesis: BlockHash | None
+    tip: BlockHash | None
+    read: float | None
+    day: float
+    histories: Mapping[BitcoinAddress, History]
+    transactions: Mapping[Txid, ChainTx]
+    blocks: Mapping[BlockHash, KeptBlock]
+
+
+@runtime_checkable
+class ChainStore(Protocol):
+    """Where kept.chain keeps what it read, so a fresh start answers from it
+    at once: chain_kept gives what keep_chain kept last, None when it kept
+    nothing. A kept mode whose store is a ChainStore keeps its chain there.
+    Every method may be called from any thread."""
+
+    def chain_kept(self) -> ChainKept | None: ...
+
+    def keep_chain(self, kept: ChainKept) -> None: ...
 
 
 def kept_up(kept: History, head: Head) -> History:

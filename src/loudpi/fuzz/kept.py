@@ -58,7 +58,11 @@ change. It holds no Signer and no Wallet.
   stores nothing.
 - kept.client is a fuzz.Client of the client's settings with kept.relays
   and kept.chain in its slots. Once stopped, kept.chain asks the client's
-  chain server.
+  chain server. When the store is a ChainStore, as a FileStore is,
+  kept.chain keeps what it reads there too, so a kept mode started again
+  on it answers kept.client's chain reads from it at once, the chain
+  server down or not, while the file's tip is under kept_chain.STALE
+  seconds old; a file of another chain is not answered from.
 - lag() says how far behind it is, from the kept loop's status, kept.chain
   and the store's caps, without waiting on the network.
 """
@@ -99,10 +103,11 @@ from .model.values import (
     script_type,
 )
 from .model.view import View, view
-from .network import relay_url
+from .network import GENESIS, relay_url
 from .ports import (
     CAP,
     Added,
+    ChainStore,
     ChainTx,
     Filter,
     Follows,
@@ -410,8 +415,9 @@ class Kept:
     """The kept mode of client, following the publishers, patrons and sets
     named, and beside them kinds of each of their keys and of each set's
     key, and filters. store, a MemoryStore under caps by default, keeps
-    what it follows under its own caps; caps bound step 5. chain_every is
-    the seconds between reads of the chain's tip."""
+    what it follows under its own caps; a store that is a ChainStore, as a
+    FileStore is, keeps kept.chain's reads too. caps bound step 5.
+    chain_every is the seconds between reads of the chain's tip."""
 
     def __init__(
         self,
@@ -447,7 +453,10 @@ class Kept:
         self.thread: threading.Thread | None = None
         self.stopping = threading.Event()
         self.started = self.stopped = False
-        self.chain = KeptChain(client.chain_server, chain_every)
+        file = store if isinstance(store, ChainStore) else None
+        self.chain = KeptChain(
+            client.chain_server, chain_every, file=file, genesis=GENESIS[client.chain]
+        )
         self.relays = KeptRelays(self)
         self.client = Client(
             chain=client.chain,
@@ -514,7 +523,16 @@ class Kept:
         with what is followed, or at the timeout. RefusedError when the chain
         server serves another chain, or for a second start; FuzzError when
         the chain server cannot be read, and it can start again. Once the
-        kept loop runs, a start that fails stops it."""
+        kept loop runs, a start that fails stops it.
+
+        On a store that kept kept.chain's reads of the client's chain, the
+        genesis the file kept stands in for the server's until an update
+        reads it: a start with the chain server down succeeds, and
+        kept.client answers from the file, with nothing missed while its
+        tip is under kept_chain.STALE seconds old. When the server's genesis
+        is read during the start and is another, the start fails with
+        RefusedError; when it is read later, the file's chain is dropped and
+        each read of kept.client refuses the server."""
         no_running_loop("start")
         with self.lock:
             if self.started or self.stopped:
@@ -536,6 +554,7 @@ class Kept:
                 if not self._update(left(until)) and self.caught_up():
                     break
                 time.sleep(0.1)
+            self.client.check_genesis(left(until))
         except BaseException:
             self.stop()
             raise

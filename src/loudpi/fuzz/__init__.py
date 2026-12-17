@@ -70,8 +70,11 @@ if TYPE_CHECKING:
     from .model.values import key as key
     from .model.values import txid as txid
     from .ports import BlobStore as BlobStore
+    from .ports import ChainKept as ChainKept
     from .ports import ChainSource as ChainSource
+    from .ports import ChainStore as ChainStore
     from .ports import Filter as Filter
+    from .ports import KeptBlock as KeptBlock
     from .ports import Outcome as Outcome
     from .ports import Relays as Relays
     from .ports import Signer as Signer
@@ -109,13 +112,16 @@ PUBLIC: Final[dict[str, str]] = {
     "BlossomServers": ".adapters.blossom",
     "NoFileError": ".client",
     "Uploaded": ".client",
-    # The kept mode, its lag report, and the stores it keeps events in
-    # under their caps.
+    # The kept mode, its lag report, the stores it keeps events in under
+    # their caps, and where kept.chain keeps what it read.
     "Kept": ".kept",
     "Lag": ".kept",
     "RelayLag": ".kept",
     "ChainLag": ".kept_chain",
     "Store": ".ports",
+    "ChainStore": ".ports",
+    "ChainKept": ".ports",
+    "KeptBlock": ".ports",
     "MemoryStore": ".memory",
     "FileStore": ".file",
     "Caps": ".keep",
