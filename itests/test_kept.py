@@ -7,7 +7,8 @@ bitcoind through a payment, its block and a reorg, a read of kept.client
 asking it nothing, and fuzz.Kept whole: kept.client reads as client reads
 through a publish, a payment, a block and a relay drop, the lag report
 through the drop, and a withdrawal and a deletion that the relay applies
-and the store does not."""
+and the store does not; and kinds and filters a program names beside the
+Fuzz kinds, kept and answered from the store."""
 
 import hashlib
 import json
@@ -19,6 +20,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import fields
 from functools import partial
+from unittest import mock
 
 from nostr_sdk import EventBuilder, Keys, Kind, Tag, Timestamp
 
@@ -473,6 +475,37 @@ class Whole(unittest.TestCase):
             found = same(later)
             self.assertFalse(is_publication(found.view, at_one))
             self.assertFalse(is_publisher(found.view, signer.key))
+
+
+class Extra(unittest.TestCase):
+    def test_kinds_and_filters_named_are_kept_and_answered_as_a_live_read(self) -> None:
+        sandbox = SANDBOX[0]
+        client = sandbox.client()
+        signer, curator = sandbox.signer(), sandbox.signer()
+
+        def post(draft: Draft, by: Signer) -> dict[str, object]:
+            found = by.sign(draft.unsigned(by.key, Seconds(int(time.time()))))
+            outcomes = client.send(found, timeout=10.0)
+            self.assertEqual([o.status for o in outcomes], ["accepted"])
+            return found
+
+        profile = post(Draft(0, (), '{"name":"kept"}'), signer)
+        curation = Filter(kinds=(30003, 10000), authors=(curator.key,))
+        named = Kept(client, publishers=[signer.key], kinds=[0], filters=[curation])
+        with named as kept:
+            self.assertTrue(until(partial(held, kept.store, profile)))
+            picks = post(Draft(30003, (("d", "picks"), ("p", signer.key)), ""), curator)
+            mutes = post(Draft(10000, (("p", signer.key),), ""), curator)
+            self.assertTrue(until(partial(held, kept.store, picks, mutes)))
+            asked = [Filter(kinds=(0,), authors=(signer.key,)), curation]
+            relays = client.read_relays
+            live = client.relays.query(asked, relays, outbox=[], timeout=10.0)
+            with mock.patch.object(client.relays, "query", side_effect=AssertionError("live")):
+                found = kept.relays.query(asked, relays, outbox=[], timeout=10.0)
+            ids = {str(e["id"]) for e in (profile, picks, mutes)}
+            self.assertEqual({str(e["id"]) for e in live.events}, ids)
+            self.assertEqual({str(e["id"]) for e in found.events}, ids)
+            self.assertEqual(found.missed, ())
 
 
 if __name__ == "__main__":

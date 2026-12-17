@@ -11,6 +11,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from os import PathLike
+from typing import cast
 
 from . import _fuzz as fuzz
 from . import keep
@@ -20,8 +21,12 @@ from .memory import copied, ds, unique
 from .model.values import Coordinate, Key, RefusedError
 from .ports import Added, Filter, Follows, Refused
 
+# The follows table's column of extra filters, added to a file of layout 2.
+EXTRA = "extra TEXT NOT NULL DEFAULT '[]'"
 # The layout of the tables, as PRAGMA user_version holds it; 0 in a new file.
-LAYOUT = 2
+# A file of layout 2 is brought to 3 when opened: its follows row gains no
+# extra filters.
+LAYOUT = 3
 TABLES = (
     # Each held event, n is the order stored, never reused, created its
     # created_at up to TOP, place set for an event of which only the newest
@@ -45,9 +50,10 @@ TABLES = (
     "CREATE INDEX refused_aside ON refused (key) WHERE aside IS NOT NULL",
     "CREATE INDEX refused_whole ON refused (n) WHERE whole",
     "CREATE TABLE marks (relay TEXT, item TEXT, at INTEGER, PRIMARY KEY (relay, item))",
-    # The last Follows given, its keys, addresses and sets as JSON lists, in
-    # one row once one is given.
-    "CREATE TABLE follows (keys TEXT NOT NULL, addresses TEXT NOT NULL, sets TEXT NOT NULL)",
+    # The last Follows given, its keys, addresses, sets and extra filters as
+    # JSON lists, each filter as NIP-01 writes it, in one row once one is given.
+    "CREATE TABLE follows (keys TEXT NOT NULL, addresses TEXT NOT NULL, sets TEXT NOT NULL,"
+    f" {EXTRA})",
 )
 # How many rows derived() reads at a time.
 PAGE = 16
@@ -121,8 +127,10 @@ class Rows:
         return self.size
 
     def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
-        """From the cursor on, a few rows at a time. Once none is left the
-        cursor passes the last row held, as n is never reused."""
+        """From the cursor on, a few rows at a time, those a filter of
+        follows.extra matches left out after they are read. The cursor
+        passes each row left out before the first one given, and once none
+        is left the last row held, as n is never reused."""
         if follows != self.scan:
             self.scan, self.cursors = follows, {False: 0, True: 0}
         where = (
@@ -135,20 +143,26 @@ class Rows:
         if not spared:
             given.append(json.dumps(sorted(follows.sets)))
         after = self.cursors[spared]
+        moving = True
         while True:
             rows = self.db.execute(
                 f"SELECT n, event FROM held WHERE n >= ? AND {where} ORDER BY n LIMIT {PAGE}",
                 (after, *given),
             ).fetchall()
             if not rows:
-                if after == self.cursors[spared]:
+                if moving:
                     (last,) = self.db.execute("SELECT coalesce(max(n), 0) FROM held").fetchone()
                     self.cursors[spared] = max(after, last + 1)
                 return
-            if after == self.cursors[spared]:
-                self.cursors[spared] = rows[0][0]
-            for _, text in rows:
-                yield json.loads(text)
+            for n, text in rows:
+                event = json.loads(text)
+                if keep.extra(event, follows):
+                    if moving:
+                        self.cursors[spared] = n + 1
+                    continue
+                if moving:
+                    self.cursors[spared], moving = n, False
+                yield event
             after = rows[-1][0] + 1
 
     def put(self, event: Event) -> None:
@@ -280,17 +294,23 @@ class FileStore:
             (tables,) = self.db.execute("SELECT count(*) FROM sqlite_master").fetchone()
             if layout == 0 and tables:
                 raise RefusedError("a sqlite3 file with tables of another program")
-            if layout not in (0, LAYOUT):
+            if layout not in (0, 2, LAYOUT):
                 raise RefusedError(f"a store file of layout {layout}, not {LAYOUT}")
             if layout == 0:
                 for sql in TABLES:
                     self.db.execute(sql)
+            if layout == 2:
+                self.db.execute(f"ALTER TABLE follows ADD COLUMN {EXTRA}")
+            if layout != LAYOUT:
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
-            for keys, addresses, sets in self.db.execute("SELECT * FROM follows"):
+            for keys, addresses, sets, extra in self.db.execute(
+                "SELECT keys, addresses, sets, extra FROM follows"
+            ):
                 self.follows = Follows(
                     frozenset(map(Key, json.loads(keys))),
                     frozenset(json.loads(addresses)),
                     frozenset(map(Coordinate, json.loads(sets))),
+                    frozenset(map(read_filter, json.loads(extra))),
                 )
 
     def open(self) -> sqlite3.Connection:
@@ -322,10 +342,13 @@ class FileStore:
                 db.executemany("DELETE FROM refused WHERE id = ?", [(id,) for id in gone])
                 db.execute("DELETE FROM follows")
                 db.execute(
-                    "INSERT INTO follows VALUES (?, ?, ?)",
+                    "INSERT INTO follows VALUES (?, ?, ?, ?)",
                     [
-                        json.dumps(sorted(found))
-                        for found in (follows.keys, follows.addresses, follows.sets)
+                        *(
+                            json.dumps(sorted(found))
+                            for found in (follows.keys, follows.addresses, follows.sets)
+                        ),
+                        json.dumps(sorted((f.as_json() for f in follows.extra), key=json.dumps)),
                     ],
                 )
             self.follows = follows
@@ -404,3 +427,21 @@ class FileStore:
         with self.lock:
             self.closed = True
             self.db.close()
+
+
+def read_filter(found: Mapping[str, object]) -> Filter:
+    """A filter from the JSON Filter.as_json writes."""
+    tags = tuple(
+        (name[1:], tuple(cast(list[str], values)))
+        for name, values in found.items()
+        if name.startswith("#")
+    )
+    return Filter(
+        kinds=tuple(cast(list[int], found["kinds"])),
+        authors=tuple(map(Key, cast(list[str], found.get("authors", [])))),
+        tags=tags,
+        ids=tuple(cast(list[str], found.get("ids", []))),
+        since=cast(int | None, found.get("since")),
+        until=cast(int | None, found.get("until")),
+        limit=cast(int | None, found.get("limit")),
+    )

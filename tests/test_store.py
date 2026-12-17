@@ -27,6 +27,7 @@ X, Y, Z = "bc1qxxxx", "bc1qyyyy", "bc1qzzzz"
 RELAY = "wss://relay.example"
 ADDR, PUB, PROOF = fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, fuzz.PATRON_PROOF_KIND
 SET, DELETION, RELAY_LIST = 30003, 5, 10002
+PROFILE, NOTE, MUTES, FILES = 0, 1, 10000, 10063
 
 
 def event(kind: int, key: str, at: int, *tags: tuple[str, str], salt: str = "") -> Event:
@@ -266,6 +267,10 @@ class Capped(InMemory):
         for field in fields(Caps):
             with self.subTest(field.name), self.assertRaises(RefusedError):
                 Caps(**{field.name: 0})
+
+    def test_the_caps_of_0_3_0_keep_their_places_and_extra_comes_last(self) -> None:
+        caps = Caps(2, 2, 2000, 2000, 2000, 500, 2, 7, 9, 11)
+        self.assertEqual((caps.events, caps.refused, caps.extra), (7, 9, 11))
 
 
 class Whole(InMemory):
@@ -553,6 +558,85 @@ class Indexes(unittest.TestCase):
             db.close()
 
 
+class Extra(InMemory):
+    """Events of the filters a program names beside the Fuzz kinds."""
+
+    def test_an_event_an_extra_filter_matches_is_kept_the_newest_per_coordinate(self) -> None:
+        store = self.store()
+        named = Filter(kinds=(PROFILE, FILES, SET), authors=(P,))
+        store.follow(Follows(extra=frozenset({named})))
+        old, new = event(PROFILE, P, 1), event(PROFILE, P, 2)
+        files, books = event(FILES, P, 1, ("server", RELAY)), event(SET, P, 1, ("d", "books"))
+        other = event(PROFILE, Q, 1)
+        store.add([old, new, files, books, other])
+        self.assertEqual(ids(store), {new["id"], files["id"], books["id"]})
+        self.assertEqual(
+            {id for id, _ in store.items([Filter(kinds=(PROFILE,))])},
+            {old["id"], new["id"], other["id"]},
+        )
+
+    def test_over_the_extra_cap_the_newest_stay_and_the_coordinate_or_key_is_named(self) -> None:
+        store = self.store(Caps(extra=1))
+        named = Filter(kinds=(SET, NOTE), authors=(P,))
+        store.follow(Follows(extra=frozenset({named})))
+        first, second = event(SET, P, 1, ("d", "a")), event(SET, P, 2, ("d", "b"))
+        store.add([first])
+        added = store.add([second])
+        self.assertEqual(added.dropped, (first["id"],))
+        self.assertEqual(added.coordinates, (f"{SET}:{P}:a",))
+        old, late = event(NOTE, P, 1), event(NOTE, P, 2)
+        store.add([late])
+        added = store.add([old])
+        self.assertEqual((added.dropped, added.keys), ((old["id"],), ((P, NOTE),)))
+        self.assertEqual(ids(store), {second["id"], late["id"]})
+
+    def test_a_followed_set_an_extra_filter_also_matches_is_kept_past_the_extra_cap(
+        self,
+    ) -> None:
+        store = self.store(Caps(extra=1))
+        mine = Coordinate(f"{SET}:{P}:mine")
+        named = Filter(kinds=(SET,), authors=(P,))
+        store.follow(Follows(sets=frozenset({mine}), extra=frozenset({named})))
+        lists = [event(SET, P, 1, ("d", "mine")), event(SET, P, 2, ("d", "other"))]
+        store.add(lists)
+        self.assertEqual(ids(store), {e["id"] for e in lists})
+
+    def test_events_of_extra_filters_stay_while_derived_events_go(self) -> None:
+        store = self.store(Caps(events=2))
+        mutes = Filter(kinds=(MUTES,), authors=(Q,))
+        store.follow(Follows(keys=frozenset({P}), extra=frozenset({mutes})))
+        derived, muted = publication(K1, "a" * 64), event(MUTES, Q, 1)
+        store.add([derived, muted])
+        added = store.add([publication(P, "a" * 64)])
+        self.assertEqual((added.dropped, added.full), ((derived["id"],), False))
+        self.assertIn(muted["id"], ids(store))
+        added = store.add([publication(P, "b" * 64)])
+        self.assertTrue(added.full)
+        self.assertIn(muted["id"], ids(store))
+
+    def test_an_event_refused_before_an_extra_filter_named_it_is_read_again(self) -> None:
+        store = self.store()
+        profile = event(PROFILE, P, 1)
+        store.add([profile])
+        named = Filter(kinds=(PROFILE,), authors=(P,))
+        self.assertEqual(store.items([named]), ((profile["id"], 1),))
+        store.follow(Follows(extra=frozenset({named})))
+        self.assertEqual(store.items([named]), ())
+        self.assertEqual(store.add([profile]).kept, (profile["id"],))
+
+    def test_an_extra_event_the_whole_store_s_cap_took_comes_back_once_named(self) -> None:
+        store = self.store(Caps(events=1))
+        mutes = Filter(kinds=(MUTES,), authors=(Q,))
+        store.follow(Follows(keys=frozenset({P}), extra=frozenset({mutes})))
+        muted = event(MUTES, Q, 1)
+        store.add([muted])
+        store.follow(Follows(keys=frozenset({P})))
+        store.add([publication(P, "a" * 64)])
+        self.assertIn((muted["id"], 1), store.items([mutes]))
+        store.follow(Follows(keys=frozenset({P}), extra=frozenset({mutes})))
+        self.assertEqual(store.items([mutes]), ())
+
+
 class NewestInFile(InFile, Newest):
     pass
 
@@ -570,6 +654,10 @@ class WholeInFile(InFile, Whole):
 
 
 class ItemsInFile(InFile, Items):
+    pass
+
+
+class ExtraInFile(InFile, Extra):
     pass
 
 
@@ -634,6 +722,35 @@ class Reopened(InFile):
         writer.join()
         self.addCleanup(made[0].close)
         self.assertEqual(ids(made[0]), {one["id"]})
+
+    def test_a_reopened_file_keeps_its_extra_filters(self) -> None:
+        path = self.folder() / "kept.db"
+        named = Filter(kinds=(PROFILE, SET), authors=(P,), tags=(("d", ("books",)),))
+        store = FileStore(path)
+        store.follow(Follows(extra=frozenset({named})))
+        store.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        books = event(SET, P, 1, ("d", "books"))
+        self.assertEqual(again.add([books]).kept, (books["id"],))
+
+    def test_a_file_of_layout_2_opens_with_no_extra_filters_and_keeps_them_after(self) -> None:
+        path = self.folder() / "kept.db"
+        follows = Follows(keys=frozenset({P}))
+        FileStore(path).close()
+        with sqlite3.connect(path) as db:
+            db.execute("ALTER TABLE follows DROP COLUMN extra")
+            db.execute("INSERT INTO follows VALUES (?, '[]', '[]')", (json.dumps([P]),))
+            db.execute("PRAGMA user_version = 2")
+        db.close()
+        store = FileStore(path)
+        self.assertEqual(store.follows, follows)
+        named = Filter(kinds=(PROFILE,), authors=(Q,))
+        store.follow(Follows(keys=frozenset({P}), extra=frozenset({named})))
+        store.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        self.assertEqual(again.follows.extra, frozenset({named}))
 
     def test_a_file_of_a_later_layout_is_refused(self) -> None:
         path = self.folder() / "kept.db"
