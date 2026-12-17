@@ -3,22 +3,29 @@ answered with no call, the rest passed to the server, the tip and each
 head every poll, a reorg above the floor, the blocks of the newest six
 heights asked again at a new tip, a history with a block off the best
 chain read whole, the daily whole read, kept transactions, failures,
-close and the lag report."""
+close and the lag report; and on a FileStore, each kept block's header,
+and a fresh start that answers from the file and then catches up."""
 
 import hashlib
 import math
+import tempfile
 import time
 import unittest
 from collections.abc import Sequence
+from pathlib import Path
 from unittest import mock
 
+from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.kept_chain import DAY, ChainLag, KeptChain
 from loudpi.fuzz.model.chain import Transaction
-from loudpi.fuzz.model.values import BitcoinAddress, BlockHash, FuzzError, Txid
+from loudpi.fuzz.model.values import BitcoinAddress, BlockHash, FuzzError, Sats, Txid
 from loudpi.fuzz.network import GENESIS
 from loudpi.fuzz.ports import ChainTx, Head, History
+from loudpi.fuzz.wire import Output
 
 EVERY = 30.0
+# The time of the block at height 0, and of each one above it a second later.
+TIME = 1_700_000_000
 
 type Call = tuple[str, object]
 
@@ -36,9 +43,20 @@ def txid(n: int) -> Txid:
 
 
 def tx(n: int, height: int | None = None, salt: str = "") -> ChainTx:
-    """Transaction n, in the block at height, or in the mempool."""
-    found = Transaction(txid(n), (), ())
-    return ChainTx(found, None if height is None else block(height, salt), height)
+    """Transaction n, paying address n and spending from address n + 1, in
+    the block at height, at its time, or in the mempool."""
+    paid, spent = Output(address(n), Sats(1000 + n)), Output(address(n + 1), Sats(2000))
+    found = Transaction(txid(n), (paid,), (spent,))
+    if height is None:
+        return ChainTx(found, None)
+    return ChainTx(found, block(height, salt), height, TIME + height)
+
+
+def header(b: BlockHash, at: int) -> bytes:
+    """An 80 byte header of block b at time at. It does not hash to b: the
+    server is trusted for it."""
+    stamp = at.to_bytes(4, "little")
+    return hashlib.sha256(b.encode()).digest() * 2 + b"\x00" * 4 + stamp + b"\x00" * 8
 
 
 def ids(history: History) -> list[tuple[Txid, BlockHash | None]]:
@@ -110,8 +128,11 @@ class Server:
         return self.txs.get(asked)
 
     def header(self, asked: BlockHash, timeout: float) -> bytes:
+        """The header of a block of a transaction it holds, at that
+        transaction's time."""
         self.note("header", asked)
-        return bytes(80)
+        at = next((f.time for f in self.txs.values() if f.block == asked and f.time), TIME)
+        return header(asked, at)
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         self.note("broadcast")
@@ -119,10 +140,37 @@ class Server:
 
 
 class Rig:
-    def __init__(self) -> None:
-        self.server = Server()
+    """kept.chain on a fake server and a fake clock, and on a FileStore at
+    file when one is given. wall is the clock of the time of day."""
+
+    def __init__(
+        self, file: Path | None = None, server: Server | None = None, wall: Clock | None = None
+    ) -> None:
+        self.server = Server() if server is None else server
         self.clock = Clock()
-        self.chain = KeptChain(self.server, EVERY, clock=self.clock)
+        self.wall = Clock() if wall is None else wall
+        if wall is None:
+            self.wall.now = 1_800_000_000.0
+        self.file = file
+        self.store = None if file is None else FileStore(file)
+        self.chain = KeptChain(
+            self.server, EVERY, clock=self.clock, file=self.store, wall=self.wall
+        )
+
+    def restart(self, seconds: float = 100.0) -> Rig:
+        """kept.chain closed, and a fresh one on the same file and server,
+        seconds later; the server's calls cleared."""
+        assert self.store is not None
+        self.chain.close()
+        self.store.close()
+        self.wall.now += seconds
+        again = Rig(self.file, self.server, self.wall)
+        self.server.calls.clear()
+        return again
+
+    def close(self) -> None:
+        if self.store is not None:
+            self.store.close()
 
     def update(self, addresses: Sequence[BitcoinAddress], txids: Sequence[Txid] = ()) -> list[Call]:
         """One update; the calls it made."""
@@ -573,6 +621,160 @@ class Lags(unittest.TestCase):
         self.assertEqual(rig.chain.lag().addresses, ())
         rig.chain.close()
         self.assertEqual(rig.chain.lag(), ChainLag(None, 0.0, ()))
+
+
+class OnFile(unittest.TestCase):
+    def rig(self) -> Rig:
+        """A Rig on a new file."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        found = Rig(Path(folder.name) / "kept.db")
+        self.addCleanup(found.close)
+        return found
+
+    def kept(self) -> tuple[Rig, BitcoinAddress, ChainTx]:
+        """A Rig whose update kept address 1's history, a payment in the
+        mempool and one at height 10, and transaction 3 at height 11."""
+        rig = self.rig()
+        a = address(1)
+        rig.server.place(a, tx(2), tx(1, 10))
+        proof = tx(3, 11)
+        rig.server.txs[proof.transaction.txid] = proof
+        rig.server.best.add(block(11))
+        rig.update([a], [proof.transaction.txid])
+        rig.chain.genesis(1.0)
+        return rig, a, proof
+
+    def test_without_a_file_no_header_is_read_and_a_header_asks_the_server(self) -> None:
+        rig = Rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        self.assertNotIn("header", [name for name, _ in rig.update([a])])
+        self.assertEqual(rig.chain.header(block(10), 1.0), header(block(10), TIME + 10))
+        self.assertEqual(rig.server.calls, [("header", block(10))])
+
+    def test_on_a_file_each_kept_block_s_header_is_read_once_and_answered(self) -> None:
+        rig = self.rig()
+        a = address(1)
+        rig.server.place(a, tx(2), tx(1, 10))
+        calls = rig.update([a])
+        self.assertEqual([c for c in calls if c[0] == "header"], [("header", block(10))])
+        self.assertEqual(rig.chain.header(block(10), 1.0), header(block(10), TIME + 10))
+        self.assertEqual(rig.server.calls, [])
+        rig.server.at = block(1, "tip")
+        self.assertNotIn("header", [name for name, _ in rig.poll([a])])
+
+    def test_a_header_whose_read_failed_is_read_at_the_next_update(self) -> None:
+        rig = self.rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        with mock.patch.object(rig.server, "header", side_effect=FuzzError("down")):
+            rig.update([a])
+        self.assertIn(("header", block(10)), rig.update([a]))
+
+    def test_a_fresh_start_answers_from_the_file_with_the_server_down(self) -> None:
+        rig, a, proof = self.kept()
+        tip = rig.server.at
+        history = rig.chain.history(a, tip, 1.0)
+        again = rig.restart()
+        self.addCleanup(again.close)
+        again.server.down = True
+        chain = again.chain
+        self.assertEqual(chain.genesis(1.0), GENESIS["regtest"])
+        self.assertEqual(chain.tip(1.0), tip)
+        self.assertEqual(chain.history(a, tip, 1.0), history)
+        self.assertEqual(
+            [found.time for found in chain.history(a, tip, 1.0).transactions], [None, TIME + 10]
+        )
+        self.assertTrue(chain.in_best_chain(block(10), 1.0))
+        self.assertEqual(chain.transaction(proof.transaction.txid, 1.0), proof)
+        self.assertEqual(chain.header(block(11), 1.0), header(block(11), TIME + 11))
+        self.assertEqual(again.server.calls, [])
+        self.assertEqual(again.update([a], [proof.transaction.txid]), [("tip", None)])
+        self.assertEqual(chain.tip(1.0), tip)
+        self.assertEqual(chain.history(a, tip, 1.0), history)
+        self.assertEqual(chain.lag(), ChainLag(tip, 100.0 - EVERY, ()))
+
+    def test_a_fresh_start_catches_up_from_the_kept_floor_at_a_new_tip(self) -> None:
+        rig, a, _ = self.kept()
+        again = rig.restart()
+        self.addCleanup(again.close)
+        again.server.place(a, tx(4, 12), tx(1, 10))
+        again.server.at = block(12, "tip")
+        calls = again.update([a])
+        self.assertEqual(calls[0], ("tip", None))
+        self.assertIn(("in_best_chain", block(10)), calls)
+        self.assertIn(("head", (a, False)), calls)
+        self.assertNotIn(("head", (a, True)), calls)
+        self.assertEqual([c for c in calls if c[0] == "header"], [("header", block(12))])
+        tip = again.chain.tip(1.0)
+        self.assertEqual(tip, block(12, "tip"))
+        self.assertEqual(
+            ids(again.chain.history(a, tip, 1.0)), [(txid(4), block(12)), (txid(1), block(10))]
+        )
+        self.assertEqual(again.chain.lag(), ChainLag(tip, 0.0, ()))
+
+    def test_a_fresh_start_a_day_after_the_last_whole_read_reads_every_history_whole(
+        self,
+    ) -> None:
+        rig, a, proof = self.kept()
+        soon = rig.restart(DAY - 100.0)
+        self.addCleanup(soon.close)
+        self.assertIn(("head", (a, False)), soon.update([a], [proof.transaction.txid]))
+        later = soon.restart(200.0)
+        self.addCleanup(later.close)
+        calls = later.update([a], [proof.transaction.txid])
+        self.assertIn(("head", (a, True)), calls)
+        self.assertIn(("transaction", proof.transaction.txid), calls)
+        self.assertIn(("in_best_chain", block(10)), calls)
+
+    def test_the_file_holds_only_what_is_followed_and_kept_at_the_kept_tip(self) -> None:
+        rig = self.rig()
+        a, b, c = address(1), address(2), address(3)
+        rig.server.place(a, tx(1, 10))
+        rig.server.place(b, tx(2, 11))
+        rig.server.place(c, tx(3, 12))
+        rig.update([a, b, c], [txid(1)])
+        rig.server.at = block(1, "tip")
+        head = rig.server.head
+
+        def failing(found: BitcoinAddress, kept: History | None, timeout: float) -> Head:
+            if found == b:
+                raise FuzzError("down")
+            return head(found, kept, timeout)
+
+        with mock.patch.object(rig.server, "head", failing):
+            rig.poll([a, b])
+        self.assertIsNotNone(rig.chain.kept_history(b))
+        again = rig.restart()
+        self.addCleanup(again.close)
+        again.server.down = True
+        self.assertIsNotNone(again.chain.kept_history(a))
+        self.assertIsNone(again.chain.kept_history(b))
+        self.assertIsNone(again.chain.kept_history(c))
+        self.assertIsNone(again.chain.kept_transaction(txid(1)))
+        with self.assertRaises(FuzzError):
+            again.chain.in_best_chain(block(12), 1.0)
+
+    def test_a_chain_closed_writes_nothing_more_to_the_file(self) -> None:
+        rig = self.rig()
+        a = address(1)
+        rig.server.place(a, tx(1, 10))
+        rig.update([a])
+        rig.chain.close()
+        rig.server.place(a, tx(2, 11), tx(1, 10))
+        rig.server.at = block(1, "tip")
+        rig.poll([a])
+        assert rig.store is not None
+        found = rig.store.chain_kept()
+        assert found is not None
+        self.assertEqual(found.tip, block(0, "tip"))
+
+    def test_a_file_that_kept_no_chain_starts_as_memory_does(self) -> None:
+        rig = self.rig()
+        self.assertEqual(rig.chain.lag(), ChainLag(None, math.inf, ()))
+        self.assertEqual(rig.chain.tip(1.0), rig.server.at)
+        self.assertEqual(rig.server.calls, [("tip", None)])
 
 
 if __name__ == "__main__":

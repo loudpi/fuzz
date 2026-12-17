@@ -7,12 +7,15 @@ bitcoind through a payment, its block and a reorg, a read of kept.client
 asking it nothing, and fuzz.Kept whole: kept.client reads as client reads
 through a publish, a payment, a block and a relay drop, the lag report
 through the drop, and a withdrawal and a deletion that the relay applies
-and the store does not; and kinds and filters a program names beside the
-Fuzz kinds, kept and answered from the store."""
+and the store does not; kinds and filters a program names beside the
+Fuzz kinds, kept and answered from the store; and a kept mode started
+again on its FileStore with Esplora unreachable, answering the tip, the
+history, its block times and headers from the file."""
 
 import hashlib
 import json
 import socket
+import tempfile
 import threading
 import time
 import unittest
@@ -20,16 +23,19 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import fields
 from functools import partial
+from pathlib import Path
 from unittest import mock
 
 from nostr_sdk import EventBuilder, Keys, Kind, Tag, Timestamp
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import drafts, testing
+from loudpi.fuzz.adapters.esplora import Esplora
 from loudpi.fuzz.adapters.kept import Loop, Status
 from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.client import Client, Missed, Reading
 from loudpi.fuzz.drafts import Draft
+from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.kept import Kept
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.events import record_message
@@ -39,12 +45,14 @@ from loudpi.fuzz.model.values import (
     BlockHash,
     Coordinate,
     FileHash,
+    FuzzError,
     Key,
     Sats,
     Seconds,
     Txid,
 )
 from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Signer, Store
+from loudpi.fuzz.testing._sandbox import free_port
 
 PUB = fuzz.PUBLICATION_KIND
 SANDBOX: list[testing.Sandbox] = []
@@ -479,6 +487,58 @@ class Whole(unittest.TestCase):
             found = same(later)
             self.assertFalse(is_publication(found.view, at_one))
             self.assertFalse(is_publisher(found.view, signer.key))
+
+
+class Restart(unittest.TestCase):
+    def test_a_kept_mode_started_again_on_its_file_answers_from_it_with_esplora_unreachable(
+        self,
+    ) -> None:
+        sandbox = SANDBOX[0]
+        client = sandbox.client()
+        signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
+        signature = wallet.sign_message(record_message(signer.key))
+        record = drafts.address_record(wallet.address_text, signature, "regtest")
+        outcomes = client.publish(record, signer, timeout=10.0)
+        self.assertEqual([o.status for o in outcomes], ["accepted"])
+        txid = sandbox.pay(payer, [(wallet.address_text, Sats(10_000))], signer.key)
+        block = sandbox.mine()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "kept.db"
+        address, named = wallet.bitcoin_address, [signer.key]
+        with Kept(client, publishers=named, store=FileStore(path), chain_every=0.2) as kept:
+            self.assertTrue(until(partial(placed, kept, address, txid, block)))
+            self.assertTrue(until(lambda: kept.chain.kept_header(block) is not None))
+            live = client.read(publishers=named, timeout=10.0)
+            tip = kept.chain.tip(10.0)
+        paid = client.chain_server.transaction(txid, 10.0)
+        assert paid is not None and paid.time is not None
+        header = client.chain_server.header(block, 10.0)
+        self.assertEqual(int.from_bytes(header[68:72], "little"), paid.time)
+
+        unreachable = Esplora(f"http://127.0.0.1:{free_port()}")
+        with self.assertRaises(FuzzError):
+            unreachable.tip(1.0)
+        down = Client(
+            chain="regtest",
+            chain_server=unreachable,
+            read_relays=client.read_relays,
+            write_relays=client.write_relays,
+            loopback=True,
+        )
+        with Kept(down, publishers=named, store=FileStore(path), chain_every=0.2) as again:
+            self.assertGreater(again.lag().chain.behind, 0.0)
+            self.assertEqual(again.chain.tip(1.0), tip)
+            history = again.chain.history(address, tip, 1.0)
+            found = [t for t in history.transactions if t.transaction.txid == txid]
+            self.assertEqual(
+                [(t.block, t.height, t.time) for t in found], [(block, paid.height, paid.time)]
+            )
+            self.assertTrue(again.chain.in_best_chain(block, 1.0))
+            self.assertEqual(again.chain.header(block, 1.0), header)
+            reading = again.client.read(publishers=named, timeout=10.0)
+            self.assertEqual(reading.missed, Missed())
+            self.assertEqual(seen(reading), seen(live))
 
 
 class Extra(unittest.TestCase):

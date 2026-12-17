@@ -2,14 +2,17 @@
 the same rules as MemoryStore, in tables indexed by id, by place, by kind
 and key, by kind, key and d, and by the Bitcoin address an address record
 names, and holds them, the refused table, the records set aside, the
-marks and the last Follows given across a restart. Every method holds one
-lock over the one connection, opened with check_same_thread=False, so the
-kept loop's thread writes while a program's threads read."""
+marks and the last Follows given across a restart. It is a ChainStore
+too: it holds what kept.chain keeps, the tip, the histories at it, the
+proven transactions and their blocks, and writes again only what changed
+since it last read or wrote them. Every method holds one lock over the one
+connection, opened with check_same_thread=False, so the kept loop's thread
+writes while a program's threads read."""
 
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from os import PathLike
 from typing import cast
 
@@ -18,15 +21,38 @@ from . import keep
 from .events import addressable, replaceable
 from .keep import Caps, Change, Event
 from .memory import copied, ds, unique
-from .model.values import Coordinate, Key, RefusedError
-from .ports import Added, Filter, Follows, Refused
+from .model.chain import Transaction
+from .model.values import (
+    BitcoinAddress,
+    Coordinate,
+    FuzzError,
+    Key,
+    RefusedError,
+    block_hash,
+    sats,
+    txid,
+)
+from .ports import Added, ChainKept, ChainTx, Filter, Follows, History, KeptBlock, Refused
+from .wire import Output
 
 # The follows table's column of extra filters, added to a file of layout 2.
 EXTRA = "extra TEXT NOT NULL DEFAULT '[]'"
 # The layout of the tables, as PRAGMA user_version holds it; 0 in a new file.
-# A file of layout 2 is brought to 3 when opened: its follows row gains no
-# extra filters.
-LAYOUT = 3
+# A file of layout 2 or 3 is brought to 4 when opened: its follows row gains
+# no extra filters, and it gains the chain tables, empty.
+LAYOUT = 4
+# What kept.chain keeps. The one row of chain: the genesis, the tip, the time
+# of day of the last tip read that succeeded and of the last whole read. Each
+# history at that tip by the address's script in hex, each proven
+# transaction, both as the JSON chain_json writes, and each of their blocks.
+CHAIN = (
+    "CREATE TABLE chain (genesis TEXT, tip TEXT, read REAL, day REAL NOT NULL)",
+    """CREATE TABLE chain_histories (address TEXT PRIMARY KEY, complete INTEGER NOT NULL,
+    txs TEXT NOT NULL)""",
+    "CREATE TABLE chain_transactions (txid TEXT PRIMARY KEY, tx TEXT NOT NULL)",
+    """CREATE TABLE chain_blocks (hash TEXT PRIMARY KEY, height INTEGER, header BLOB,
+    time INTEGER, best INTEGER)""",
+)
 TABLES = (
     # Each held event, n is the order stored, never reused, created its
     # created_at up to TOP, place set for an event of which only the newest
@@ -276,6 +302,8 @@ class FileStore:
         self.follows = Follows()
         self.lock = threading.Lock()
         self.closed = False
+        # What the chain tables hold, once read or written.
+        self.chain: ChainKept | None = None
         self.db = sqlite3.connect(path, check_same_thread=False, autocommit=False)
         self.rows = Rows(self.db)
         try:
@@ -294,7 +322,7 @@ class FileStore:
             (tables,) = self.db.execute("SELECT count(*) FROM sqlite_master").fetchone()
             if layout == 0 and tables:
                 raise RefusedError("a sqlite3 file with tables of another program")
-            if layout not in (0, 2, LAYOUT):
+            if layout not in (0, 2, 3, LAYOUT):
                 raise RefusedError(f"a store file of layout {layout}, not {LAYOUT}")
             if layout == 0:
                 for sql in TABLES:
@@ -302,6 +330,8 @@ class FileStore:
             if layout == 2:
                 self.db.execute(f"ALTER TABLE follows ADD COLUMN {EXTRA}")
             if layout != LAYOUT:
+                for sql in CHAIN:
+                    self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
             for keys, addresses, sets, extra in self.db.execute(
                 "SELECT keys, addresses, sets, extra FROM follows"
@@ -423,10 +453,158 @@ class FileStore:
                 [(relay, item, at) for item in followed],
             )
 
+    def chain_kept(self) -> ChainKept | None:
+        """What keep_chain kept last; RefusedError for rows that do not read."""
+        with self.lock, self.open() as db:
+            row = db.execute("SELECT genesis, tip, read, day FROM chain").fetchone()
+            if row is None:
+                self.chain = None
+                return None
+            try:
+                histories = {
+                    BitcoinAddress(bytes.fromhex(address)): History(
+                        tuple(map(read_chain_tx, json.loads(txs))), bool(complete)
+                    )
+                    for address, complete, txs in db.execute(
+                        "SELECT address, complete, txs FROM chain_histories"
+                    )
+                }
+                transactions = {
+                    txid(id): read_chain_tx(json.loads(found))
+                    for id, found in db.execute("SELECT txid, tx FROM chain_transactions")
+                }
+                blocks = {
+                    block_hash(hash): KeptBlock(
+                        height, header, time, None if best is None else bool(best)
+                    )
+                    for hash, height, header, time, best in db.execute(
+                        "SELECT hash, height, header, time, best FROM chain_blocks"
+                    )
+                }
+                genesis, tip, read, day = row
+                self.chain = ChainKept(
+                    None if genesis is None else block_hash(genesis),
+                    None if tip is None else block_hash(tip),
+                    read,
+                    day,
+                    histories,
+                    transactions,
+                    blocks,
+                )
+            except (ValueError, KeyError, TypeError, IndexError) as error:
+                raise RefusedError(f"a chain row that does not read: {error}") from error
+            return self.chain
+
+    def keep_chain(self, kept: ChainKept) -> None:
+        """Keep kept in place of what was kept, writing only the rows that
+        changed since the last chain_kept or keep_chain; FuzzError when the
+        file cannot be written."""
+        with self.lock:
+            db = self.open()
+            before = self.chain
+            try:
+                with db:
+                    if before is None:
+                        for table in ("chain_histories", "chain_transactions", "chain_blocks"):
+                            db.execute(f"DELETE FROM {table}")
+                    db.execute("DELETE FROM chain")
+                    db.execute(
+                        "INSERT INTO chain VALUES (?, ?, ?, ?)",
+                        (kept.genesis, kept.tip, kept.read, kept.day),
+                    )
+                    old = None if before is None else before.histories
+                    rewrite(
+                        db,
+                        "chain_histories",
+                        "address",
+                        {bytes(a).hex(): h for a, h in kept.histories.items()},
+                        None if old is None else {bytes(a).hex(): h for a, h in old.items()},
+                        lambda h: (h.complete, json.dumps([chain_json(t) for t in h.transactions])),
+                    )
+                    rewrite(
+                        db,
+                        "chain_transactions",
+                        "txid",
+                        kept.transactions,
+                        None if before is None else before.transactions,
+                        lambda t: (json.dumps(chain_json(t)),),
+                    )
+                    rewrite(
+                        db,
+                        "chain_blocks",
+                        "hash",
+                        kept.blocks,
+                        None if before is None else before.blocks,
+                        lambda b: (b.height, b.header, b.time, b.best),
+                    )
+            except sqlite3.Error as error:
+                raise FuzzError(f"the store file did not keep the chain: {error}") from error
+            self.chain = kept
+
     def close(self) -> None:
         with self.lock:
             self.closed = True
             self.db.close()
+
+
+def rewrite[K: str, T](
+    db: sqlite3.Connection,
+    table: str,
+    key: str,
+    rows: Mapping[K, T],
+    before: Mapping[K, T] | None,
+    columns: Callable[[T], tuple[object, ...]],
+) -> None:
+    """In table, whose first column is key, delete each row before held
+    that rows does not, and write each of rows that before did not hold as
+    it is: its key, then its columns."""
+    old: Mapping[K, T] = {} if before is None else before
+    db.executemany(f"DELETE FROM {table} WHERE {key} = ?", [(k,) for k in old if k not in rows])
+    changed = [
+        (k, *columns(value))
+        for k, value in rows.items()
+        if k not in old or (old[k] is not value and old[k] != value)
+    ]
+    if changed:
+        marks = ", ".join("?" * len(changed[0]))
+        db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({marks})", changed)
+
+
+def chain_json(tx: ChainTx) -> dict[str, object]:
+    """A ChainTx as JSON: its txid, each output and spent output as its
+    script in hex and its sats, its block, height and time."""
+    found = tx.transaction
+    return {
+        "txid": found.txid,
+        "outputs": [[o.script.hex(), o.sats] for o in found.outputs],
+        "spends": [[o.script.hex(), o.sats] for o in found.spends],
+        "block": tx.block,
+        "height": tx.height,
+        "time": tx.time,
+    }
+
+
+def read_chain_tx(found: Mapping[str, object]) -> ChainTx:
+    """The ChainTx of the JSON chain_json writes; RefusedError, or a
+    ValueError, KeyError or TypeError, when it does not read."""
+
+    def outputs(name: str) -> tuple[Output, ...]:
+        rows = cast(list[list[object]], found[name])
+        return tuple(Output(bytes.fromhex(str(script)), sats(number(n))) for script, n in rows)
+
+    block, height, time = found["block"], found["height"], found["time"]
+    return ChainTx(
+        Transaction(txid(str(found["txid"])), outputs("outputs"), outputs("spends")),
+        None if block is None else block_hash(str(block)),
+        None if height is None else number(height),
+        None if time is None else number(time),
+    )
+
+
+def number(found: object) -> int:
+    if type(found) is not int:
+        raise TypeError(f"{found!r} is not a whole number")
+    return found
 
 
 def read_filter(found: Mapping[str, object]) -> Filter:

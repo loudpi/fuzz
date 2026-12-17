@@ -3,15 +3,18 @@ with the memory store: what it follows on each relay, a read answered from
 the store with no live read, values over a cap or a REQ budget read live,
 relays not caught up and keys a cap dropped in missed, sends kept, follow
 and unfollow, the outbox, the chain reads an update makes, start and stop,
-and the lag report."""
+and the lag report; and on a file store, a read after a restart answered
+from the file with the chain server down."""
 
 import asyncio
 import hashlib
 import math
+import tempfile
 import time
 import unittest
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields
+from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
@@ -24,6 +27,7 @@ from loudpi.fuzz.adapters import _reqs as reqs
 from loudpi.fuzz.adapters.kept import Status
 from loudpi.fuzz.client import Client, Missed, Reading
 from loudpi.fuzz.drafts import Draft
+from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.keep import Caps
 from loudpi.fuzz.kept import Lag, RelayLag
 from loudpi.fuzz.kept_chain import ChainLag
@@ -118,43 +122,49 @@ class Party:
 class Chain:
     """A chain server of regtest that answers each history and each head,
     whole, from histories and each transaction from txs, noting each txid
-    asked and the name of each call."""
+    asked and the name of each call; with down, each call fails."""
 
     def __init__(self) -> None:
         self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
         self.txs: dict[Txid, ChainTx] = {}
         self.asked: list[Txid] = []
         self.calls: list[str] = []
+        self.down = False
+
+    def note(self, name: str) -> None:
+        self.calls.append(name)
+        if self.down:
+            raise FuzzError("down")
 
     def genesis(self, timeout: float) -> BlockHash:
-        self.calls.append("genesis")
+        self.note("genesis")
         return GENESIS["regtest"]
 
     def tip(self, timeout: float) -> BlockHash:
-        self.calls.append("tip")
+        self.note("tip")
         return TIP
 
     def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
-        self.calls.append("in_best_chain")
+        self.note("in_best_chain")
         return True
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
-        self.calls.append("history")
+        self.note("history")
         return History(self.histories.get(address, ()), True)
 
     def head(self, address: BitcoinAddress, kept: History | None, timeout: float) -> Head:
-        self.calls.append("head")
+        self.note("head")
         found = self.histories.get(address, ())
         pool = tuple(tx for tx in found if tx.block is None)
         return Head(pool, tuple(tx for tx in found if tx.block is not None), True, True)
 
     def transaction(self, txid: Txid, timeout: float) -> ChainTx | None:
-        self.calls.append("transaction")
+        self.note("transaction")
         self.asked.append(txid)
         return self.txs.get(txid)
 
     def header(self, block: BlockHash, timeout: float) -> bytes:
-        self.calls.append("header")
+        self.note("header")
         return bytes(80)
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
@@ -273,6 +283,7 @@ class Rig:
         sets: Sequence[str] = (),
         kinds: Sequence[int] = (),
         filters: Sequence[Filter] = (),
+        store: Store | None = None,
     ) -> None:
         self.chain = Chain()
         self.relays = Served(events)
@@ -291,7 +302,7 @@ class Rig:
                 sets=sets,
                 kinds=kinds,
                 filters=filters,
-                store=MemoryStore(caps),
+                store=MemoryStore(caps) if store is None else store,
                 caps=caps,
             )
         self.loop = Loop.made[-1]
@@ -307,11 +318,17 @@ class Rig:
         raise AssertionError("what is followed did not hold still")
 
     def read(
-        self, *, publishers: Sequence[str] = (), sets: Sequence[str] = ()
+        self,
+        *,
+        publishers: Sequence[str] = (),
+        patrons: Sequence[str] = (),
+        sets: Sequence[str] = (),
     ) -> tuple[Reading, list[tuple[Filter, ...]]]:
         """A read of kept.client, and the live queries it made."""
         before = len(self.relays.asked)
-        found = self.kept.client.read(publishers=publishers, sets=sets, timeout=5.0)
+        found = self.kept.client.read(
+            publishers=publishers, patrons=patrons, sets=sets, timeout=5.0
+        )
         return found, self.relays.asked[before:]
 
 
@@ -756,6 +773,48 @@ class Extra(unittest.TestCase):
         self.assertEqual([e["id"] for e in found.events], [lists[1]["id"]])
         self.assertEqual(found.coordinates, (coordinate_of(SET, p.key, "a"),))
         self.assertEqual(rig.kept.lag().capped, ((p.key, SET),))
+
+
+class Restarts(unittest.TestCase):
+    def test_a_read_after_a_restart_on_a_file_store_is_answered_from_the_file(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "kept.db"
+        p, q, a, b = Party(), Party(), Party(), Party()
+        proof_tx = paying(3, b.address)
+        proof = q.sign(drafts.patron_proof(proof_tx.transaction.txid))
+        events = [p.record(), a.record(), b.record(), proof, a.publication(1)]
+        named, patrons = [p.key], [q.key]
+        rig = Rig(events, publishers=named, patrons=patrons, store=FileStore(path))
+        rig.chain.histories[p.address] = (paying(1, a.address),)
+        rig.chain.txs[proof_tx.transaction.txid] = proof_tx
+        live = rig.client.read(publishers=named, patrons=patrons, timeout=5.0)
+        rig.settle()
+        rig.read(publishers=named, patrons=patrons)
+        rig.kept.stop()
+        again = Rig(events, publishers=named, patrons=patrons, store=FileStore(path))
+        self.addCleanup(again.kept.stop)
+        again.chain.down = True
+        found = again.kept.client.read(publishers=named, patrons=patrons, timeout=5.0)
+        self.assertEqual(again.chain.calls, [])
+        self.assertEqual(seen(found), seen(live))
+        self.assertEqual(found.missed, Missed())
+        again.settle()
+        self.assertEqual(again.chain.calls, ["tip"])
+        found, asked = again.read(publishers=named, patrons=patrons)
+        self.assertEqual(asked, [])
+        self.assertEqual(again.chain.calls, ["tip"])
+        self.assertEqual(seen(found), seen(live))
+        self.assertEqual(found.missed, Missed())
+
+    def test_a_kept_mode_on_a_memory_store_keeps_no_chain_across_a_restart(self) -> None:
+        p, a = Party(), Party()
+        events = [p.record(), a.record()]
+        rig = Rig(events, publishers=[p.key])
+        rig.chain.histories[p.address] = (paying(1, a.address),)
+        rig.settle()
+        self.assertIsNone(rig.kept.chain.file)
+        self.assertNotIn("header", rig.chain.calls)
 
 
 class Runs(unittest.TestCase):

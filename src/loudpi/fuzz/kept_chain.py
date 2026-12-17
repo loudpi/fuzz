@@ -29,17 +29,31 @@ them.
   is asked again at the next update. A transaction the server no longer
   gives is dropped.
 - After a tip read that failed, tip asks the server until one succeeds,
-  so a read while the server is down reports it missed. polled is the
-  time of the last tip read, read of the last one that succeeded.
+  so a read while the server is down reports it missed, unless the tip is
+  a file's (below). polled is the time of the last tip read, read of the
+  last one that succeeded.
 - genesis is read once. tip, history at the kept tip, in_best_chain of a
-  kept block and transaction of a kept txid answer from what it keeps;
-  anything else, head, header and broadcast go to the chain server. Once
-  closed, every call but genesis goes to the chain server.
+  kept block, transaction of a kept txid and header of a kept block answer
+  from what it keeps; anything else, head and broadcast go to the chain
+  server. Once closed, every call but genesis goes to the chain server.
 - lag gives the kept tip, the seconds past the time the next tip read was
   due, and each followed address whose history is not kept, not complete
   or not at the kept tip.
+- Given a file, a ChainStore, it reads the header of each block of what it
+  keeps once, a read that failed again at the next update, and answers
+  header of a kept block from it. After each update it keeps in the file
+  the genesis, the tip, the histories at the tip, the transactions, each
+  of their blocks with its height, header, time and whether it is on the
+  best chain, and the time of day of the last tip read and of the last
+  whole read. A fresh start on the file answers from what it holds at once:
+  the file's tip stands until a tip read succeeds, even after one that
+  failed, and lag's behind counts from the time of day it was read. The
+  first update then catches up as any other: a head from each history
+  kept, the blocks of the newest heights asked again at a new tip, and the
+  whole read a DAY after the last one. Without a file it reads no header.
 """
 
+import logging
 import math
 import threading
 import time
@@ -48,7 +62,9 @@ from dataclasses import dataclass, field
 
 from .client import left
 from .model.values import BitcoinAddress, BlockHash, FuzzError, Txid
-from .ports import ChainSource, ChainTx, Head, History, kept_up
+from .ports import ChainKept, ChainSource, ChainStore, ChainTx, Head, History, KeptBlock, kept_up
+
+logger = logging.getLogger(__name__)
 
 # Seconds between the whole reads of everything kept.
 DAY = 86400.0
@@ -61,13 +77,14 @@ _EMPTY = History((), True)
 @dataclass(frozen=True, slots=True)
 class _Kept:
     """What the updates read: the tip, each history with the tip it was
-    read at, each transaction, and whether each block is on the best chain
-    of the tip."""
+    read at, each transaction, whether each block is on the best chain of
+    the tip, and each block's header."""
 
     tip: BlockHash | None = None
     histories: Mapping[BitcoinAddress, tuple[BlockHash, History]] = field(default_factory=dict)
     transactions: Mapping[Txid, ChainTx] = field(default_factory=dict)
     best: Mapping[BlockHash, bool] = field(default_factory=dict)
+    headers: Mapping[BlockHash, bytes] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +116,28 @@ def _off(history: History, off: set[BlockHash]) -> bool:
     return any(tx.block in off for tx in history.transactions)
 
 
+def _time(header: bytes) -> int:
+    """The time an 80 byte block header holds."""
+    return int.from_bytes(header[68:72], "little")
+
+
+def _kept_blocks(held: _Kept, histories: Iterable[History]) -> dict[BlockHash, KeptBlock]:
+    """Each block of histories and of held's transactions, as a file keeps
+    it: its time the header's once read, else a transaction's."""
+    txs = [*(tx for history in histories for tx in history.transactions)]
+    txs += held.transactions.values()
+    times: dict[BlockHash, int] = {}
+    for tx in txs:
+        if tx.block is not None and tx.time is not None:
+            times.setdefault(tx.block, tx.time)
+    found = {}
+    for block, height in _blocks((), txs).items():
+        header = held.headers.get(block)
+        at = times.get(block) if header is None else _time(header)
+        found[block] = KeptBlock(height, header, at, held.best.get(block))
+    return found
+
+
 class KeptChain:
     """kept.chain over server, the chain server; every is the seconds between
     tip reads, clock the monotonic clock. update runs on one thread at a
@@ -110,17 +149,30 @@ class KeptChain:
         every: float,
         *,
         clock: Callable[[], float] = time.monotonic,
+        file: ChainStore | None = None,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self.server = server
         self.every = every
         self.clock = clock
+        self.file = file
+        self.wall = wall
         self.lock = threading.Lock()
+        # Held while what is kept is written to the file.
+        self.writing = threading.Lock()
         self.held = _Kept()
         self.followed: tuple[BitcoinAddress, ...] = ()
         self.closed = False
         self.first: BlockHash | None = None
         self.polled = self.read = float("-inf")
         self.day = clock()
+        # The times of day of read and day, as the file keeps them.
+        self.read_at: float | None = None
+        self.day_at = wall()
+        # Whether the tip is the file's, read in an earlier run, and no tip
+        # read has succeeded since.
+        self.restored = False
+        self.written: ChainKept | None = None
         self.turn = 0
         # What failed or was not given since the tip was last read.
         self.misses: set[Txid] = set()
@@ -129,6 +181,34 @@ class KeptChain:
         self.whole: set[BitcoinAddress] = set()
         self.again: set[Txid] = set()
         self.asks: set[BlockHash] = set()
+        if file is not None:
+            self._restore(file)
+
+    def _restore(self, file: ChainStore) -> None:
+        """Hold what the file kept, its times of day on the monotonic clock."""
+        try:
+            kept = file.chain_kept()
+        except FuzzError, OSError:
+            logger.exception("kept.chain: what the file kept does not read")
+            return
+        if kept is None:
+            return
+        self.written = kept
+        now, today = self.clock(), self.wall()
+        self.first = kept.genesis
+        self.day, self.day_at = now - max(0.0, today - kept.day), kept.day
+        if kept.tip is None or kept.read is None:
+            return
+        self.read, self.read_at = now - max(0.0, today - kept.read), kept.read
+        self.restored = True
+        blocks = kept.blocks.items()
+        self.held = _Kept(
+            kept.tip,
+            {address: (kept.tip, history) for address, history in kept.histories.items()},
+            dict(kept.transactions),
+            {block: found.best for block, found in blocks if found.best is not None},
+            {block: found.header for block, found in blocks if found.header is not None},
+        )
 
     def due(self) -> bool:
         """Whether chain_every seconds passed since the last tip read."""
@@ -163,6 +243,8 @@ class KeptChain:
                 return
             with self.lock:
                 self.polled = self.read = now
+                self.read_at = self.wall()
+                self.restored = False
             self.misses.clear()
             self.failed.clear()
             self.turn += 1
@@ -170,7 +252,7 @@ class KeptChain:
             return
         blocks = _blocks((h for _, h in histories.values()), transactions.values())
         if polled and now - self.day >= DAY:
-            self.day = now
+            self.day, self.day_at = now, self.wall()
             self.whole.update(followed)
             self.again.update(wanted)
             self.asks.update(blocks)
@@ -193,9 +275,14 @@ class KeptChain:
         best = {block: on for block, on in best.items() if block in blocks}
         self.asks &= blocks.keys()
         self._ask(blocks, best, until)
+        headers = {block: found for block, found in was.headers.items() if block in blocks}
+        if self.file is not None:
+            self._headers(blocks, headers, until)
         with self.lock:
-            if not self.closed:
-                self.held = _Kept(tip, histories, transactions, best)
+            if self.closed:
+                return
+            self.held = _Kept(tip, histories, transactions, best, headers)
+        self._write()
 
     def _history(
         self,
@@ -269,6 +356,40 @@ class KeptChain:
                     continue
                 self.asks.discard(block)
 
+    def _headers(
+        self, blocks: Iterable[BlockHash], headers: dict[BlockHash, bytes], until: float
+    ) -> None:
+        """Read the header of each block not in headers; a failed read is
+        tried again at the next update."""
+        for block in blocks:
+            if block not in headers:
+                try:
+                    headers[block] = self.server.header(block, left(until))
+                except FuzzError, OSError:
+                    continue
+
+    def _write(self) -> None:
+        """Keep in the file what is held, when it changed since last kept;
+        a write that fails is logged, and what is held stays as it is."""
+        if self.file is None:
+            return
+        with self.writing:
+            with self.lock:
+                if self.closed:
+                    return
+                held, first, read, day = self.held, self.first, self.read_at, self.day_at
+            at = {a: h for a, (tip, h) in held.histories.items() if tip == held.tip}
+            blocks = _kept_blocks(held, at.values())
+            kept = ChainKept(first, held.tip, read, day, at, held.transactions, blocks)
+            if kept == self.written:
+                return
+            try:
+                self.file.keep_chain(kept)
+            except FuzzError, OSError:
+                logger.exception("kept.chain: the file did not keep what was read")
+                return
+            self.written = kept
+
     def close(self) -> None:
         """Keep nothing more; every call but genesis goes to the server."""
         with self.lock:
@@ -301,6 +422,11 @@ class KeptChain:
         with self.lock:
             return self.held.transactions.get(txid)
 
+    def kept_header(self, block: BlockHash) -> bytes | None:
+        """The header kept of block."""
+        with self.lock:
+            return self.held.headers.get(block)
+
     def genesis(self, timeout: float) -> BlockHash:
         with self.lock:
             first = self.first
@@ -308,11 +434,12 @@ class KeptChain:
             first = self.server.genesis(timeout)
             with self.lock:
                 self.first = first
+            self._write()
         return first
 
     def tip(self, timeout: float) -> BlockHash:
         with self.lock:
-            tip = self.held.tip if self.read >= self.polled else None
+            tip = self.held.tip if self.read >= self.polled or self.restored else None
         return self.server.tip(timeout) if tip is None else tip
 
     def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
@@ -335,7 +462,8 @@ class KeptChain:
         return self.server.transaction(txid, timeout) if found is None else found
 
     def header(self, block: BlockHash, timeout: float) -> bytes:
-        return self.server.header(block, timeout)
+        found = self.kept_header(block)
+        return self.server.header(block, timeout) if found is None else found
 
     def broadcast(self, raw: bytes, timeout: float, *, live: bool = False) -> Txid:
         return self.server.broadcast(raw, timeout, live=live)
