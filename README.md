@@ -19,6 +19,7 @@ Python 3.14. Import it as `from loudpi import fuzz`. Before 1.0.0 a new minor ve
 | `>=0.3,<0.4` | 3.0.0 | 126 | 0 | 0 |
 | `>=0.4,<0.5` | 3.0.0 | 126 | 0 | 0 |
 | `>=0.5,<0.6` | 3.0.0 | 126 | 0 | 0 |
+| `>=0.6,<0.7` | 3.0.0 | 126 | 0 | 0 |
 
 A throwaway key on signet: a file uploaded to Blossom, its publication sent, and the publisher read back.
 
