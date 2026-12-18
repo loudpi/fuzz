@@ -5,7 +5,7 @@ A followed item is one filter with one value where a read's filter holds a
 list: one author for a kind group, one d value for a coordinate, one #i or
 #a value. items() splits filters into items; merged() joins items that differ
 only in that value into one filter, at most VALUES values to a list. A live
-REQ holds merged filters, each with limit 0, at most FILTERS of them and
+REQ holds merged filters, each with limit 1, at most FILTERS of them and
 SIZE bytes of JSON; plan() fills at most budget() REQs, in the order the
 items come, and leaves the rest out. A relay's max_subscriptions comes from
 NIP-11, SUBSCRIPTIONS when it gives none; two stay free, one for the swap of
@@ -97,8 +97,10 @@ def merged(filters: Iterable[Filter]) -> list[Filter]:
 
 
 def live(filter: Filter) -> dict[str, object]:
-    """The filter's JSON in a live REQ: new events only."""
-    return {**filter.as_json(), "limit": 0}
+    """The filter's JSON in a live REQ: new events, and at most one stored
+    event, so the relay sends EOSE. nostr-rs-relay 0.10.0 sends none for a
+    REQ whose filters all have limit 0."""
+    return {**filter.as_json(), "limit": 1}
 
 
 def size(filters: Sequence[Filter]) -> int:

@@ -233,6 +233,7 @@ class Loop:
         self.last: dict[str, float] = {}
         self.negentropy: set[str] = set()
         self.unsure: dict[str, tuple[tuple[str, int], ...]] = {}
+        self.errors: dict[str, tuple[str, float]] = {}
         self.auto = False
         self.late = 0
         self.running = False
@@ -262,7 +263,10 @@ class Loop:
             up, left = url in self.up, self.left.get(url, frozenset())
             used, unsure = url in self.negentropy, self.unsure.get(url, ())
             last = self.last.get(url)
-            found.append(Status(url, up, up, last, used, len(left), unsure, left=left))
+            error, at = self.errors.get(url, (None, None))
+            found.append(
+                Status(url, up, up, last, used, len(left), unsure, error, left=left, error_at=at)
+            )
         return tuple(found)
 
     def deliver(self, events: Sequence[Raw]) -> None:
@@ -981,6 +985,12 @@ class Lags(unittest.TestCase):
         self.assertEqual(found.relays[0].unfollowed, 1)
         self.assertEqual(found.relays[0].unsure, (("item", 5),))
         self.assertEqual(found.relays[1].negentropy, False)
+        self.assertEqual((found.relays[0].error, found.relays[0].error_at), (None, None))
+        rig.loop.errors[READ] = ("NOTICE: slow down", 1000.0)
+        found = rig.kept.lag()
+        self.assertEqual(
+            (found.relays[0].error, found.relays[0].error_at), ("NOTICE: slow down", 1000.0)
+        )
         rig.kept.unfollow(publishers=[p.key])
         rig.settle()
         self.assertEqual(rig.kept.lag().capped, ())

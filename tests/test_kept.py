@@ -1,5 +1,6 @@
 """The kept loop's steps against a fake nostr-sdk client: live REQs swapped
-when the followed items change or the relay closes one, a store that fails,
+when the followed items change or the relay closes one, a relay's last
+error and when it came, logged once while it stays, a store that fails,
 catch-up by REQ page by page, a relay not caught up from each follow
 until the loop takes it, and a start that fails."""
 
@@ -174,6 +175,46 @@ class Swap(unittest.TestCase):
             self.assertFalse(await rig.loop.swap(rig.watch))
 
         asyncio.run(main())
+
+
+class Errors(unittest.TestCase):
+    def test_a_notice_is_the_relay_s_error_logged_once_while_it_stays(self) -> None:
+        async def main() -> list[str]:
+            rig = Rig()
+            rig.loop.publish(rig.watch)
+            self.assertTrue(rig.watch.caught)
+            with self.assertLogs(kept.logger, "WARNING") as logged:
+                for text in ("slow down", "slow down", "stop"):
+                    rig.notes.put(RelayMessage.notice(text))
+                    await rig.settle()
+                    self.assertEqual(rig.watch.error, f"NOTICE: {text}")
+                    self.assertIsNotNone(rig.watch.error_at)
+            return [record.getMessage() for record in logged.records]
+
+        self.assertEqual(
+            asyncio.run(main()), [f"kept: {URL}: NOTICE: slow down", f"kept: {URL}: NOTICE: stop"]
+        )
+
+    def test_an_error_stays_with_its_time_once_the_relay_is_caught_up(self) -> None:
+        async def main() -> kept.Status:
+            rig = Rig()
+            rig.plan(kinds(1))
+            await rig.swaps()
+            rig.fake.refuse = "rate-limited: slow down"
+            rig.plan(kinds(1, 2))
+            await rig.loop.swap(rig.watch)
+            rig.fake.refuse = None
+            await rig.swaps()
+            rig.watch.pending.clear()
+            rig.loop.asks[URL] = rig.watch.asked
+            with mock.patch.object(rig.loop, "connect", return_value=True):
+                await rig.loop.step(rig.watch)
+            return rig.loop.seen[URL]
+
+        found = asyncio.run(main())
+        self.assertTrue(found.caught_up)
+        self.assertIn("rate-limited: slow down", found.error or "")
+        self.assertIsNotNone(found.error_at)
 
 
 def signed(kind: int, at: int, d: str = "x") -> Event:

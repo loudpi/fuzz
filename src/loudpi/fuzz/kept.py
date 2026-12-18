@@ -212,8 +212,11 @@ class RelayLag:
     the read relays (else an outbox relay) and caught up; behind, the
     seconds since it was last caught up, 0.0 while it is, inf when it never
     was; whether its last catch-up used NIP-77; unfollowed, its items over
-    its REQ budget, read live; and unsure, each item and second whose
-    events paging could not read whole."""
+    its REQ budget, read live; unsure, each item and second whose events
+    paging could not read whole; and error, its last error, such as a
+    connect that failed, the reason of a REQ it closed, a NOTICE it sent or
+    no EOSE in time, with error_at, the local time it came, both kept once
+    it is caught up again."""
 
     relay: str
     connected: bool
@@ -223,6 +226,8 @@ class RelayLag:
     negentropy: bool
     unfollowed: int
     unsure: tuple[tuple[str, int], ...]
+    error: str | None = None
+    error_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +262,8 @@ def _relay_lag(url: str, status: Status | None, read: bool, now: float) -> Relay
         status.negentropy,
         status.unfollowed,
         status.unsure,
+        status.error,
+        status.error_at,
     )
 
 

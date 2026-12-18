@@ -87,8 +87,8 @@ class Budget(unittest.TestCase):
             self.assertLessEqual(size, reqs.SIZE)
         self.assertGreater(len(plan.reqs), 1)
 
-    def test_a_live_filter_asks_for_new_events_only(self) -> None:
-        self.assertEqual(reqs.live(Filter(kinds=(PUB,), authors=(P,)))["limit"], 0)
+    def test_a_live_filter_asks_for_one_stored_event_so_every_relay_ends_it(self) -> None:
+        self.assertEqual(reqs.live(Filter(kinds=(PUB,), authors=(P,)))["limit"], 1)
 
 
 def note(at: int, n: int = 0) -> JsonObject:

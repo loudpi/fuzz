@@ -82,7 +82,7 @@ def silent() -> Iterator[str]:
 def raw(answer: Answer) -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
     each text message a client sends, the messages answer gives for it, its
-    URL. Closed on exit."""
+    URL; it gives a plain HTTP request no answer. Closed on exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
@@ -96,10 +96,15 @@ def raw(answer: Answer) -> Iterator[str]:
                 asked += chunk
             lines = asked.decode().split("\r\n")
             key = next(
-                line.split(":", 1)[1].strip()
-                for line in lines
-                if line.lower().startswith("sec-websocket-key:")
+                (
+                    line.split(":", 1)[1].strip()
+                    for line in lines
+                    if line.lower().startswith("sec-websocket-key:")
+                ),
+                None,
             )
+            if key is None:  # a plain HTTP request, such as a NIP-11 fetch
+                return
             accept = base64.b64encode(
                 hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest()
             ).decode()

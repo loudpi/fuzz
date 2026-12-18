@@ -2,7 +2,9 @@
 127.0.0.1: live events after EOSE, a drop and its catch-up with and without
 NIP-77, a backdated event, a key followed later, a set of 500 items, a
 follow change across REQs, a relay followed again at once, the REQ budget,
-the host guard, fuzz.Client beside it on the main thread, kept.chain on
+an empty relay that sends no EOSE for a REQ of limit 0 alone, and the
+errors of a relay that sends NOTICE, closes each REQ or never answers, the
+host guard, fuzz.Client beside it on the main thread, kept.chain on
 bitcoind through a payment, its block and a reorg, a read of kept.client
 asking it nothing, and fuzz.Kept whole: kept.client reads as client reads
 through a publish, a payment, a block and a relay drop, the lag report
@@ -30,6 +32,7 @@ from nostr_sdk import EventBuilder, Keys, Kind, Tag, Timestamp
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import drafts, testing
+from loudpi.fuzz.adapters import kept as adapter
 from loudpi.fuzz.adapters.esplora import Esplora
 from loudpi.fuzz.adapters.kept import Loop, Status
 from loudpi.fuzz.adapters.relays import NostrRelays
@@ -53,6 +56,8 @@ from loudpi.fuzz.model.values import (
 )
 from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Signer, Store
 from loudpi.fuzz.testing._sandbox import free_port
+
+from .processes import raw, silent
 
 PUB = fuzz.PUBLICATION_KIND
 SANDBOX: list[testing.Sandbox] = []
@@ -249,6 +254,70 @@ class Change(unittest.TestCase):
             loop.follow(relay.url, items)
             self.assertTrue(until(caught_up(loop, relay.url)))
             self.assertEqual(status(loop, relay.url).unfollowed, 1)
+
+
+def rs_relay(asked: list[object]) -> list[list[object]]:
+    """An empty relay that answers as nostr-rs-relay 0.10.0 does: no EOSE for
+    a REQ whose filters all have limit 0, EOSE for any other REQ; and
+    NEG-ERR for NIP-77."""
+    if asked[0] == "REQ":
+        filters = asked[2:]
+        if all(isinstance(f, dict) and f.get("limit") == 0 for f in filters):
+            return []
+        return [["EOSE", asked[1]]]
+    if asked[0] == "NEG-OPEN":
+        return [["NEG-ERR", asked[1], "error: no negentropy here"]]
+    return []
+
+
+def noting(asked: list[object]) -> list[list[object]]:
+    """An empty relay that sends a NOTICE before each EOSE."""
+    if asked[0] == "REQ":
+        return [["NOTICE", "slow down"], ["EOSE", asked[1]]]
+    if asked[0] == "NEG-OPEN":
+        return [["NEG-ERR", asked[1], "error: no negentropy here"]]
+    return []
+
+
+def closing(asked: list[object]) -> list[list[object]]:
+    """A relay that closes every REQ."""
+    return [["CLOSED", asked[1], "blocked: not here"]] if asked[0] == "REQ" else []
+
+
+class Empty(unittest.TestCase):
+    def test_a_relay_that_sends_no_eose_for_limit_0_alone_is_caught_up(self) -> None:
+        with raw(rs_relay) as url, running() as (loop, _):
+            loop.follow(url, [publications(Keys.generate())])
+            self.assertTrue(until(caught_up(loop, url)))
+            self.assertIsNone(status(loop, url).error)
+
+    def test_a_notice_is_the_relay_s_error_with_its_time(self) -> None:
+        with raw(noting) as url, running() as (loop, _):
+            before = time.time()
+            loop.follow(url, [publications(Keys.generate())])
+            self.assertTrue(until(caught_up(loop, url)))
+            found = status(loop, url)
+            self.assertEqual(found.error, "NOTICE: slow down")
+            self.assertTrue(before <= (found.error_at or 0.0) <= time.time())
+
+    def test_a_relay_that_closes_each_req_is_not_caught_up_and_says_why(self) -> None:
+        with raw(closing) as url, running() as (loop, _):
+            before = time.time()
+            loop.follow(url, [publications(Keys.generate())])
+            self.assertTrue(until(lambda: status(loop, url).error is not None, 10.0))
+            found = status(loop, url)
+            self.assertFalse(found.caught_up)
+            self.assertIn("blocked: not here", found.error or "")
+            self.assertTrue(before <= (found.error_at or 0.0) <= time.time())
+
+    def test_a_relay_that_never_answers_says_it_had_no_eose_in_time(self) -> None:
+        with mock.patch.object(adapter, "WAIT", 1.0), silent() as url, running() as (loop, _):
+            loop.follow(url, [publications(Keys.generate())])
+            self.assertTrue(until(lambda: status(loop, url).error is not None, 10.0))
+            found = status(loop, url)
+            self.assertFalse(found.caught_up)
+            self.assertIn("no EOSE in 1.0 s", found.error or "")
+            self.assertIsNotNone(found.error_at)
 
 
 class Guard(unittest.TestCase):
@@ -458,6 +527,8 @@ class Whole(unittest.TestCase):
             lag = kept.lag()
             self.assertEqual([found.relay for found in lag.relays], [relay.url])
             self.assertFalse(lag.relays[0].caught_up)
+            self.assertIn(lag.relays[0].error, ("disconnected", "not reached"))
+            self.assertIsNotNone(lag.relays[0].error_at)
             self.assertGreater(lag.read_relays_behind, 0.0)
             self.assertEqual(read(kept.client).missed.relays, (relay.url,))
             proof = signed(drafts.patron_proof(txid), patron)
