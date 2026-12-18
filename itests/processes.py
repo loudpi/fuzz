@@ -82,7 +82,7 @@ def silent() -> Iterator[str]:
 def raw(answer: Answer) -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
     each text message a client sends, the messages answer gives for it, its
-    URL; it gives a plain HTTP request no answer. Closed on exit."""
+    URL; it answers a plain HTTP request 404 and closes it. Closed on exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
@@ -104,6 +104,8 @@ def raw(answer: Answer) -> Iterator[str]:
                 None,
             )
             if key is None:  # a plain HTTP request, such as a NIP-11 fetch
+                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                conn.close()
                 return
             accept = base64.b64encode(
                 hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest()

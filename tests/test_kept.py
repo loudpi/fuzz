@@ -1,8 +1,9 @@
 """The kept loop's steps against a fake nostr-sdk client: live REQs swapped
-when the followed items change or the relay closes one, a relay's last
-error and when it came, logged once while it stays, a store that fails,
-catch-up by REQ page by page, a relay not caught up from each follow
-until the loop takes it, and a start that fails."""
+when the followed items change, the relay closes one or sends one again
+with no EOSE; a relay's last error and when it came, logged once while it
+stays, a NOTICE, escaped and cut; a store that fails, a read with an error
+item after its EOSE, catch-up by REQ page by page, a relay not caught up
+from each follow until the loop takes it, and a start that fails."""
 
 import asyncio
 import json
@@ -21,6 +22,7 @@ from nostr_sdk import (
     Keys,
     Kind,
     RelayMessage,
+    RelayStatus,
     RelayUrl,
     ReqTarget,
     Tag,
@@ -29,7 +31,7 @@ from nostr_sdk import (
 
 from loudpi.fuzz import keep
 from loudpi.fuzz.adapters import _reqs as reqs
-from loudpi.fuzz.adapters import kept
+from loudpi.fuzz.adapters import kept, outbound
 from loudpi.fuzz.events.nip01 import JsonObject
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key
@@ -59,14 +61,47 @@ class Notes:
         self.queue.put_nowait(ClientNotification.MESSAGE(relay_url=url, message=message))
 
 
+class Item:
+    """One item of a fake REQ stream: an event or an error."""
+
+    def __init__(self, error: str) -> None:
+        self.event: Event | None = None
+        self.error: str | None = error
+
+
+class Stream:
+    """A fake REQ stream that gives its items, then ends."""
+
+    def __init__(self, items: Sequence[Item]) -> None:
+        self.items = list(items)
+
+    async def next(self) -> Item | None:
+        await asyncio.sleep(0.01)
+        return self.items.pop(0) if self.items else None
+
+
+class Relay:
+    """A fake nostr-sdk relay: connected or not."""
+
+    def __init__(self) -> None:
+        self.up = True
+
+    def status(self) -> RelayStatus:
+        return RelayStatus.CONNECTED if self.up else RelayStatus.DISCONNECTED
+
+
 class Fake:
     """A fake nostr-sdk client: it answers each REQ at once, with EOSE or
-    with CLOSED and the reason in refuse, and holds the REQs open."""
+    with CLOSED and the reason in refuse, and holds the REQs open; a read
+    ends with EOSE and the error items in errors. Its one relay connects at
+    once."""
 
     def __init__(self, notes: Notes) -> None:
         self.notes = notes
         self.open: set[str] = set()
         self.refuse: str | None = None
+        self.errors: list[str] = []
+        self.peer = Relay()
 
     async def subscribe(self, target: ReqTarget, id: str) -> None:
         if self.refuse is None:
@@ -77,6 +112,16 @@ class Fake:
 
     async def unsubscribe(self, id: str) -> None:
         self.open.discard(id)
+
+    async def relay(self, url: RelayUrl) -> Relay:
+        return self.peer
+
+    async def connect_relay(self, url: RelayUrl) -> None:
+        self.peer.up = True
+
+    async def stream_events(self, target: ReqTarget, id: str, *_: object) -> Stream:
+        self.notes.put(RelayMessage.eose(id))
+        return Stream([Item(error) for error in self.errors])
 
 
 class Broken(MemoryStore):
@@ -178,22 +223,111 @@ class Swap(unittest.TestCase):
 
 
 class Errors(unittest.TestCase):
-    def test_a_notice_is_the_relay_s_error_logged_once_while_it_stays(self) -> None:
+    def test_the_same_error_is_logged_once_until_the_relay_is_caught_up_again(self) -> None:
         async def main() -> list[str]:
             rig = Rig()
+            rig.plan(kinds(1))
+            await rig.swaps()
+            rig.watch.pending.clear()
             rig.loop.publish(rig.watch)
-            self.assertTrue(rig.watch.caught)
             with self.assertLogs(kept.logger, "WARNING") as logged:
-                for text in ("slow down", "slow down", "stop"):
+                await rig.loop.fail(rig.watch, "a fault")
+                await rig.loop.fail(rig.watch, "a fault")
+                rig.watch.pending.add("item")
+                rig.loop.publish(rig.watch)
+                rig.watch.pending.clear()
+                rig.loop.publish(rig.watch)
+                await rig.loop.fail(rig.watch, "a fault")
+            return [record.getMessage() for record in logged.records]
+
+        self.assertEqual(asyncio.run(main()), [f"kept: {URL}: a fault"] * 2)
+
+    def test_a_notice_is_the_error_logged_at_most_once_a_minute(self) -> None:
+        async def main() -> list[str]:
+            rig = Rig()
+            with self.assertLogs(kept.logger, "WARNING") as logged:
+                for text in ("slow down", "stop", "slow down"):
                     rig.notes.put(RelayMessage.notice(text))
                     await rig.settle()
                     self.assertEqual(rig.watch.error, f"NOTICE: {text}")
                     self.assertIsNotNone(rig.watch.error_at)
             return [record.getMessage() for record in logged.records]
 
-        self.assertEqual(
-            asyncio.run(main()), [f"kept: {URL}: NOTICE: slow down", f"kept: {URL}: NOTICE: stop"]
-        )
+        self.assertEqual(asyncio.run(main()), [f"kept: {URL}: NOTICE: slow down"])
+
+    def test_a_notice_leaves_an_error_from_since_the_relay_was_last_caught_up(self) -> None:
+        async def main() -> str | None:
+            rig = Rig()
+            rig.plan(kinds(1))
+            await rig.swaps()
+            rig.fake.refuse = "rate-limited: slow down"
+            rig.plan(kinds(1, 2))
+            await rig.loop.swap(rig.watch)
+            rig.notes.put(RelayMessage.notice("hello"))
+            await rig.settle()
+            return rig.watch.error
+
+        self.assertIn("rate-limited: slow down", asyncio.run(main()) or "")
+
+    def test_a_relay_s_text_is_escaped_and_cut_in_the_error_and_the_log(self) -> None:
+        async def main() -> tuple[str | None, list[str]]:
+            rig = Rig()
+            with self.assertLogs(kept.logger, "WARNING") as logged:
+                rig.notes.put(RelayMessage.notice("a\nkept: forged\x1b[0m" + "x" * 1000))
+                await rig.settle()
+            return rig.watch.error, [record.getMessage() for record in logged.records]
+
+        error, logged = asyncio.run(main())
+        self.assertTrue((error or "").startswith("NOTICE: a\\nkept: forged\\x1b[0m"))
+        self.assertLessEqual(len(error or ""), kept.SAID + len("NOTICE: ") + 3)
+        self.assertEqual(logged, [f"kept: {URL}: {error}"])
+
+    def test_once_the_listener_stopped_that_stays_the_error_logged_once(self) -> None:
+        async def main() -> tuple[str | None, list[str]]:
+            rig = Rig()
+            rig.listener.cancel()
+            await rig.settle()
+            with self.assertLogs(kept.logger, "WARNING") as logged:
+                for _ in range(2):
+                    rig.loop.publish(rig.watch)
+                    await rig.loop.fail(rig.watch, "a fault")
+            return rig.watch.error, [record.getMessage() for record in logged.records]
+
+        error, logged = asyncio.run(main())
+        self.assertEqual(error, "the loop's listener stopped")
+        self.assertEqual(logged, [f"kept: {URL}: the loop's listener stopped"])
+
+    def test_a_live_req_sent_again_after_a_reconnect_with_no_eose_is_opened_again(self) -> None:
+        async def main() -> None:
+            rig = Rig()
+            rig.plan(kinds(1, 2))
+            await rig.swaps()
+            rig.watch.pending.clear()
+            rig.watch.read_nip11, rig.watch.delay = True, 0.0
+            old = rig.watch.live[0]
+            rig.fake.peer.up = False
+            with (
+                mock.patch.object(kept, "WAIT", 0.05),
+                mock.patch.object(outbound, "guard"),
+                self.assertLogs(kept.logger, "WARNING"),
+            ):
+                self.assertTrue(await rig.loop.connect(rig.watch))
+                self.assertFalse(await rig.loop.swap(rig.watch))
+                await asyncio.sleep(0.1)
+                self.assertTrue(await rig.loop.swap(rig.watch))
+            self.assertIn("no EOSE in 0.05 s", rig.watch.error or "")
+            self.assertIsNot(rig.watch.live[0], old)
+            self.assertEqual(rig.held(), rig.watch.followed())
+
+        asyncio.run(main())
+
+    def test_a_catch_up_read_that_had_its_eose_holds_despite_an_error_item(self) -> None:
+        async def main() -> list[JsonObject] | None:
+            rig = Rig()
+            rig.fake.errors = ["timeout"]
+            return await rig.loop.ask(rig.watch, Filter(kinds=(1,)))
+
+        self.assertEqual(asyncio.run(main()), [])
 
     def test_an_error_stays_with_its_time_once_the_relay_is_caught_up(self) -> None:
         async def main() -> kept.Status:

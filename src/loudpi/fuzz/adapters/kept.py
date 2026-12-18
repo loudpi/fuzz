@@ -19,7 +19,8 @@ each relay and keeps the store current with them.
   new REQ with no EOSE in WAIT seconds, or CLOSED, is closed and the old
   one kept. A live REQ the relay closes is opened again and its items
   caught up. nostr-sdk sends the live REQs again on its own after each
-  connect.
+  connect; one of them with no EOSE in WAIT seconds is opened again as one
+  the relay closed.
 - After each connect, for each item newly followed, and for each item that
   was in no live REQ for a time, the relay is caught up: by negentropy
   (NIP-77), direction down and dry run, against the store's items for each
@@ -33,9 +34,13 @@ each relay and keeps the store current with them.
   until the relay is caught up again. A store failure on a live event puts
   its REQ's items to be caught up again. Status.error holds the relay's
   last error: a failure, a connect that failed, the reason of a CLOSED, or
-  a NOTICE; Status.error_at the local time it came. Both stay once the
-  relay is caught up again. Each error is logged when it differs from the
-  one logged before, and once more after the relay was caught up again.
+  a NOTICE, which does not replace a failure since the relay was last
+  caught up; Status.error_at the local time it came. Both stay once the
+  relay is caught up again. Each character of an error that does not print
+  is escaped, and an error cut to SAID characters. Each failure is logged
+  when it differs from the one logged before, and once more after the
+  relay was caught up again; a NOTICE at most once every NOTICES seconds.
+  Once the loop's listener stopped, that is each relay's error.
 - A mark is the local clock at the start of an item's last completed
   catch-up. While a relay stays caught up its marks move to the local clock
   once every MARKS seconds.
@@ -107,9 +112,21 @@ BY_ID = 500
 WAIT = 10.0
 # The client's notification buffer, in messages.
 NOTES = 16384
+# The most characters of an error kept, and the seconds between two NOTICEs
+# of a relay logged.
+SAID = 200
+NOTICES = 60.0
+STOPPED = "the loop's listener stopped"
 # nostr-sdk's generated binding leaves these constructors unannotated.
 NO_RECONNECT = cast(Callable[[], RelayOptions], RelayOptions)().reconnect(False)
 DOWN = cast(Callable[[], SyncOptions], SyncOptions)().direction(SyncDirection.DOWN).dry_run()
+
+
+def plain(text: str) -> str:
+    """text with each character that does not print escaped, cut to SAID
+    characters."""
+    found = "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+    return found if len(found) <= SAID else found[:SAID] + "..."
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +155,8 @@ class Status:
 
 class Sub:
     """One live REQ: its id, its filters, the names of the items they hold,
-    whether its EOSE came, and the reason of a CLOSED."""
+    whether its EOSE came, the reason of a CLOSED, and the monotonic time it
+    was last sent."""
 
     def __init__(self, filters: tuple[Filter, ...]) -> None:
         self.id = secrets.token_hex(8)
@@ -147,6 +165,7 @@ class Sub:
         self.eose = False
         self.reason: str | None = None
         self.ended = asyncio.Event()
+        self.sent = time.monotonic()
 
     def closed(self) -> bool:
         """Whether the relay ended it without EOSE since the last connect."""
@@ -179,8 +198,12 @@ class Watch:
         self.marked = 0.0
         self.error: str | None = None
         self.error_at: float | None = None
-        # The error last logged, None once the relay is caught up again.
+        # The failure last logged, None once the relay is caught up again.
         self.logged: str | None = None
+        # Whether error is a failure since the relay was last caught up.
+        self.failing = False
+        # The monotonic time a NOTICE was last logged.
+        self.noticed = -NOTICES
         # Whether the relay was caught up when its status was last published.
         self.caught = False
         # Why the last catch-up read failed.
@@ -374,24 +397,42 @@ class Loop:
             if isinstance(note, ClientNotification.MESSAGE):
                 message = note.message.as_enum()
                 if isinstance(message, RelayMessageEnum.NOTICE):
-                    self.noticed(str(note.relay_url), message.message)
+                    self.notice(str(note.relay_url), message.message)
                 else:
                     self.heard(message)
 
-    def noticed(self, url: str, text: str) -> None:
-        """A NOTICE of a relay followed, its error."""
+    def notice(self, url: str, text: str) -> None:
+        """A NOTICE of a relay followed: its error when it had no failure
+        since it was last caught up, logged at most once every NOTICES
+        seconds."""
         for watch in self.watches.values():
             if str(watch.sdk) == url:
-                self.note(watch, f"NOTICE: {text}")
+                error = plain(f"NOTICE: {text}")
+                if self.stopped():
+                    self.note(watch, STOPPED)
+                elif not watch.failing:
+                    watch.error, watch.error_at = error, time.time()
+                if time.monotonic() - watch.noticed >= NOTICES:
+                    watch.noticed = time.monotonic()
+                    logger.warning("kept: %s: %s", watch.url, error)
                 self.publish(watch)
 
     def note(self, watch: Watch, error: str) -> None:
-        """error, the relay's last, logged when it differs from the one
-        logged since the relay was last caught up."""
-        watch.error, watch.error_at = error, time.time()
+        """A failure, the relay's error, logged when it differs from the one
+        logged since the relay was last caught up. Once the listener stopped,
+        that stays the error."""
+        if self.stopped():
+            if watch.error == STOPPED:
+                return
+            error = STOPPED
+        error = plain(error)
+        watch.error, watch.error_at, watch.failing = error, time.time(), True
         if error != watch.logged:
             watch.logged = error
             logger.warning("kept: %s: %s", watch.url, error)
+
+    def stopped(self) -> bool:
+        return self.listener is not None and self.listener.done()
 
     def heard(self, message: RelayMessageEnum) -> None:
         """One message of a relay: an event of a live REQ, or the end of a
@@ -496,9 +537,9 @@ class Loop:
     def caught_up(self, watch: Watch) -> bool:
         live = [sub.filters for sub in watch.live]
         eose = all(sub.eose for sub in watch.live)
-        listening = self.listener is not None and not self.listener.done()
         return (
-            listening
+            self.listener is not None
+            and not self.stopped()
             and watch.up
             and not (watch.pending or watch.catching)
             and live == list(watch.plan.reqs)
@@ -507,12 +548,13 @@ class Loop:
 
     def publish(self, watch: Watch) -> None:
         unsure = tuple((n, s) for n, seconds in watch.unsure.items() for s in seconds)
-        if self.listener is not None and self.listener.done():
-            if watch.error != "the loop's listener stopped":
-                self.note(watch, "the loop's listener stopped")
+        if self.stopped():
+            self.note(watch, STOPPED)
         caught = self.caught_up(watch)
-        if caught and not watch.caught:
-            watch.logged = None
+        if caught:
+            watch.failing = False
+            if not watch.caught:
+                watch.logged = None
         watch.caught = caught
         found = Status(
             watch.url,
@@ -569,6 +611,8 @@ class Loop:
             self.note(watch, "not reached")
             return False
         watch.up = True
+        for sub in watch.live:
+            sub.sent = time.monotonic()
         if not watch.read_nip11:
             await self.nip11(watch)
         watch.pending = watch.followed()
@@ -596,7 +640,13 @@ class Loop:
 
     async def swap(self, watch: Watch) -> bool:
         """Swap one live REQ that differs from the plan, or that the relay
-        closed; whether one was, or failed."""
+        closed, or that had no EOSE in WAIT seconds since it was sent again;
+        whether one was, or failed."""
+        for sub in watch.live:
+            if not (sub.eose or sub.ended.is_set()) and time.monotonic() - sub.sent > WAIT:
+                sub.reason = f"no EOSE in {WAIT} s"
+                self.note(watch, f"a live REQ sent again was not opened: {sub.reason}")
+                sub.ended.set()
         wanted = watch.plan.reqs
         for n in range(max(len(wanted), len(watch.live))):
             want = wanted[n] if n < len(wanted) else None
@@ -757,14 +807,14 @@ class Loop:
             return None
         finally:
             del self.answers[id]
+        if answer.eose and answer.matched <= limit and await self.connected(watch):
+            return answer.events
         if answer.error is not None:
             watch.unread = f"a catch-up read ended: {answer.error}"
         elif not answer.eose:
             watch.unread = f"a catch-up read had no EOSE in {WAIT} s"
         elif answer.matched > limit:
             watch.unread = f"a catch-up read gave more than its limit, {limit}"
-        elif not await self.connected(watch):
-            watch.unread = "disconnected during a catch-up read"
         else:
-            return answer.events
+            watch.unread = "disconnected during a catch-up read"
         return None
