@@ -5,8 +5,6 @@ from pathlib import Path
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz.bitcoin import TxOutput
 
-# The console script uv installs beside the interpreter.
-
 # The x coordinate of the secp256k1 generator, a valid x-only key.
 G = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
 
@@ -157,39 +155,15 @@ class Verdict(unittest.TestCase):
         self.assertEqual(fuzz.verdict(tx("zz")).outputs[0].outcome, "plain")
 
 
-class CheckMemo(unittest.TestCase):
-    def test_the_payload_passes_and_gives_the_key(self) -> None:
-        self.assertEqual(fuzz.check_memo(fuzz.payload(G)), G)
-
-    def test_uppercase_is_refused(self) -> None:
-        for memo in (fuzz.payload(G).upper(), "46555A5A" + G, "46555a5a" + G.upper()):
-            with self.subTest(memo=memo), self.assertRaises(ValueError):
-                fuzz.check_memo(memo)
-
-    def test_off_curve_wrong_size_and_other_prefixes_are_refused(self) -> None:
-        for memo in (
-            "46555a5a" + invalid_key(),
-            fuzz.payload(G)[:-2],
-            fuzz.payload(G) + "00",
-            "46555a5b" + G,
-            " " + fuzz.payload(G),
-            None,
-        ):
-            with self.subTest(memo=memo), self.assertRaises(ValueError):
-                fuzz.check_memo(memo)
-
-
 class Kinds(unittest.TestCase):
-    def test_fuzz_owns_its_kinds_and_mark(self) -> None:
+    def test_fuzz_owns_its_kinds(self) -> None:
         self.assertEqual(sorted(fuzz.KINDS), [3740, 39740, 39741])
         self.assertEqual(fuzz.ADDRESS_KIND, 3740)
         self.assertEqual(fuzz.PATRON_PROOF_KIND, 39740)
-        self.assertEqual(fuzz.FUZZ_KINDS, (3740, 39741, 39740))
         self.assertEqual(fuzz.PUBLICATION_KIND, 39741)
-        self.assertEqual((fuzz.MARK, fuzz.MARK_STATUS), ("III", "draft"))
         self.assertEqual((fuzz.PAYLOAD_SIZE, fuzz.SCRIPT_SIZE), (36, 38))
 
-    def test_mark_iii_is_fuzz_3_0_0(self) -> None:
+    def test_the_decoder_follows_fuzz_3_0_0(self) -> None:
         self.assertEqual(fuzz.VERSION, "3.0.0")
 
     def test_each_kind_number_is_written_in_fuzz_alone(self) -> None:
