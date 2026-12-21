@@ -1,4 +1,4 @@
-Proofs of key for the proof of key's check in tests/test_keyproof.py.
+Proofs of key for the proof of key's check in tests/test_proofs.py.
 
 events.json maps a fixture name to one kind 27235 event. nak 0.22.3 signed
 each on 2026-12-05 (`nak event --sec <key> -k 27235 -t u=<url> -t method=GET

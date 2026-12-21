@@ -2,7 +2,7 @@
 
 A key proof is a kind 27235 over the challenge URL exactly as the
 reader issued it, with method POST and empty content; it rides in an Authorization
-header and loudpi.fuzz._keyproof checks it. A proof of key is the same
+header. A proof of key is the same
 kind over the URL it is for, with the statement as content; it rides in that URL's
 ?proof= parameter and is never sent to a relay.
 

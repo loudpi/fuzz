@@ -105,12 +105,6 @@ FROM_FUZZ = (
 # The decoder's other names stay private: each public name is API that only a
 # new minor may change. Verdict holds the private Output, so it stays with it.
 STAY_PRIVATE = (
-    "KIND_NAMES",
-    "FUZZ_KINDS",
-    "MARK",
-    "MARK_STATUS",
-    "RULES",
-    "OUTCOMES",
     "PAYLOAD_SIZE",
     "SCRIPT_SIZE",
     "Output",
