@@ -101,6 +101,34 @@ class Addresses(unittest.TestCase):
         self.assertEqual(outbound.checked("h", ["::1%lo"], loopback=True), "::1")
 
 
+class BadPorts(unittest.TestCase):
+    """The ports the WHATWG Fetch standard blocks, refused for every URL the
+    guard takes, loopback included, before a name is looked up or anything
+    connects."""
+
+    def test_ssh_and_smtp_are_refused(self) -> None:
+        for port in (0, 22, 25):
+            for url, schemes in (
+                (f"wss://relay.invalid:{port}", outbound.RELAY_SCHEMES),
+                (f"ws://127.0.0.1:{port}", outbound.RELAY_SCHEMES),
+                (f"https://files.invalid:{port}/x", outbound.HTTP_SCHEMES),
+                (f"http://127.0.0.1:{port}/x", outbound.HTTP_SCHEMES),
+            ):
+                with self.subTest(url=url):
+                    with self.assertRaisesRegex(RefusedError, f"port {port}"):
+                        outbound.guard(url, schemes, loopback=True)
+
+    def test_a_fetch_of_a_bad_port_is_refused_not_tried(self) -> None:
+        with self.assertRaisesRegex(RefusedError, "port 25"):
+            outbound.fetch("http://127.0.0.1:25/x", loopback=True, agent="test")
+
+    def test_other_ports_pass(self) -> None:
+        for port in (443, 7777, 8443):
+            with self.subTest(port=port):
+                url = f"wss://relay.example:{port}"
+                self.assertEqual(outbound.parse(url, outbound.RELAY_SCHEMES).port, port)
+
+
 class Urls(unittest.TestCase):
     def test_a_wss_relay_parses(self) -> None:
         target = outbound.parse("wss://relay.example.com/path?x=1", outbound.RELAY_SCHEMES)
