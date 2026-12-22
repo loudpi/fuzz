@@ -26,6 +26,11 @@ report per relay tried, the guard's refusals among them; and the write relays
 read for each outbox key. Each filter is its own REQ, sent with its limit.
 A relay that sends CLOSED, with any reason, or no EOSE in time, or as many
 events as the limit, or more, is missed: it was not read whole.
+
+A relay is read within limits: the bytes it and the call's relays together
+may send (adapters._pinned), MAX_EVENT bytes and MAX_TAGS tags an event. One
+past a limit is cut and missed, its report says why, and none of its events
+are kept.
 """
 
 import ast
@@ -61,7 +66,7 @@ from ..network import relay_url
 from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
 from . import outbound
 from ._loop import run_call
-from ._pinned import Pins
+from ._pinned import Pins, limits
 
 # A REQ's stream ends at the relay's EOSE: its stored events, no live
 # subscription. nostr-sdk's generated binding leaves this constructor
@@ -69,6 +74,16 @@ from ._pinned import Pins
 EXIT_ON_EOSE = cast(Callable[[], ReqExitPolicy], ReqExitPolicy.EXIT_ON_EOSE)
 # The messages that end a REQ.
 ENDS = (RelayMessageEnum.END_OF_STORED_EVENTS, RelayMessageEnum.CLOSED)
+# The largest event and the most tags taken from a relay. strfry, which most
+# public relays run, refuses over 64 KiB and 2000 tags; twice its size leaves
+# room for a long follow list from a relay that takes one. loudpi's largest
+# event in December 2026 was 2 kB with 13 tags.
+MAX_EVENT = 128 * 1024
+MAX_TAGS = 2000
+# The client's notification buffer, in messages: more than the smallest
+# events fit in a query's byte budget, so a flood from one relay does not push
+# another relay's EOSE out of it. The budget bounds what it holds.
+NOTES = 1 << 16
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
@@ -170,10 +185,10 @@ class NostrRelays:
         async with pins:
             client = new_client(pins)
             try:
-                for read in await fetch(client, given + extra, asked, until):
+                for read in await fetch(client, given + extra, asked, until, pins):
                     reads[read.relay] = read
                 if outbox:
-                    listed = await fetch(client, given, [lists], until)
+                    listed = await fetch(client, given, [lists], until, pins)
                     for read in listed:
                         reads[read.relay] = joined(reads[read.relay], read)
                     write = relay_lists.outboxes(
@@ -183,7 +198,7 @@ class NostrRelays:
                     outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
                     urls = (url for _, listed_urls in outboxes for url in listed_urls)
                     more = self.tried(urls, reads, until, pins)
-                    for read in await fetch(client, more, asked, until):
+                    for read in await fetch(client, more, asked, until, pins):
                         reads[read.relay] = read
             finally:
                 await client.shutdown()
@@ -239,7 +254,7 @@ class NostrRelays:
             finally:
                 await client.shutdown()
         if output is None:
-            return tuple(Outcome(name, "failed", "not reached") for name in passed)
+            return tuple(Outcome(name, "failed", why_not(pins, name)) for name in passed)
         # nostr-sdk names a relay by its own RelayUrl; each is read back here
         # by its place among those sent to.
         accepted = {str(parsed) for parsed in output.success}
@@ -248,7 +263,7 @@ class NostrRelays:
         sent = {str(parsed) for parsed in reached}
         for name, parsed in zip(passed, urls, strict=True):
             if str(parsed) not in sent:
-                outcomes.append(Outcome(name, "failed", "not reached"))
+                outcomes.append(Outcome(name, "failed", why_not(pins, name)))
             elif str(parsed) in accepted:
                 outcomes.append(Outcome(name, "accepted", ""))
             else:
@@ -272,12 +287,26 @@ def answered(
     return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
+def why_not(pins: Pins, relay: str) -> str:
+    """Why relay was not reached."""
+    cut = pins.why(relay)
+    return "not reached" if cut is None else cut[0]
+
+
+def oversized(event: Event) -> str | None:
+    """Why event is past what is taken from a relay, else None."""
+    if len(event.tags()) > MAX_TAGS or len(event.as_json().encode()) > MAX_EVENT:
+        return f"sent an event of more than {MAX_EVENT} bytes or {MAX_TAGS} tags"
+    return None
+
+
 def new_client(pins: Pins) -> Client:
     """A nostr-sdk client that connects through pins, else with its defaults:
     no gossip, so it connects only to the relays added. nostr-sdk's generated
     binding leaves ClientBuilder's constructor unannotated."""
     builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
-    return builder.proxy(pins.proxy()).build()
+    builder = builder.notification_channel_size(NOTES).proxy(pins.proxy())
+    return builder.relay_limits(limits()).build()
 
 
 async def connected(client: Client, url: RelayUrl) -> bool:
@@ -315,12 +344,16 @@ class Read:
     eose: bool
     capped: bool = False
     error: str | None = None
+    # Cut for what it sent itself: none of its events are kept.
+    dropped: bool = False
 
 
 def joined(first: Read, then: Read) -> Read:
     """first, with what then says of the same relay's EOSE, cap and error."""
     eose = first.eose and then.eose
     capped = first.capped or then.capped
+    if then.dropped:
+        return then
     return replace(first, eose=eose, capped=capped, error=first.error or then.error)
 
 
@@ -336,10 +369,13 @@ class Answer:
         self.matched = 0
         self.eose = False
         self.error: str | None = None
+        # Why its relay is to be cut.
+        self.broke: str | None = None
         self.end = asyncio.Event()
 
     def take(self, event: Event) -> None:
-        if self.filter.match_event(event):
+        self.broke = self.broke or oversized(event)
+        if self.broke is None and self.filter.match_event(event):
             self.matched += 1
             if len(self.events) < self.limit:
                 self.events.append(json.loads(event.as_json()))
@@ -356,7 +392,7 @@ class Answer:
 
 
 async def fetch(
-    client: Client, relays: list[str], filters: Sequence[Filter], until: float
+    client: Client, relays: list[str], filters: Sequence[Filter], until: float, pins: Pins
 ) -> list[Read]:
     """What each relay sends for the filters, each relay read at once, within
     until. Each filter is its own REQ, with its limit, one at a time per
@@ -400,6 +436,10 @@ async def fetch(
                 while (item := await stream.next()) is not None:
                     if item.event is not None:
                         answer.take(item.event)
+                    if answer.broke is not None:
+                        pins.drop(name, answer.broke)
+                    if pins.why(name) is not None:
+                        return Read(name, (), False)
                     if item.error is not None and answer.error is None:
                         answer.error = item.error
                 # The stream ends at EOSE, CLOSED or until; the notification
@@ -419,9 +459,25 @@ async def fetch(
             return Read(name, tuple(found), False, capped, said(error))
         return Read(name, tuple(found), True, capped)
 
+    async def within(url: RelayUrl, name: str) -> Read:
+        reading = asyncio.create_task(one(url, name))
+        cutting = asyncio.create_task(pins.cut_off(name))
+        try:
+            # nostr-sdk's stream does not end when the connection closes.
+            await asyncio.wait((reading, cutting), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            reading.cancel()
+            cutting.cancel()
+            await asyncio.gather(reading, cutting, return_exceptions=True)
+        read = Read(name, (), False) if reading.cancelled() else reading.result()
+        cut = pins.why(name)
+        if cut is None or read.eose:
+            return read
+        return Read(name, (), False, error=cut[0], dropped=cut[1])
+
     listener = asyncio.create_task(listen())
     try:
-        reads = (one(url, name) for url, name in zip(urls, relays, strict=True))
+        reads = (within(url, name) for url, name in zip(urls, relays, strict=True))
         return list(await asyncio.gather(*reads))
     finally:
         listener.cancel()

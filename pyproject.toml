@@ -36,6 +36,7 @@ dev = [
     "hypothesis>=6.177.1",
     "mypy>=2.4.1",
     "ruff>=0.17.0",
+    "websockets>=17.4",
 ]
 
 [build-system]

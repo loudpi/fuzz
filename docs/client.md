@@ -18,6 +18,12 @@ that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 
+A relay is read within limits. One call takes at most 4 MiB from a relay and
+16 MiB from all of its relays together, each relay keeping a 256 KiB share;
+an event is at most 128 KiB with at most 2000 tags. A relay past a limit is
+cut and missed, its report says why, and the others count. The kept mode
+allows 16 MiB a relay and 64 MiB in all in each minute.
+
 A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
 the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
 full page holds a confirmed transaction of a kept `History`. Each
