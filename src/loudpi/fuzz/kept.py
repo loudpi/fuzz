@@ -607,6 +607,13 @@ class Kept:
             urls = [url for url in self._read_relays if url in self._followed.filters]
         return all(url in statuses and statuses[url].caught_up for url in urls)
 
+    def followed_on(self, relay: str) -> frozenset[str]:
+        """The names of the items followed on relay, as store.marks(relay)
+        names those caught up: one with no mark there was never caught up.
+        Empty for a relay not followed."""
+        with self._lock:
+            return self._followed.names.get(relay, frozenset())
+
     def lag(self) -> Lag:
         """How far behind it is, read without waiting on the network; once
         stopped, nothing, since every read is live."""
