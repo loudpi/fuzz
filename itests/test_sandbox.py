@@ -1,6 +1,7 @@
 """testing.sandbox() through the adapters: one
 sandbox for the module, bitcoind, the Esplora shim and nak on 127.0.0.1."""
 
+import base64
 import secrets
 import subprocess
 import unittest
@@ -128,6 +129,33 @@ class Chain(unittest.TestCase):
         returns = [o for o in outputs if o.script[:1] == b"\x6a"]
         self.assertEqual([(o.script, o.sats) for o in returns], [(FUZZ_SCRIPT, 0)])
         self.assertEqual(accepted["txid"], planned.txid)
+
+    def test_bitcoind_reads_each_key_path_and_signs(self) -> None:
+        wallet = box().wallet()
+        for kind, field in (("bech32", "bip32_derivs"), ("bech32m", "taproot_bip32_derivs")):
+            with self.subTest(kind):
+                text = wallet.rpc.call("getnewaddress", "", kind)
+                info = wallet.rpc.call("getaddressinfo", text)
+                key = info["pubkey"] if kind == "bech32" else info["desc"].split("]")[1][:64]
+                origin = psbt.key_origin(info["hdmasterfingerprint"], info["hdkeypath"])
+                address = bitcoin_address(text, "regtest")
+                spender = psbt.Spender(address, bytes.fromhex(key), origin)
+                funding = Txid(box().miner.call("sendtoaddress", text, 0.001))
+                box().mine()
+                coin, raw = coin_of(funding, spender)
+                payee = box().wallet().bitcoin_address
+                planned = psbt.plan(NAME, [(payee, 20_000)], [coin], spender, 2, 100)
+                written = psbt.psbt(planned, {coin.txid: raw})
+                read = box().rpc.call("decodepsbt", base64.b64encode(written).decode())
+                [named] = read["inputs"][0][field]
+                self.assertEqual(named["pubkey"], key)
+                self.assertEqual(
+                    psbt.key_origin(named["master_fingerprint"], named["path"]), origin
+                )
+                signed = base64.b64encode(wallet.sign_psbt(written)).decode()
+                final = box().rpc.call("finalizepsbt", signed)
+                accepted = box().rpc.call("testmempoolaccept", [final["hex"]])[0]
+                self.assertTrue(accepted["allowed"], accepted)
 
     def test_a_wif_wallet_signs_a_plan_that_broadcast_sends(self) -> None:
         wif = base58check(b"\xef" + secrets.token_bytes(32) + b"\x01")
