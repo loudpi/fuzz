@@ -66,6 +66,20 @@ class FullAnswer(unittest.TestCase):
         self.assertEqual(found.missed.addresses, (artist.wallet.bitcoin_address,))
         self.assertEqual(found.missed.relays, (READ,))
 
+    def test_a_second_that_fills_an_answer_leaves_the_address_missed(self) -> None:
+        artist = Party()
+        named = address_text(artist.wallet.bitcoin_address, "regtest")
+        other = Party()
+        draft = drafts.address_record(named, other.wallet.sign_message(b"x"), "regtest")
+        # Five records of one second: no until reaches all of them past 3.
+        tied = [Party().sign(draft, 100) for _ in range(5)]
+        events = [artist.record(), *tied]
+        rig = Rig(events)
+        rig.client.relays = Limited(events, 3)
+        found = rig.client.read(publishers=[artist.key], timeout=20.0)
+        self.assertEqual(found.missed.addresses, (artist.wallet.bitcoin_address,))
+        self.assertEqual(found.missed.relays, (READ,))
+
 
 if __name__ == "__main__":
     unittest.main()

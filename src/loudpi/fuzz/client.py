@@ -380,20 +380,24 @@ class _Read:
 
     def older(self, filter: Filter, relay: str, page: list[Mapping[str, object]]) -> bool:
         """Read filter further back from a relay whose answer, page, was full:
-        whether its end was reached within OLDER_PAGES and the time."""
+        whether all of it was read within OLDER_PAGES and the time. A second
+        that fills a page is stepped over, and what it held is not all read."""
         until: int | None = None
+        stepped = False
         for _ in range(OLDER_PAGES):
             if not page or left(self.until) <= 0:
                 return False
             oldest = min(cast(int, raw["created_at"]) for raw in page)
-            # A page of one second only is stepped over.
-            until = oldest if until is None or oldest < until else until - 1
+            if until is None or oldest < until:
+                until = oldest
+            else:
+                until, stepped = until - 1, True
             answer = self.ask([replace(filter, until=until)], [relay])
             have = {raw["id"] for raw in self.raws}
             self.hold(raw for raw in answer.events if raw["id"] not in have)
             page = list(answer.events)
             if not any(report.capped for report in answer.reports):
-                return relay not in answer.missed
+                return not stepped and relay not in answer.missed
             if not all(report.eose for report in answer.reports):
                 return False
         return False
