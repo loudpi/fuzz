@@ -88,24 +88,41 @@ def set_version(view: View, at: Coordinate) -> NostrSet | None:
     return newest
 
 
+def _deletions(view: View) -> dict[Coordinate, Seconds]:
+    """The created_at of the newest deletion request naming each coordinate
+    by the coordinate's own key: deleted() read for every coordinate at once."""
+    found: dict[Coordinate, Seconds] = {}
+    for request in view.withdrawals:
+        for at in request.coordinates:
+            if parts_of(at)[1] == request.key and request.created_at >= found.get(at, Seconds(0)):
+                found[at] = request.created_at
+    return found
+
+
 def publication_lists(view: View) -> frozenset[Coordinate]:
     """Every set that is a publication list, the least set closed
     under the rule "one of its items points at a publication or at a set
     already a publication list", so a ring of sets that reaches no
     publication is never one."""
-    pointed: dict[Coordinate, tuple[Coordinate, ...]] = {}
-    for at in {found.coordinate for found in view.sets}:
-        version = set_version(view, at)
-        if version is not None:
-            pointed[at] = version.items
+    versions: dict[Coordinate, list[NostrSet]] = {}
+    for version in view.sets:
+        versions.setdefault(version.coordinate, []).append(version)
+    deletions = _deletions(view)
+    # The sets, not deleted, that hold each item.
+    holding: dict[Coordinate, list[Coordinate]] = {}
+    for at, each in versions.items():
+        newest = latest(each)
+        if newest is None or (at in deletions and deletions[at] >= newest.created_at):
+            continue
+        for item in newest.items:
+            holding.setdefault(item, []).append(at)
     found: set[Coordinate] = set()
-    grew = True
-    while grew:
-        grew = False
-        for at, listed in pointed.items():
-            if at not in found and any(is_publication(view, i) or i in found for i in listed):
+    reached = list({publication.coordinate for publication in view.publications})
+    while reached:
+        for at in holding.get(reached.pop(), ()):
+            if at not in found:
                 found.add(at)
-                grew = True
+                reached.append(at)
     return frozenset(found)
 
 
@@ -122,7 +139,8 @@ def items(view: View, at: Coordinate) -> tuple[Coordinate, ...]:
     version = set_version(view, at) if at in lists else None
     if version is None:
         return ()
-    return tuple(i for i in version.items if is_publication(view, i) or i in lists)
+    published = {publication.coordinate for publication in view.publications}
+    return tuple(i for i in version.items if i in published or i in lists)
 
 
 # Patronage, read from the best chain.
@@ -159,16 +177,37 @@ def net(view: View, transaction: Transaction, publisher: Key) -> Sats:
     what it spends from that Bitcoin address, never below zero; zero when
     the key has no Bitcoin address."""
     bitcoin_address = bitcoin_address_of(view, publisher)
-    if bitcoin_address is None:
-        return Sats(0)
-    paid = sum(output.sats for output in transaction.outputs if output.script == bitcoin_address)
-    spent = sum(output.sats for output in transaction.spends if output.script == bitcoin_address)
+    return Sats(0) if bitcoin_address is None else _net(transaction, bitcoin_address)
+
+
+def _net(transaction: Transaction, address: BitcoinAddress) -> Sats:
+    """What the transaction pays address, less what it spends from it, never below zero."""
+    paid = sum(output.sats for output in transaction.outputs if output.script == address)
+    spent = sum(output.sats for output in transaction.spends if output.script == address)
     return Sats(max(0, paid - spent))
+
+
+def _paid_at(view: View) -> dict[BitcoinAddress, Key]:
+    """The publisher each Bitcoin address pays: bitcoin_address_of() and
+    is_publisher() read for every key at once. No two publishers have one
+    Bitcoin address, since an address two keys name is neither's."""
+    named: dict[Key, set[BitcoinAddress]] = {}
+    naming: dict[BitcoinAddress, set[Key]] = {}
+    for record in view.address_records:
+        named.setdefault(record.key, set()).add(record.bitcoin_address)
+        naming.setdefault(record.bitcoin_address, set()).add(record.key)
+    published = {publication.key for publication in view.publications}
+    return {
+        address: key
+        for address, keys in naming.items()
+        for key in keys
+        if len(keys) == 1 and len(named[key]) == 1 and key in published
+    }
 
 
 def publishers(view: View) -> frozenset[Key]:
     """Every key the view holds that is a publisher."""
-    return frozenset(r.key for r in view.address_records if is_publisher(view, r.key))
+    return frozenset(_paid_at(view).values())
 
 
 def is_patronage(view: View, patron: Key, transaction: Transaction, publisher: Key) -> bool:
@@ -196,14 +235,15 @@ def _patronages(view: View) -> list[_Patronage]:
     """Each patronage the view holds, with its net; WrongTipError when the view
     knows no best chain."""
     on_chain = confirmed(view)
-    every = publishers(view)
+    paid_at = _paid_at(view)
     found = []
     for transaction in view.transactions:
         patron = named_key(transaction)
         if patron is None or transaction.txid not in on_chain:
             continue
-        for publisher in sorted(every):
-            sats = net(view, transaction, publisher)
+        paid = {BitcoinAddress(output.script) for output in transaction.outputs}
+        for publisher, address in sorted((paid_at[a], a) for a in paid if a in paid_at):
+            sats = _net(transaction, address)
             if sats > 0:
                 found.append(_Patronage(patron, transaction.txid, publisher, sats))
     return found

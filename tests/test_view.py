@@ -12,10 +12,12 @@ from collections.abc import Callable, Mapping
 from loudpi.fuzz import _fuzz, test_vectors
 from loudpi.fuzz.model import terms
 from loudpi.fuzz.model.chain import Block, Output, Transaction
+from loudpi.fuzz.model.client import Client
 from loudpi.fuzz.model.events import AddressRecord, event, held_events
 from loudpi.fuzz.model.values import (
     BitcoinNetwork,
     BlockHash,
+    Key,
     RefusedError,
     Txid,
     WrongTipError,
@@ -209,6 +211,51 @@ class NoBestChain(unittest.TestCase):
     def test_a_term_of_nostr_events_alone_still_answers(self) -> None:
         self.assertTrue(terms.is_publisher(self.view, P))
         self.assertEqual(terms.bitcoin_address_of(self.view, P), A)
+
+
+class OneRuleTwoReadings(unittest.TestCase):
+    """The terms that read a whole View at once answer as the terms that read
+    one key, transaction or coordinate, on the View of every test vector."""
+
+    def setUp(self) -> None:
+        situations = [vector.situation for vector in test_vectors.load(VECTORS).vectors]
+        self.views = [Client(situation).view for situation in situations]
+
+    def test_the_publishers_are_the_keys_that_are_a_publisher(self) -> None:
+        for n, found in enumerate(self.views):
+            keys = {r.key for r in found.address_records} | {p.key for p in found.publications}
+            with self.subTest(view=n):
+                self.assertEqual(
+                    terms.publishers(found), {k for k in keys if terms.is_publisher(found, k)}
+                )
+
+    def test_the_patrons_are_those_each_patronage_names_with_its_net(self) -> None:
+        paid = 0
+        for n, found in enumerate(self.views):
+            if found.confirmed is None:
+                continue
+            for publisher in terms.publishers(found):
+                nets: dict[Key, int] = {}
+                for tx in found.transactions:
+                    patron = terms.named_key(tx)
+                    if patron is not None and terms.is_patronage(found, patron, tx, publisher):
+                        nets[patron] = nets.get(patron, 0) + terms.net(found, tx, publisher)
+                with self.subTest(view=n, publisher=publisher):
+                    self.assertEqual(terms.patrons_of(found, publisher), nets)
+                paid += len(nets)
+        self.assertGreater(paid, 0)
+
+    def test_a_publication_list_is_a_set_with_an_item_that_makes_it_one(self) -> None:
+        for n, found in enumerate(self.views):
+            lists = terms.publication_lists(found)
+            for at in {held.coordinate for held in found.sets}:
+                version = terms.set_version(found, at)
+                pointed = () if version is None else version.items
+                with self.subTest(view=n, at=at):
+                    self.assertEqual(
+                        at in lists,
+                        any(terms.is_publication(found, i) or i in lists for i in pointed),
+                    )
 
 
 if __name__ == "__main__":
