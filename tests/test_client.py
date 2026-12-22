@@ -8,13 +8,21 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 from unittest import mock
 
-from loudpi.fuzz import psbt
+from loudpi.fuzz import drafts, psbt
 from loudpi.fuzz.adapters import esplora
 from loudpi.fuzz.client import Client
 from loudpi.fuzz.events import nip01
-from loudpi.fuzz.model.values import BITCOIN_NETWORKS, BitcoinNetwork, Key, RefusedError
+from loudpi.fuzz.events.nip01 import problem
+from loudpi.fuzz.model.values import (
+    BITCOIN_NETWORKS,
+    BitcoinNetwork,
+    FileHash,
+    Key,
+    RefusedError,
+)
 from loudpi.fuzz.network import GENESIS
 from loudpi.fuzz.ports import CAP, Filter, Outcome, RelayAnswer, RelayReport
+from loudpi.fuzz.signers import NsecSigner
 
 from .test_esplora import TXID, Served, recorded
 from .test_view import EVENTS, PUBLICATION, P
@@ -275,6 +283,27 @@ class CappedRelays:
         self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
     ) -> tuple[Outcome, ...]:
         return ()
+
+
+class Publishes(unittest.TestCase):
+    def test_publish_answers_with_the_event_signed_and_each_outcome(self) -> None:
+        class Sent(CappedRelays):
+            def send(
+                self, event: Mapping[str, object], relays: Sequence[str], *, timeout: float
+            ) -> tuple[Outcome, ...]:
+                return tuple(Outcome(url, "accepted", "") for url in relays)
+
+        client = Client(
+            chain="signet",
+            chain_server=esplora.Esplora(ESPLORA),
+            write_relays=WRITE,
+            relays=Sent(),
+        )
+        signer = NsecSigner("01" * 32)
+        found = client.publish(drafts.publication(FileHash("ab" * 32)), signer, created_at=5)
+        self.assertEqual((found.event["pubkey"], found.event["created_at"]), (signer.key, 5))
+        self.assertIsNone(problem(found.event))
+        self.assertEqual(found.outcomes, (Outcome(WRITE[0], "accepted", ""),))
 
 
 class ReadsTheRelays(unittest.TestCase):

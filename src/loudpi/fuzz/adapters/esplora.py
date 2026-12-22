@@ -82,7 +82,7 @@ from typing import IO, Any, Protocol, TypeIs
 from .. import ports
 from ..bitcoin import Confirmation, Head, History, Tx, TxInput, TxOutput, Unspent, dedupe
 from ..events.nip01 import JsonObject, is_count
-from ..model import chain
+from ..model import chain, values
 from ..model.values import BitcoinAddress, BitcoinNetwork, BlockHash, FuzzError, RefusedError, Txid
 from ..network import GENESIS, esplora_url
 from . import USER_AGENT, outbound
@@ -167,16 +167,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     with a fresh timeout, while the client reads only the configured host.
     """
 
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: Message,
-        newurl: str,
+    def http_error_302(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: Message
     ) -> None:
+        # Not redirect_request, which urllib asks only once it has parsed the
+        # Location, raising ValueError for one that is no URL.
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def deadline_of(timeout: object) -> float:
@@ -272,7 +270,7 @@ class OverLimitError(EsploraError):
     more than the server reads for one address. Nothing says its network."""
 
 
-class OutOfTimeError(EsploraError):
+class OutOfTimeError(EsploraError, values.OutOfTimeError):
     """The 10 second budget ran out before the read finished."""
 
 
@@ -1070,9 +1068,10 @@ class Esplora:
 
 
 def scripthash(address: BitcoinAddress) -> str:
-    """The Electrum scripthash of an output script, which Esplora reads: its
-    SHA-256, byte order reversed, in hex."""
-    return hashlib.sha256(address).digest()[::-1].hex()
+    """The scripthash of an output script as Esplora's routes name it: its
+    SHA-256 in hex, not reversed as the Electrum protocol names it. Esplora
+    answers a reversed one with an empty history, not an error."""
+    return hashlib.sha256(address).hexdigest()
 
 
 def scripthash_path(address: BitcoinAddress) -> str:

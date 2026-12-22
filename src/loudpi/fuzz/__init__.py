@@ -4,7 +4,8 @@ fuzz.Client talks to the relays and the chain server, fuzz.Kept keeps
 what it reads of the keys a program follows, fuzz.Esplora is the chain
 server of v1, fuzz.drafts drafts what a key is asked to sign and a
 payment, fuzz.timestamps reads NIP-03 proofs, fuzz.nip19 reads and writes
-the npub, note, nprofile, nevent and naddr a Fuzz client shows, and every
+the npub, note, nprofile, nevent and naddr a Fuzz client shows, fuzz.relay_lists
+reads NIP-65 and NIP-17 relay lists, and every
 error derives from fuzz.FuzzError. Each name loads when
 first read, and opens no connection; the pure core imports none of
 loudpi.fuzz.adapters. loudpi-fuzz imports nothing from
@@ -22,28 +23,23 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 if TYPE_CHECKING:
     from . import drafts as drafts
     from . import nip19 as nip19
+    from . import relay_lists as relay_lists
     from . import timestamps as timestamps
     from ._fuzz import ADDRESS_KIND as ADDRESS_KIND
+    from ._fuzz import DECODER_VECTORS as DECODER_VECTORS
     from ._fuzz import KINDS as KINDS
     from ._fuzz import PATRON_PROOF_KIND as PATRON_PROOF_KIND
     from ._fuzz import PUBLICATION_KIND as PUBLICATION_KIND
-    from ._fuzz import VECTORS as VECTORS
     from ._fuzz import encode as encode
     from ._fuzz import patron as patron
     from ._fuzz import payload as payload
-    from .adapters._outbox import INBOX as INBOX
-    from .adapters._outbox import RELAY_LIST as RELAY_LIST
-    from .adapters._outbox import inbox_relays as inbox_relays
-    from .adapters._outbox import inboxes as inboxes
-    from .adapters._outbox import outboxes as outboxes
-    from .adapters._outbox import read_relays as read_relays
-    from .adapters._outbox import write_relays as write_relays
     from .adapters.blossom import BlossomServers as BlossomServers
     from .adapters.esplora import Esplora as Esplora
     from .adapters.relays import NostrRelays as NostrRelays
     from .client import Client as Client
     from .client import Missed as Missed
     from .client import NoFileError as NoFileError
+    from .client import Published as Published
     from .client import Reading as Reading
     from .client import Uploaded as Uploaded
     from .file import FileStore as FileStore
@@ -58,6 +54,7 @@ if TYPE_CHECKING:
     from .model.values import FileHash as FileHash
     from .model.values import FuzzError as FuzzError
     from .model.values import Key as Key
+    from .model.values import OutOfTimeError as OutOfTimeError
     from .model.values import RefusedError as RefusedError
     from .model.values import Sats as Sats
     from .model.values import Txid as Txid
@@ -89,12 +86,12 @@ if TYPE_CHECKING:
 FUZZ_VERSION: Final[str] = "3.0.0"
 
 # The public modules read as names of the package.
-MODULES: Final[tuple[str, ...]] = ("drafts", "nip19", "timestamps")
+MODULES: Final[tuple[str, ...]] = ("drafts", "nip19", "relay_lists", "timestamps")
 
 # Each public name, by the module that holds it. They load when first read
 # (PEP 562), so a program, or the test vectors' interpreter, that imports one part
-# of the library loads only that part. The names from _fuzz and
-# adapters._outbox are those modules' own objects.
+# of the library loads only that part. The names from _fuzz are
+# that module's own objects.
 PUBLIC: Final[dict[str, str]] = {
     "Client": ".client",
     "Esplora": ".adapters.esplora",
@@ -103,6 +100,7 @@ PUBLIC: Final[dict[str, str]] = {
     "Missed": ".client",
     "NostrRelays": ".adapters.relays",
     "Outcome": ".ports",
+    "Published": ".client",
     "Reading": ".client",
     "RefusedError": ".model.values",
     "WrongTipError": ".model.values",
@@ -111,6 +109,7 @@ PUBLIC: Final[dict[str, str]] = {
     "WifWallet": ".wallets",
     "BlossomServers": ".adapters.blossom",
     "NoFileError": ".client",
+    "OutOfTimeError": ".model.values",
     "Uploaded": ".client",
     # The kept mode, its lag report, the stores it keeps events in under
     # their caps, and where kept.chain keeps what it read.
@@ -148,18 +147,10 @@ PUBLIC: Final[dict[str, str]] = {
     "PUBLICATION_KIND": "._fuzz",
     "PATRON_PROOF_KIND": "._fuzz",
     "KINDS": "._fuzz",
-    "VECTORS": "._fuzz",
+    "DECODER_VECTORS": "._fuzz",
     "encode": "._fuzz",
     "patron": "._fuzz",
     "payload": "._fuzz",
-    # The reads of NIP-65 and NIP-17 relay lists.
-    "RELAY_LIST": ".adapters._outbox",
-    "INBOX": ".adapters._outbox",
-    "outboxes": ".adapters._outbox",
-    "inboxes": ".adapters._outbox",
-    "write_relays": ".adapters._outbox",
-    "read_relays": ".adapters._outbox",
-    "inbox_relays": ".adapters._outbox",
 }
 
 __all__ = ["FUZZ_VERSION", *MODULES, *PUBLIC]

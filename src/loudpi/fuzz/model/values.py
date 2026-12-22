@@ -42,6 +42,11 @@ class RefusedError(FuzzError, ValueError):
     reads, a URL or host the guard refuses among them."""
 
 
+class OutOfTimeError(FuzzError, TimeoutError):
+    """A call ran past its timeout before it had an answer. Every timeout the
+    library raises is one, and also a builtin TimeoutError."""
+
+
 class WrongTipError(FuzzError):
     """A term that reads the chain was asked of a View with no best chain:
     the walk from the chain tip did not reach the first block (Definitions And Test Vectors, Best
@@ -150,7 +155,7 @@ def key(text: str) -> Key:
 
         try:
             return Key(PublicKey.parse(text).to_hex())
-        except NostrSdkError:
+        except NostrSdkError, UnicodeEncodeError:
             pass
     raise refused("key", text, "64 lowercase hex characters or an npub") from None
 
@@ -208,7 +213,7 @@ def bitcoin_address(text: str, chain: BitcoinNetwork) -> BitcoinAddress:
 
     try:
         found = bdkpython.Address(text, bdk_network(chain))
-    except bdkpython.AddressParseError:
+    except bdkpython.AddressParseError, UnicodeEncodeError:
         raise refused("Bitcoin address", text, f"a Bitcoin address on {chain}") from None
     return BitcoinAddress(found.script_pubkey().to_bytes())
 

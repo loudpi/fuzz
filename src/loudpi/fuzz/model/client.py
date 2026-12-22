@@ -1,7 +1,7 @@
 """The model as a Fuzz client sitting Fuzz Test Vectors.
 
 The test vectors' format is the Fuzz text's (https://cassius66.com/posts/fuzz/test-vectors.md).
-Client(situation) reads the situation through the model's own edges, each
+ModelClient(situation) reads the situation through the model's own edges, each
 Nostr event through loudpi.fuzz.model.events.event(), each transaction through
 loudpi.fuzz.model.chain.transaction(), and the best chain through
 loudpi.fuzz.model.view.best_chain(), into one View, then answers each reading
@@ -32,7 +32,7 @@ from .view import View, best_chain, view
 CHAIN: Final[BitcoinNetwork] = "main"
 
 
-class Client:
+class ModelClient:
     """The test vectors' reading answers in one situation, from the model."""
 
     def __init__(self, situation: test_vectors.Situation | None) -> None:

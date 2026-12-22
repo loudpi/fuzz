@@ -31,7 +31,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .. import _fuzz as fuzz
-from . import register
 from .nip01 import JsonObject
 from .tags import address_of, first, identifier, occurrences, values
 
@@ -200,6 +199,3 @@ def check_deletion(event: JsonObject) -> str | None:
     if not all(own_coordinate(value, event["pubkey"]) for value in coordinates):
         return "a deletion names only the signer's own coordinates"
     return None
-
-
-register(DELETION, "deletion", check_deletion)

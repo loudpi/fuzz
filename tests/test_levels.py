@@ -12,6 +12,7 @@ level, or a module the map does not name, fails.
 import ast
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Final
 
 SOURCE = Path(__file__).resolve().parent.parent / "src"
@@ -26,6 +27,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "events.nip01",
         "events.tags",
         "model.bip322",
+        "model.curve",
         "model.ecdsa",
         "model.script",
         "model.values",
@@ -52,6 +54,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "model.view",
         "ports",
         "psbt",
+        "relay_lists",
     ),
     # Patronage: the patron proof.
     3: ("events.patron_proof",),
@@ -73,10 +76,10 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "adapters._held",
         "adapters.blossom",
         "adapters._loop",
-        "adapters._outbox",
         "adapters.esplora",
         "adapters.kept",
         "adapters.outbound",
+        "adapters._pinned",
         "adapters._reqs",
         "adapters.relays",
         "blossom",
@@ -122,7 +125,8 @@ def imported(name: str, path: Path, known: set[str]) -> set[str]:
     found: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text(), str(path))):
         if isinstance(node, ast.Import):
-            stems = [alias.name.removeprefix(PACKAGE + ".") for alias in node.names]
+            names = [alias.name for alias in node.names]
+            stems = [name.removeprefix(PACKAGE).removeprefix(".") for name in names]
             found |= {stem for stem in stems if stem in known}
         elif isinstance(node, ast.ImportFrom):
             if node.level:
@@ -130,6 +134,9 @@ def imported(name: str, path: Path, known: set[str]) -> set[str]:
                 stem = ".".join(parts + ([node.module] if node.module else []))
             elif node.module == PACKAGE or (node.module or "").startswith(PACKAGE + "."):
                 stem = (node.module or "").removeprefix(PACKAGE).removeprefix(".")
+            elif node.module == "loudpi" and "fuzz" in [alias.name for alias in node.names]:
+                found.add("")
+                continue
             else:
                 continue
             for alias in node.names:
@@ -137,6 +144,25 @@ def imported(name: str, path: Path, known: set[str]) -> set[str]:
                 found.add(inner if inner in known else stem)
     found.discard(name)
     return found
+
+
+class Imported(unittest.TestCase):
+    def test_every_way_to_import_the_library_is_read(self) -> None:
+        ways = {
+            "from loudpi import fuzz": "",
+            "import loudpi.fuzz": "",
+            "import loudpi.fuzz.client": "client",
+            "from loudpi.fuzz import client": "client",
+            "from loudpi.fuzz.client import Client": "client",
+            "from . import client": "client",
+            "from .client import Client": "client",
+        }
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "wire.py"
+            for line, target in ways.items():
+                with self.subTest(line=line):
+                    path.write_text(line + "\n")
+                    self.assertEqual(imported("wire", path, {"", "client", "wire"}), {target})
 
 
 class Levels(unittest.TestCase):

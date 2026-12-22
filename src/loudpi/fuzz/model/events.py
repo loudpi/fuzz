@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from .. import _fuzz as fuzz
 from ..events import nip01
 from . import bip322, values
+from .curve import Curve
 from .values import (
     BitcoinAddress,
     BitcoinNetwork,
@@ -126,7 +127,9 @@ class NostrSet:
 type SignedEvent = AddressRecord | Publication | Withdrawal | PatronProof | NostrSet
 
 
-def event(raw: Mapping[str, object], chain: BitcoinNetwork) -> SignedEvent | None:
+def event(
+    raw: Mapping[str, object], chain: BitcoinNetwork, curve: Curve | None = None
+) -> SignedEvent | None:
     """The signed event raw holds, read on chain's network, None when Fuzz
     does not read its kind, or RefusedError when its id or signature does
     not hold or its tags are not the shape Fuzz reads."""
@@ -141,17 +144,34 @@ def event(raw: Mapping[str, object], chain: BitcoinNetwork) -> SignedEvent | Non
         raise RefusedError(f"an event: {problem}") from None
     signed = _Signed.of(raw)
     try:
-        return signed.read(kind, chain)
+        return signed.read(kind, chain, curve)
     except RefusedError as error:
         raise RefusedError(f"event {signed.id}: {error}") from error
 
 
-def held(raw: Mapping[str, object], chain: BitcoinNetwork) -> SignedEvent | None:
+def held(
+    raw: Mapping[str, object], chain: BitcoinNetwork, curve: Curve | None = None
+) -> SignedEvent | None:
     """event(), with None also for an event that does not hold: what a Fuzz
     client reads of one event, since one that does not hold counts for
     nothing."""
     try:
-        return event(raw, chain)
+        return event(raw, chain, curve)
+    except RefusedError:
+        return None
+
+
+def record_address(raw: Mapping[str, object], chain: BitcoinNetwork) -> BitcoinAddress | None:
+    """The Bitcoin address an address record's one bitcoin tag names, or None,
+    with no signature checked."""
+    tags = raw.get("tags")
+    if not isinstance(tags, list):
+        return None
+    named = [t[1] for t in tags if isinstance(t, list) and len(t) > 1 and t[0] == BITCOIN]
+    if len(named) != 1:
+        return None
+    try:
+        return values.bitcoin_address(str(named[0]), chain)
     except RefusedError:
         return None
 
@@ -211,7 +231,7 @@ class _Signed:
                 continue
         return found
 
-    def read(self, kind: int, chain: BitcoinNetwork) -> SignedEvent:
+    def read(self, kind: int, chain: BitcoinNetwork, curve: Curve | None) -> SignedEvent:
         if kind == fuzz.PUBLICATION_KIND:
             file = values.file_hash(self.one(D))
             at = values.coordinate_of(kind, self.key, file)
@@ -219,7 +239,8 @@ class _Signed:
         if kind == fuzz.ADDRESS_KIND:
             text, signature = self.one(BITCOIN), self.one(BIP322)
             bitcoin_address = values.bitcoin_address(text, chain)
-            if not bip322.signs_bitcoin(bitcoin_address, record_message(self.key), signature):
+            message = record_message(self.key)
+            if not bip322.signs_bitcoin(bitcoin_address, message, signature, curve):
                 raise RefusedError(f"{text}'s BIP-322 signature does not hold")
             return AddressRecord(self.id, self.key, self.created_at, chain, bitcoin_address)
         if kind == fuzz.PATRON_PROOF_KIND:

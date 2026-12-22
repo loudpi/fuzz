@@ -485,7 +485,7 @@ class Sends(unittest.TestCase):
         self.assertEqual(len(found.view.publications), 1)
         rig.relays.accept = True
         rig.kept.client.publish(drafts.publication(file(3)), q.signer, timeout=5.0)
-        self.assertEqual(rig.kept.store.events([Filter(kinds=(PUB,), authors=(q.key,))]), ())
+        self.assertEqual(rig.kept._store.events([Filter(kinds=(PUB,), authors=(q.key,))]), ())
 
 
 class Follows(unittest.TestCase):
@@ -743,7 +743,7 @@ class Extra(unittest.TestCase):
         p, q = Party(), Party()
         rig = Rig([], publishers=[p.key], kinds=[PROFILE])
         rig.settle()
-        rig.kept.store.full = True
+        rig.kept._store.full = True
         rig.kept.follow(publishers=[q.key])
         rig.settle()
         self.assertTrue(rig.kept.lag().full)
@@ -755,7 +755,7 @@ class Extra(unittest.TestCase):
         profile = p.sign(Draft(PROFILE, (), "{}"))
         rig.kept.relays.send(profile, [WRITE], timeout=5.0)
         named = Filter(kinds=(PROFILE,), authors=(p.key,))
-        self.assertEqual([e["id"] for e in rig.kept.store.events([named])], [profile["id"]])
+        self.assertEqual([e["id"] for e in rig.kept._store.events([named])], [profile["id"]])
 
     def test_a_key_s_write_relays_follow_its_extra_items(self) -> None:
         p, c = Party(), Party()
@@ -835,7 +835,7 @@ class Restarts(unittest.TestCase):
 
     def test_a_start_on_a_file_with_the_chain_server_down_answers_from_the_file(self) -> None:
         path, rig, live = self.kept_file()
-        named, patrons = list(rig.kept.publishers), list(rig.kept.patrons)
+        named, patrons = list(rig.kept._publishers), list(rig.kept._patrons)
         again = Rig(rig.relays.events, publishers=named, patrons=patrons, store=FileStore(path))
         self.addCleanup(again.kept.stop)
         again.chain.down = True
@@ -848,7 +848,7 @@ class Restarts(unittest.TestCase):
 
     def test_a_start_on_a_file_whose_chain_server_serves_another_chain_is_refused(self) -> None:
         path, rig, _ = self.kept_file()
-        named = list(rig.kept.publishers)
+        named = list(rig.kept._publishers)
         again = Rig(rig.relays.events, publishers=named, store=FileStore(path))
         again.chain.first = GENESIS["signet"]
         again.loop.auto = True
@@ -859,7 +859,7 @@ class Restarts(unittest.TestCase):
 
     def test_a_file_kept_for_another_chain_is_not_answered_from(self) -> None:
         path, rig, _ = self.kept_file()
-        named = list(rig.kept.publishers)
+        named = list(rig.kept._publishers)
         with self.assertLogs("loudpi.fuzz.kept_chain", "WARNING"):
             again = Rig(
                 rig.relays.events, publishers=named, store=FileStore(path), network="signet"
@@ -916,7 +916,7 @@ class Runs(unittest.TestCase):
         self.assertNotEqual(asked, [])
         self.assertEqual(len(found.view.publications), 2)
         rig.kept.client.publish(drafts.publication(file(3)), p.signer, timeout=5.0)
-        self.assertEqual(rig.kept.store.events([Filter(kinds=(PUB,), authors=(p.key,))]), ())
+        self.assertEqual(rig.kept._store.events([Filter(kinds=(PUB,), authors=(p.key,))]), ())
 
     def test_a_start_the_chain_server_fails_can_be_tried_again(self) -> None:
         rig = Rig([])
@@ -950,6 +950,17 @@ class Runs(unittest.TestCase):
 
 
 class Lags(unittest.TestCase):
+    def test_followed_on_names_the_items_followed_on_a_relay_marked_or_not(self) -> None:
+        p, c = Party(), Party()
+        rig = Rig([], publishers=[p.key])
+        rig.settle()
+        before = rig.kept.followed_on(READ)
+        self.assertTrue(before)
+        self.assertEqual(rig.kept.followed_on("wss://not.followed.example"), frozenset())
+        rig.kept.follow(filters=[Filter(kinds=(MUTES,), authors=(c.key,))])
+        rig.kept._update()
+        self.assertEqual(len(rig.kept.followed_on(READ) - before), 1)
+
     def test_lag_names_each_relay_followed_the_chain_and_the_keys_a_cap_dropped(self) -> None:
         p, q = Party(), Party()
         lists = p.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
@@ -1003,11 +1014,11 @@ class Lags(unittest.TestCase):
         rig.settle()
         everything = [Filter(kinds=())]
         self.assertEqual(
-            {e["id"] for e in rig.kept.store.events(everything)}, {e["id"] for e in events}
+            {e["id"] for e in rig.kept._store.events(everything)}, {e["id"] for e in events}
         )
         rig.relays.events.append(p.publication(2, at=2))
         rig.settle()
-        kept = {e["id"] for e in rig.kept.store.events(everything)}
+        kept = {e["id"] for e in rig.kept._store.events(everything)}
         self.assertNotIn(a.record()["id"], kept)
         self.assertEqual(len(kept), 3)
         self.assertFalse(rig.kept.lag().full)

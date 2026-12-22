@@ -6,6 +6,8 @@ names passes the guard first:
 
 - the scheme is wss for a relay and https for HTTP;
 - the URL carries no user or password;
+- its port is not one of the Fetch standard's bad ports (BAD_PORTS),
+  loopback included;
 - every address the name resolves to is global: no loopback, private,
   link-local, shared, reserved, multicast or unspecified address, an IPv4
   address mapped into IPv6 included.
@@ -17,8 +19,8 @@ that resolves to one global and one loopback address is refused either way.
 public(host) resolves and returns the one checked address. Callers connect
 to that address, never to the name again, so a DNS answer cannot switch
 addresses between the check and the connect. The relay adapter checks each
-relay this way before nostr-sdk connects to it, which looks the name up
-again (adapters/relays.py says so). fetch() is the HTTP client, through
+relay this way, and nostr-sdk connects through a proxy that knows only the
+addresses checked here (adapters/_pinned.py). fetch() is the HTTP client, through
 http.client to the checked address, with TLS checked against the name, no
 redirects followed, a byte limit and one deadline for the whole exchange.
 Each fetch sends the User-Agent its caller names, since the core names no
@@ -57,10 +59,101 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from ..model import values
 from ..model.values import FuzzError, RefusedError
 
 # Ports a scheme names when the URL names none.
 PORTS = {"ws": 80, "wss": 443, "http": 80, "https": 443}
+# The WHATWG Fetch standard's bad ports (section 2.9, port blocking), which
+# browsers refuse: ports of other protocols, such as SSH and SMTP.
+# https://fetch.spec.whatwg.org/#port-blocking
+BAD_PORTS = frozenset(
+    (
+        0,
+        1,
+        7,
+        9,
+        11,
+        13,
+        15,
+        17,
+        19,
+        20,
+        21,
+        22,
+        23,
+        25,
+        37,
+        42,
+        43,
+        53,
+        69,
+        77,
+        79,
+        87,
+        95,
+        101,
+        102,
+        103,
+        104,
+        109,
+        110,
+        111,
+        113,
+        115,
+        117,
+        119,
+        123,
+        135,
+        137,
+        139,
+        143,
+        161,
+        179,
+        389,
+        427,
+        465,
+        512,
+        513,
+        514,
+        515,
+        526,
+        530,
+        531,
+        532,
+        540,
+        548,
+        554,
+        556,
+        563,
+        587,
+        601,
+        636,
+        989,
+        990,
+        993,
+        995,
+        1719,
+        1720,
+        1723,
+        2049,
+        3659,
+        4045,
+        4190,
+        5060,
+        5061,
+        6000,
+        6566,
+        6665,
+        6666,
+        6667,
+        6668,
+        6669,
+        6679,
+        6697,
+        10080,
+    )
+)
 # Schemes admitted on public hosts, and on loopback hosts when loopback is admitted.
 RELAY_SCHEMES = ("wss",)
 HTTP_SCHEMES = ("https",)
@@ -87,7 +180,7 @@ class TooLargeError(FetchError):
     """The body is longer than the fetch's limit."""
 
 
-class OutOfTimeError(FetchError):
+class OutOfTimeError(FetchError, values.OutOfTimeError):
     """The deadline passed before the answer was read."""
 
 
@@ -101,8 +194,10 @@ class Target:
     port: int
     # Path and query, as the request line carries them.
     path: str
-    # The checked address; empty until resolved.
+    # The checked address, and every address the name resolved to, each
+    # checked; both empty until resolved.
     address: str = ""
+    addresses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -259,11 +354,15 @@ def parse(url: object, schemes: tuple[str, ...], loopback: bool = False) -> Targ
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
+    if port is None:
+        port = PORTS[parts.scheme]
+    if port in BAD_PORTS:
+        raise RefusedError(f"{parts.scheme}://{parts.hostname} names port {port}, which is refused")
     return Target(
         url=url,
         scheme=parts.scheme,
         host=parts.hostname,
-        port=port or PORTS[parts.scheme],
+        port=port,
         path=path,
     )
 
@@ -280,9 +379,10 @@ def guard(
     """A URL that passed every check, with its checked address. Raises
     RefusedError or OutOfTimeError."""
     target = parse(url, schemes, loopback)
-    address = public(target.host, target.port, loopback, until)
+    found = resolve(target.host, target.port, until)
+    address = checked(target.host, found, loopback)
     check_scheme(target, address)
-    return replace(target, address=address)
+    return replace(target, address=address, addresses=tuple(found))
 
 
 def relay(url: str, loopback: bool = False) -> Target:

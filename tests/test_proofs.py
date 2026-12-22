@@ -4,9 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from loudpi.fuzz import events
-from loudpi.fuzz.adapters import _outbox as relays
-from loudpi.fuzz.events import deletion, patron_proof, proofs
+from loudpi.fuzz.events import proofs
 
 ROOT = Path(__file__).resolve().parent.parent
 # Proofs of key nak signed over one URL (fixtures/proofs/README).
@@ -37,13 +35,6 @@ class Templates(unittest.TestCase):
                 "content": "Mine.",
             },
         )
-
-    def test_no_kind_is_registered_for_a_key_proof(self) -> None:
-        # A key proof is never sent to a relay, so with every area module of
-        # the core loaded, the event registry holds no kind for it.
-        for kind in (patron_proof.PATRON_PROOF, deletion.DELETION, relays.RELAY_LIST):
-            self.assertIsNotNone(events.registered(kind))
-        self.assertIsNone(events.registered(proofs.KIND))
 
 
 class Problems(unittest.TestCase):

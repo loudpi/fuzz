@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from loudpi.fuzz import _fuzz, test_vectors
 from loudpi.fuzz.model import terms
 from loudpi.fuzz.model.chain import Block, Output, Transaction
-from loudpi.fuzz.model.client import Client
+from loudpi.fuzz.model.client import ModelClient
 from loudpi.fuzz.model.events import AddressRecord, event, held_events
 from loudpi.fuzz.model.values import (
     BitcoinNetwork,
@@ -219,7 +219,7 @@ class OneRuleTwoReadings(unittest.TestCase):
 
     def setUp(self) -> None:
         situations = [vector.situation for vector in test_vectors.load(VECTORS).vectors]
-        self.views = [Client(situation).view for situation in situations]
+        self.views = [ModelClient(situation).view for situation in situations]
 
     def test_the_publishers_are_the_keys_that_are_a_publisher(self) -> None:
         for n, found in enumerate(self.views):
