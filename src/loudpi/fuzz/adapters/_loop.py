@@ -12,12 +12,12 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from ..model.values import RefusedError
+from ..model.values import OutOfTimeError, RefusedError
 
 
 def run_call[T](work: Callable[[], Coroutine[Any, Any, T]], timeout: float) -> T:
     """The result of work(), run in a loop of its own within timeout seconds;
-    TimeoutError past them, RefusedError when a loop is already running on
+    OutOfTimeError past them, RefusedError when a loop is already running on
     this thread."""
     try:
         asyncio.get_running_loop()
@@ -33,4 +33,7 @@ def run_call[T](work: Callable[[], Coroutine[Any, Any, T]], timeout: float) -> T
             return await work()
 
     with asyncio.Runner() as runner:
-        return runner.run(within())
+        try:
+            return runner.run(within())
+        except TimeoutError:
+            raise OutOfTimeError(f"the call ran past its timeout of {timeout:g} s") from None
