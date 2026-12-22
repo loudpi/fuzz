@@ -130,7 +130,10 @@ def problem(event: object) -> str | None:
     from nostr_sdk import Event, NostrSdkError
 
     try:
-        signed = Event.from_json(json.dumps(event))
+        # Without the content, which the id just checked commits to and
+        # verify_signature does not read: the binding writes a string to
+        # nostr-sdk a byte at a time, 1 ms for 2 kB.
+        signed = Event.from_json(json.dumps({**event, "content": ""}))
     except NostrSdkError:
         return "bad signature"
     if not signed.verify_signature():
