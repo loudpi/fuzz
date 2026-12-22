@@ -6,15 +6,18 @@ and sends run in itests/, against real relays."""
 import unittest
 from collections.abc import Mapping, Sequence
 from typing import cast
+from unittest import mock
 
 from loudpi.fuzz import psbt
 from loudpi.fuzz.adapters import esplora
 from loudpi.fuzz.client import Client
+from loudpi.fuzz.events import nip01
 from loudpi.fuzz.model.values import BITCOIN_NETWORKS, BitcoinNetwork, Key, RefusedError
 from loudpi.fuzz.network import GENESIS
 from loudpi.fuzz.ports import CAP, Filter, Outcome, RelayAnswer, RelayReport
 
 from .test_esplora import TXID, Served, recorded
+from .test_view import EVENTS, PUBLICATION, P
 
 ESPLORA = "https://esplora.example/api"
 READ = ("wss://read.example",)
@@ -285,6 +288,45 @@ class ReadsTheRelays(unittest.TestCase):
         )
         found = client.read(publishers=[Key("a" * 64)], timeout=5.0)
         self.assertEqual(found.missed.relays, READ)
+
+
+class ServedRelays(CappedRelays):
+    """Relays that answer every query with the same events, whole."""
+
+    def __init__(self, events: tuple[Mapping[str, object], ...]) -> None:
+        self.events = events
+        self.queries = 0
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
+    ) -> RelayAnswer:
+        self.queries += 1
+        return RelayAnswer(events=self.events, missed=())
+
+
+class ReadsEachEventOnce(unittest.TestCase):
+    def test_each_event_a_query_gives_is_checked_once(self) -> None:
+        # A publication of the test vectors, and a copy that does not hold.
+        given = EVENTS[PUBLICATION]
+        forged = {**given, "content": "forged"}
+        relays = ServedRelays((forged, given))
+        client = Client(
+            chain="signet",
+            chain_server=esplora.Esplora(SERVED[0].base("signet")),
+            read_relays=READ,
+            relays=relays,
+        )
+        with mock.patch.object(nip01, "problem", wraps=nip01.problem) as checked:
+            found = client.read(publishers=[P], kept=[given], timeout=5.0)
+        self.assertEqual([p.id for p in found.view.publications], [PUBLICATION])
+        self.assertEqual(checked.call_count, 2 * relays.queries + 1)
 
 
 class ReadParses(unittest.TestCase):

@@ -46,13 +46,14 @@ from .model.events import (
     NostrSet,
     SignedEvent,
     event,
-    held,
+    held_events,
 )
 from .model.values import (
     BitcoinAddress,
     BitcoinNetwork,
     BlockHash,
     Coordinate,
+    EventId,
     FileHash,
     FuzzError,
     Key,
@@ -313,29 +314,35 @@ class _Read:
     def __init__(self, client: Client, timeout: float) -> None:
         self.client = client
         self.until = time.monotonic() + timeout
-        self.raws: list[Mapping[str, object]] = []
+        # Each event read that holds, by its id, in the order read.
+        self.signed: dict[EventId, SignedEvent] = {}
         self.missed_relays: list[str] = []
         self.capped_keys: list[Key] = []
         self.capped: list[Coordinate] = []
 
-    def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
-        """Read filters from the read relays and the outbox's write relays."""
+    def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> list[SignedEvent]:
+        """Read filters from the read relays and the outbox's write relays;
+        the events read that hold."""
         if not filters or left(self.until) <= 0:
-            return
+            return []
         answer = self.client.relays.query(
             filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
         )
-        self.raws += answer.events
         # A capped relay may hold more than it gave, whether or not the
         # Relays filling the slot counts it missed.
         self.missed_relays += answer.missed
         self.missed_relays += [report.relay for report in answer.reports if report.capped]
         self.capped_keys += answer.keys
         self.capped += answer.coordinates
+        return self.hold(answer.events)
 
-    def signed(self) -> list[SignedEvent]:
-        found = (held(raw, self.client.chain) for raw in self.raws)
-        return [e for e in found if e is not None]
+    def hold(self, raws: Iterable[Mapping[str, object]]) -> list[SignedEvent]:
+        """The events among raws that hold, kept in signed. Each raw is
+        checked here, once: an address record takes some ms."""
+        found = held_events(raws, self.client.chain)
+        for signed in found:
+            self.signed.setdefault(signed.id, signed)
+        return found
 
     def run(
         self,
@@ -352,7 +359,7 @@ class _Read:
         # level at a time (Fuzz Publishing, Publication List).
         named = {
             r.bitcoin_address
-            for r in self.signed()
+            for r in self.signed.values()
             if isinstance(r, AddressRecord) and r.key in publishers
         }
         self.query(records_naming(named, chain))
@@ -403,19 +410,14 @@ class _Read:
             for output in tx.transaction.outputs
             if script_type(BitcoinAddress(output.script)) is not None
         } - named
-        before = {id(raw) for raw in self.raws}
-        self.query(records_naming(paid, chain))
-        keys = {
-            r.key
-            for raw in self.raws
-            if id(raw) not in before and isinstance(r := held(raw, chain), AddressRecord)
-        }
+        records = self.query(records_naming(paid, chain))
+        keys = {r.key for r in records if isinstance(r, AddressRecord)}
         if keys:
             published = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
             self.query([Filter(kinds=published, authors=tuple(sorted(keys)))])
         # Steps 6 and 7: the kept copies, then the View, with the blocks on
         # the best chain confirming.
-        self.raws += kept
+        self.hold(kept)
         confirmed: set[Txid] | None = set()
         if tip is None:
             confirmed = None
@@ -450,11 +452,8 @@ class _Read:
         return Reading(self.view(transactions.values(), confirmed), missed)
 
     def view(self, found: Iterable[ChainTx], confirmed: set[Txid] | None) -> View:
-        unique: dict[str, SignedEvent] = {}
-        for signed in self.signed():
-            unique.setdefault(signed.id, signed)
         transactions = [tx.transaction for tx in found]
-        return view(self.client.chain, unique.values(), transactions, confirmed)
+        return view(self.client.chain, self.signed.values(), transactions, confirmed)
 
     def follow_sets(self, sets: list[Coordinate]) -> list[Coordinate]:
         """Read each set's items a level at a time, skipping coordinates
@@ -463,7 +462,7 @@ class _Read:
         while True:
             items = [
                 item
-                for found in self.signed()
+                for found in self.signed.values()
                 if isinstance(found, NostrSet)
                 for item in found.items
                 if item not in read
