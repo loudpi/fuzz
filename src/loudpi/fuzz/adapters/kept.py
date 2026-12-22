@@ -125,6 +125,8 @@ WAIT = 10.0
 RELAY_PER_WINDOW = QUERY_BYTES
 ALL_PER_WINDOW = 4 * QUERY_BYTES
 WINDOW = 60.0
+# The events of a page checked before the loop turns to its connections.
+TAKE = 8
 # The client's notification buffer, in messages.
 NOTES = 16384
 # The most characters of an error kept, and the seconds between two NOTICEs
@@ -518,6 +520,8 @@ class Loop:
         for raw in raws:
             if problem(raw) is not None or not any(keep.matches(f, raw) for f in filters):
                 continue
+            if not keep.names_asked(raw, filters, self.chain):
+                continue
             if (
                 raw["kind"] == keep.RELAY_LIST
                 or (self.extra is not None and self.extra(raw))
@@ -844,7 +848,10 @@ class Loop:
         """One REQ to the relay, the events of filter among its answer stored."""
         found = await self.ask(watch, asked)
         if found is not None:
-            self.take(found, [filter])
+            for at in range(0, len(found), TAKE):
+                self.take(found[at : at + TAKE], [filter])
+                # The relays' connections run on this loop between checks.
+                await asyncio.sleep(0)
         return found
 
     async def ask(self, watch: Watch, filter: Filter) -> list[JsonObject] | None:

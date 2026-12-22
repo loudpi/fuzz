@@ -24,6 +24,18 @@ an event is at most 128 KiB with at most 2000 tags. A relay past a limit is
 cut and missed, its report says why, and the others count. The kept mode
 allows 16 MiB a relay and 64 MiB in all in each minute.
 
+An address record's BIP-322 signature is checked in full, and only for an
+address that was asked for: a record an address query gives whose `bitcoin`
+tag names another is skipped. A signature that does not hold is remembered,
+up to 4096 of them, and costs nothing again. One read starts at most 4000
+signature checks, the records of the keys asked first; a record past that is
+not checked and its Bitcoin address is in `Reading.missed`. The `fast` extra,
+`loudpi-fuzz[fast]`, checks with libsecp256k1 through
+`btclib-libsecp256k1`; without it the library's Python code gives the same
+answers, about 70 times slower for each check. The extra has wheels for
+Linux, macOS and Windows; where it has none, installing it builds from source
+and needs a C compiler and CMake.
+
 A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
 the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
 full page holds a confirmed transaction of a kept `History`. Each

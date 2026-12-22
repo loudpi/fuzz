@@ -28,6 +28,7 @@ import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 
 import bdkpython
 
@@ -39,7 +40,9 @@ from .adapters.esplora import Esplora
 from .adapters.relays import NostrRelays
 from .drafts import Draft
 from .events.nip01 import problem
+from .keep import names_asked
 from .model import terms
+from .model.curve import Curve
 from .model.events import (
     DELETION_REQUEST,
     AddressRecord,
@@ -47,6 +50,7 @@ from .model.events import (
     SignedEvent,
     event,
     held,
+    record_address,
 )
 from .model.values import (
     BitcoinAddress,
@@ -73,6 +77,11 @@ from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, Relays, Sig
 
 # The i tag value that names a Bitcoin address (Fuzz Publishing, One Bitcoin Address Per Key).
 ADDRESS_TAG = "bitcoin:address:"
+# The signature checks one read starts: a signature of one key takes one, of
+# a 20 key multisig at most 20, so this covers hundreds of records. A record
+# past it is not checked, and its Bitcoin address is missed; one already
+# begun is checked in full.
+QUESTION_CHECKS = 4000
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +336,12 @@ class _Read:
         self.missed_relays: list[str] = []
         self.capped_keys: list[Key] = []
         self.capped: list[Coordinate] = []
+        self.asked: frozenset[str] = frozenset()
+        # Each raw event read, by identity, once checked.
+        self.checked: dict[int, SignedEvent | None] = {}
+        # The address records past QUESTION_CHECKS, by identity.
+        self.unchecked: dict[int, Mapping[str, object]] = {}
+        self.curve = Curve()
 
     def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
         """Read filters from the read relays and the outbox's write relays."""
@@ -343,9 +358,37 @@ class _Read:
         self.capped_keys += answer.keys
         self.capped += answer.coordinates
 
+    def check(self, raw: Mapping[str, object]) -> SignedEvent | None:
+        """held of an event read, checked once, or None for an address record
+        past QUESTION_CHECKS."""
+        if id(raw) in self.checked:
+            return self.checked[id(raw)]
+        if raw.get("kind") == fuzz.ADDRESS_KIND and self.curve.checks >= QUESTION_CHECKS:
+            self.unchecked[id(raw)] = raw
+            return None
+        found = self.checked[id(raw)] = held(raw, self.client.chain, self.curve)
+        return found
+
     def signed(self) -> list[SignedEvent]:
-        found = (held(raw, self.client.chain) for raw in self.raws)
-        return [e for e in found if e is not None]
+        """Each event read that holds, in order. The records of the keys asked
+        are checked first, one of each key in turn."""
+        own: dict[object, list[Mapping[str, object]]] = {}
+        for raw in self.raws:
+            if raw.get("kind") == fuzz.ADDRESS_KIND and raw.get("pubkey") in self.asked:
+                own.setdefault(raw.get("pubkey"), []).append(raw)
+        for turn in zip_longest(*own.values()):
+            for raw in turn:
+                if raw is not None:
+                    self.check(raw)
+        return [e for raw in self.raws if (e := self.check(raw)) is not None]
+
+    def query_naming(self, addresses: set[BitcoinAddress]) -> None:
+        """Read the records naming addresses (Fuzz Publishing, One Bitcoin
+        Address Per Key), less those whose bitcoin tag names another."""
+        chain, before = self.client.chain, len(self.raws)
+        filters = records_naming(addresses, chain)
+        self.query(filters)
+        self.raws[before:] = [r for r in self.raws[before:] if names_asked(r, filters, chain)]
 
     def run(
         self,
@@ -355,6 +398,7 @@ class _Read:
         kept: list[Mapping[str, object]],
     ) -> Reading:
         chain = self.client.chain
+        self.asked = frozenset([*publishers, *patrons])
         # Step 2: the publishers' and patrons' events, and each set asked.
         self.query(step_two(publishers, patrons, sets), owners(publishers, patrons, sets))
         # Step 3: every record naming a publisher's Bitcoin address (Fuzz
@@ -365,7 +409,7 @@ class _Read:
             for r in self.signed()
             if isinstance(r, AddressRecord) and r.key in publishers
         }
-        self.query(records_naming(named, chain))
+        self.query_naming(named)
         unfollowed = self.follow_sets(sets)
         # Step 4: the chain.
         missed_chain = False
@@ -414,11 +458,12 @@ class _Read:
             if script_type(BitcoinAddress(output.script)) is not None
         } - named
         before = {id(raw) for raw in self.raws}
-        self.query(records_naming(paid, chain))
+        self.query_naming(paid)
+        self.signed()
         keys = {
             r.key
             for raw in self.raws
-            if id(raw) not in before and isinstance(r := held(raw, chain), AddressRecord)
+            if id(raw) not in before and isinstance(r := self.check(raw), AddressRecord)
         }
         if keys:
             published = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
@@ -449,15 +494,18 @@ class _Read:
                     for txid, found in transactions.items()
                     if found.block is not None and statuses.get(found.block, False)
                 }
+        answered = self.view(transactions.values(), confirmed)
+        named_by = (record_address(raw, chain) for raw in self.unchecked.values())
+        past = [address for address in named_by if address is not None]
         missed = Missed(
             chain_server=missed_chain,
             relays=tuple(dict.fromkeys(self.missed_relays)),
-            addresses=tuple(missed_addresses),
+            addresses=tuple(dict.fromkeys([*missed_addresses, *past])),
             txids=tuple(missed_txids),
             coordinates=tuple(dict.fromkeys([*unfollowed, *self.capped])),
             keys=tuple(dict.fromkeys(self.capped_keys)),
         )
-        return Reading(self.view(transactions.values(), confirmed), missed)
+        return Reading(answered, missed)
 
     def view(self, found: Iterable[ChainTx], confirmed: set[Txid] | None) -> View:
         unique: dict[str, SignedEvent] = {}
