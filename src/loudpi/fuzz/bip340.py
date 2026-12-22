@@ -36,7 +36,7 @@ Changes from the reference:
 3. s times G plus (n - e) times P is one point_mul_add.
 4. The debug and test vector code is removed. The vectors run in
    tests/test_bip340.py.
-4. lift_x keeps the last LIFTED answers, since a program asks about the same
+5. lift_x keeps the last LIFTED answers, since a program asks about the same
    public keys again and again.
 
 Names keep the BIP's symbols (p, n, G, P, R, r, s, e) for line by line review
