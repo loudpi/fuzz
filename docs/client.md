@@ -65,17 +65,17 @@ root of a clone:
 ```python
 from pathlib import Path
 from loudpi.fuzz import test_vectors
-from loudpi.fuzz.model.client import Client
+from loudpi.fuzz.model.client import ModelClient
 
 for vector in test_vectors.load(Path("tests/test-vectors/test-vectors.json")).vectors:
     print(
         vector.id,
-        test_vectors.grade(vector, Client),
-        test_vectors.skips(vector, Client(vector.situation)),
+        test_vectors.grade(vector, ModelClient),
+        test_vectors.skips(vector, ModelClient(vector.situation)),
     )
 ```
 
-`Client`, the model sitting the test vectors, answers every reading question,
+`ModelClient`, the model sitting the test vectors, answers every reading question,
 checks the bytes offered for a file's hash, and drafts the events a key is
 asked to sign and the payments it is asked to make through
 `loudpi.fuzz.drafts`. It passes all 126 of the text's test vectors, as the

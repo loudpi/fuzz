@@ -26,10 +26,10 @@ if TYPE_CHECKING:
     from . import relay_lists as relay_lists
     from . import timestamps as timestamps
     from ._fuzz import ADDRESS_KIND as ADDRESS_KIND
+    from ._fuzz import DECODER_VECTORS as DECODER_VECTORS
     from ._fuzz import KINDS as KINDS
     from ._fuzz import PATRON_PROOF_KIND as PATRON_PROOF_KIND
     from ._fuzz import PUBLICATION_KIND as PUBLICATION_KIND
-    from ._fuzz import VECTORS as VECTORS
     from ._fuzz import encode as encode
     from ._fuzz import patron as patron
     from ._fuzz import payload as payload
@@ -147,7 +147,7 @@ PUBLIC: Final[dict[str, str]] = {
     "PUBLICATION_KIND": "._fuzz",
     "PATRON_PROOF_KIND": "._fuzz",
     "KINDS": "._fuzz",
-    "VECTORS": "._fuzz",
+    "DECODER_VECTORS": "._fuzz",
     "encode": "._fuzz",
     "patron": "._fuzz",
     "payload": "._fuzz",

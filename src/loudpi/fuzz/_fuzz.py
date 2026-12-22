@@ -21,7 +21,7 @@ Decoder rules:
 6. Inputs and source addresses play no part.
 
 verdict() applies the rules and names the rule that decided each output and
-the transaction. patron() is verdict().patron. VECTORS, vectors/vectors.json
+the transaction. patron() is verdict().patron. DECODER_VECTORS, vectors/vectors.json
 beside this module, holds the cases every reader is tested against,
 and a client may serve it as it is.
 """
@@ -39,7 +39,7 @@ from .model.values import RefusedError
 # change, a patch changes wording only.
 VERSION = "3.0.0"
 # The decoder vectors, shipped with the package.
-VECTORS = Path(__file__).resolve().parent / "vectors" / "vectors.json"
+DECODER_VECTORS = Path(__file__).resolve().parent / "vectors" / "vectors.json"
 
 # The Fuzz kinds. 3740 is the address record, 39741 the publication and
 # 39740 the patron proof, a key's "this transaction is mine". The Fuzz text's

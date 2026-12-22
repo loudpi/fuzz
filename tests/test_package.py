@@ -96,7 +96,7 @@ FROM_FUZZ = (
     "PUBLICATION_KIND",
     "PATRON_PROOF_KIND",
     "KINDS",
-    "VECTORS",
+    "DECODER_VECTORS",
     "encode",
     "patron",
     "payload",

@@ -5,7 +5,7 @@
   other packages can add modules to. `__init__.py` holds `FUZZ_VERSION` and
   the public names. Among them are the Fuzz kinds and the Fuzz output,
   from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`, `PATRON_PROOF_KIND`,
-  `KINDS`, `VECTORS` (the decoder vectors), `patron`, `encode` and
+  `KINDS`, `DECODER_VECTORS` (the decoder vectors), `patron`, `encode` and
   `payload`. `relay_lists.py`, `fuzz.relay_lists`, reads relay lists:
   `RELAY_LIST`, `INBOX`, `outboxes`, `inboxes`, `write_relays`,
   `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:

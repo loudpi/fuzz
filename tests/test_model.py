@@ -1,6 +1,6 @@
 """The typed model of Fuzz sits Fuzz Test Vectors.
 
-Each test grades the model's Fuzz client, loudpi.fuzz.model.client.Client,
+Each test grades the model's Fuzz client, loudpi.fuzz.model.client.ModelClient,
 against every test vector of tests/test-vectors/test-vectors.json, the text's
 (https://cassius66.com/posts/fuzz/, the test vectors beside it), and of
 fixtures/model/situations.json, the model's own edges in the same format,
@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 from loudpi.fuzz import test_vectors
-from loudpi.fuzz.model.client import Client
+from loudpi.fuzz.model.client import ModelClient
 
 from .test_package import PYPROJECT, admits, release, table_rows
 from .test_test_vectors import VECTORS
@@ -65,12 +65,12 @@ def offline(event, args):
 sys.addaudithook(offline)
 sys.path.insert(0, sys.argv[1])
 from loudpi.fuzz import test_vectors
-from loudpi.fuzz.model.client import Client
+from loudpi.fuzz.model.client import ModelClient
 found = []
 for path in sys.argv[2:]:
     for vector in test_vectors.load(Path(path)).vectors:
-        found += [[m.vector, m.question] for m in test_vectors.grade(vector, Client)]
-        found += [[vector.id, q] for q in test_vectors.skips(vector, Client(vector.situation))]
+        found += [[m.vector, m.question] for m in test_vectors.grade(vector, ModelClient)]
+        found += [[vector.id, q] for q in test_vectors.skips(vector, ModelClient(vector.situation))]
 print(json.dumps({"found": found, "loaded": sorted(sys.modules)}))
 """
 
@@ -86,7 +86,7 @@ def misses(question: str) -> list[test_vectors.Miss]:
         miss
         for vector in vectors()
         if vector.id not in NOT_PASSED
-        for miss in test_vectors.grade(vector, Client)
+        for miss in test_vectors.grade(vector, ModelClient)
         if miss.question == question
     ]
 
@@ -100,10 +100,10 @@ def sitting() -> dict[str, int]:
     one it misses or skips a question of is failed."""
     found = {PASSED_KEY: 0, FAIL: 0, SKIP: 0}
     for vector in test_vectors.load(VECTORS).vectors:
-        skipped = test_vectors.skips(vector, Client(vector.situation))
+        skipped = test_vectors.skips(vector, ModelClient(vector.situation))
         if set(skipped) == set(vector.answers.asked()):
             found[SKIP] += 1
-        elif skipped or test_vectors.grade(vector, Client):
+        elif skipped or test_vectors.grade(vector, ModelClient):
             found[FAIL] += 1
         else:
             found[PASSED_KEY] += 1
@@ -114,8 +114,8 @@ def not_passed() -> dict[str, list[str]]:
     """Each vector the model misses or skips a question of, with those questions."""
     found: dict[str, list[str]] = {}
     for vector in vectors():
-        missed = [miss.question for miss in test_vectors.grade(vector, Client)]
-        skipped = test_vectors.skips(vector, Client(vector.situation))
+        missed = [miss.question for miss in test_vectors.grade(vector, ModelClient)]
+        skipped = test_vectors.skips(vector, ModelClient(vector.situation))
         if missed or skipped:
             found[vector.id] = sorted(set(missed + skipped))
     return found
@@ -152,11 +152,11 @@ class Sitting(unittest.TestCase):
 
     def test_every_question_the_model_answers_is_asked(self) -> None:
         asked = {question for vector in vectors() for question in vector.answers.asked()}
-        self.assertLessEqual(test_vectors.answered(Client(None)), asked)
+        self.assertLessEqual(test_vectors.answered(ModelClient(None)), asked)
 
     def test_the_model_answers_the_questions_it_reads_and_drafts(self) -> None:
         self.assertEqual(
-            test_vectors.answered(Client(None)),
+            test_vectors.answered(ModelClient(None)),
             {
                 "is_publisher",
                 "patrons_of",
