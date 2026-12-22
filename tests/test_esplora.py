@@ -11,7 +11,6 @@ through the client's own fetch, never a stand-in for it: the tests run
 real processes only.
 """
 
-import hashlib
 import itertools
 import json
 import subprocess
@@ -38,8 +37,10 @@ TXID = "c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346"
 OTHER = "0e" * 32
 ADDRESS = "tb1qcdgmq9fs3lzukvref3z7v0qd2tpu5l9xat8xxm"
 SCRIPT = bitcoin_address(ADDRESS, "signet")
-# The scripthash Esplora reads SCRIPT's history by, from its own sha256.
-SCRIPTHASH = hashlib.sha256(SCRIPT).digest()[::-1].hex()
+# The scripthash public signet Esplora answers SCRIPT's history for: its SHA-256
+# as hashed. It answers the reversed one, as Electrum names it, with an empty
+# list, as any script no transaction pays.
+SCRIPTHASH = "6e1aecdae5916805ef872356f7753f84542895566841e65a531d188bb2196a9f"
 UNKNOWN = "ab" * 32
 
 

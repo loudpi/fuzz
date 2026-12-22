@@ -462,7 +462,7 @@ class Chain(unittest.TestCase):
         signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
         signature = wallet.sign_message(record_message(signer.key))
         record = drafts.address_record(wallet.address_text, signature, "regtest")
-        outcomes = client.publish(record, signer, timeout=10.0)
+        outcomes = client.publish(record, signer, timeout=10.0).outcomes
         self.assertEqual([o.status for o in outcomes], ["accepted"])
         with Kept(client, publishers=[signer.key], chain_every=0.2) as kept:
             asked = Asked(kept.chain.server)
@@ -583,14 +583,14 @@ class Whole(unittest.TestCase):
             self.assertEqual(read(kept.client).missed.relays, (relay.url,))
             proof = signed(drafts.patron_proof(txid), patron)
             relay.start(sent)
-            self.assertTrue(until(partial(held, kept.store, proof)))
+            self.assertTrue(until(partial(held, kept._store, proof)))
             same(kept)
 
             at_one = Coordinate(f"{PUB}:{signer.key}:{one}")
             at_two = Coordinate(f"{PUB}:{signer.key}:{two}")
             withdrawal = post(Draft(5, (("a", at_one), ("k", str(PUB))), ""))
             deletion = post(Draft(5, (("e", str(second["id"])),), ""))
-            self.assertTrue(until(partial(held, kept.store, withdrawal, deletion)))
+            self.assertTrue(until(partial(held, kept._store, withdrawal, deletion)))
             live, found = read(client), read(kept.client)
             self.assertEqual(found.missed, Missed())
             self.assertEqual(set(found.view.withdrawals), set(live.view.withdrawals))
@@ -602,7 +602,7 @@ class Whole(unittest.TestCase):
             self.assertFalse(is_publication(live.view, at_one))
             self.assertFalse(is_publication(live.view, at_two))
             self.assertFalse(is_publisher(live.view, signer.key))
-            self.assertTrue(held(kept.store, first, second))
+            self.assertTrue(held(kept._store, first, second))
 
         with Kept(client, publishers=named, patrons=patrons, chain_every=0.2) as later:
             found = same(later)
@@ -619,7 +619,7 @@ class Restart(unittest.TestCase):
         signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
         signature = wallet.sign_message(record_message(signer.key))
         record = drafts.address_record(wallet.address_text, signature, "regtest")
-        outcomes = client.publish(record, signer, timeout=10.0)
+        outcomes = client.publish(record, signer, timeout=10.0).outcomes
         self.assertEqual([o.status for o in outcomes], ["accepted"])
         txid = sandbox.pay(payer, [(wallet.address_text, Sats(10_000))], signer.key)
         block = sandbox.mine()
@@ -678,10 +678,10 @@ class Extra(unittest.TestCase):
         curation = Filter(kinds=(30003, 10000), authors=(curator.key,))
         named = Kept(client, publishers=[signer.key], kinds=[0], filters=[curation])
         with named as kept:
-            self.assertTrue(until(partial(held, kept.store, profile)))
+            self.assertTrue(until(partial(held, kept._store, profile)))
             picks = post(Draft(30003, (("d", "picks"), ("p", signer.key)), ""), curator)
             mutes = post(Draft(10000, (("p", signer.key),), ""), curator)
-            self.assertTrue(until(partial(held, kept.store, picks, mutes)))
+            self.assertTrue(until(partial(held, kept._store, picks, mutes)))
             asked = [Filter(kinds=(0,), authors=(signer.key,)), curation]
             relays = client.read_relays
             live = client.relays.query(asked, relays, outbox=[], timeout=10.0)

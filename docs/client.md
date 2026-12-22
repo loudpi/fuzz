@@ -18,6 +18,26 @@ that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 
+A relay is read within limits. One call takes at most 4 MiB from a relay and
+16 MiB from all of its relays together, each relay keeping a 256 KiB share;
+an event is at most 128 KiB with at most 2000 tags. A relay past a limit is
+cut and missed, its report says why, and the others count. The kept mode
+allows 16 MiB a relay and 64 MiB in all in each minute.
+
+An address record's BIP-322 signature is checked in full, and only for an
+address that was asked for: a record an address query gives whose `bitcoin`
+tag names another is skipped. A signature that does not hold is remembered,
+up to 4096 of them, and costs nothing again. One read starts at most 4000
+signature checks, the records of the keys asked first; a record past that is
+not checked and its Bitcoin address is in `Reading.missed`. A relay whose
+answer to a by-address query is full is asked for up to 4 older pages; past
+them, those addresses are in `Reading.missed`. The `fast` extra,
+`loudpi-fuzz[fast]`, checks with libsecp256k1 through
+`btclib-libsecp256k1`; without it the library's Python code gives the same
+answers, about 70 times slower for each check. The extra has wheels for
+Linux, macOS and Windows; where it has none, installing it builds from source
+and needs a C compiler and CMake.
+
 A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
 the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
 full page holds a confirmed transaction of a kept `History`. Each
@@ -65,17 +85,17 @@ root of a clone:
 ```python
 from pathlib import Path
 from loudpi.fuzz import test_vectors
-from loudpi.fuzz.model.client import Client
+from loudpi.fuzz.model.client import ModelClient
 
 for vector in test_vectors.load(Path("tests/test-vectors/test-vectors.json")).vectors:
     print(
         vector.id,
-        test_vectors.grade(vector, Client),
-        test_vectors.skips(vector, Client(vector.situation)),
+        test_vectors.grade(vector, ModelClient),
+        test_vectors.skips(vector, ModelClient(vector.situation)),
     )
 ```
 
-`Client`, the model sitting the test vectors, answers every reading question,
+`ModelClient`, the model sitting the test vectors, answers every reading question,
 checks the bytes offered for a file's hash, and drafts the events a key is
 asked to sign and the payments it is asked to make through
 `loudpi.fuzz.drafts`. It passes all 126 of the text's test vectors, as the

@@ -137,6 +137,10 @@ head from each history kept, the newest blocks asked again at a new tip,
 and the whole read a day after the last one. With a `MemoryStore`,
 `kept.chain` keeps nothing across a restart and reads no header.
 
+`kept.followed_on(relay)` gives the names of the items followed on a relay,
+the names `store.marks(relay)` uses. An item with no mark there was never
+caught up.
+
 `kept.lag()` returns a `fuzz.Lag` without waiting on the network:
 
 - `relays`: a `fuzz.RelayLag` for each relay followed. It says whether the

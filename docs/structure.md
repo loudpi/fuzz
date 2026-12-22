@@ -5,8 +5,8 @@
   other packages can add modules to. `__init__.py` holds `FUZZ_VERSION` and
   the public names. Among them are the Fuzz kinds and the Fuzz output,
   from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`, `PATRON_PROOF_KIND`,
-  `KINDS`, `VECTORS` (the decoder vectors), `patron`, `encode` and
-  `payload`; and the reads of relay lists, from `adapters/_outbox.py`:
+  `KINDS`, `DECODER_VECTORS` (the decoder vectors), `patron`, `encode` and
+  `payload`. `relay_lists.py`, `fuzz.relay_lists`, reads relay lists:
   `RELAY_LIST`, `INBOX`, `outboxes`, `inboxes`, `write_relays`,
   `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:
   `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the
@@ -31,7 +31,7 @@
   signed events, the view of one Fuzz client on one network, and one
   function per derived term; `test_vectors.py` reads the test vectors and grades a Fuzz
   client; `events/` holds NIP-01's signed event (`nip01.py`), the patron
-  proof, deletions and the event registry; `drafts.py` drafts the events a
+  proof and deletions; `drafts.py` drafts the events a
   Nostr public key is asked to sign; `psbt.py` writes a payment from a
   self-checking `Spender` and its `Coin`s; `wire.py` reads and writes a
   transaction's bytes; `bitcoin.py` types what a chain server tells;

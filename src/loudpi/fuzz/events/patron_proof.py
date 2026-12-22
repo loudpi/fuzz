@@ -27,7 +27,6 @@ from collections.abc import Mapping
 
 from .. import _fuzz as fuzz
 from ..model.values import RefusedError
-from . import register
 
 PATRON_PROOF = fuzz.PATRON_PROOF_KIND
 D = "d"  # NIP-01, the txid
@@ -83,6 +82,3 @@ def txid(event: Mapping[str, object]) -> str | None:
         if isinstance(tag, list) and len(tag) >= 2 and tag[0] == D:
             return str(tag[1])
     return None
-
-
-register(PATRON_PROOF, "patron proof", check)

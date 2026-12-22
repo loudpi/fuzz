@@ -42,15 +42,16 @@ store through Held. An event a cap drops, one superseded and one refused
 go to the store's refused table, as a ports.Refused.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from . import _fuzz as fuzz
 from .events import addressable, replaceable
 from .events.deletion import DELETION, SET, own_coordinate
 from .events.tags import first, identifier, values
-from .model.values import Coordinate, Key, RefusedError
+from .model.events import record_address
+from .model.values import BitcoinNetwork, Coordinate, Key, RefusedError, address_text
 from .ports import Filter, Follows, Refused
 
 # An event as JSON, already checked.
@@ -241,6 +242,24 @@ def matches(filter: Filter, event: Event) -> bool:
         and (filter.until is None or event["created_at"] <= filter.until)
         and all(set(values(tags, letter)) & set(wanted) for letter, wanted in filter.tags)
     )
+
+
+def names_asked(
+    raw: Mapping[str, object], filters: Sequence[Filter], chain: BitcoinNetwork
+) -> bool:
+    """False for an address record that the filters matching it ask for by
+    its i tag alone, when its bitcoin tag names none of the Bitcoin addresses
+    they ask for. It is skipped before any signature is checked."""
+    if raw["kind"] != fuzz.ADDRESS_KIND:
+        return True
+    named = record_address(raw, chain)
+    text = None if named is None else ADDRESS + address_text(named, chain)
+    for filter in filters:
+        if matches(filter, cast(Event, raw)):
+            asked = dict(filter.tags).get("i")
+            if asked is None or text in asked:
+                return True
+    return False
 
 
 def covers(filter: Filter, refused: Refused) -> bool:

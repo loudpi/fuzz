@@ -31,12 +31,13 @@ wallet to sign for, bc1q and bc1p, is checked.
 """
 
 import base64
-import binascii
 import hashlib
+import threading
 from enum import Enum
 
 from .. import bip340, wire
 from . import ecdsa
+from .curve import Curve
 from .script import clean as script_clean
 from .script import pushes as script_pushes
 from .script import run as script_run
@@ -70,18 +71,41 @@ class Form(Enum):
     LEGACY = "legacy"
 
 
-def signs_bitcoin(bitcoin_address: BitcoinAddress, message: bytes, signature: str) -> bool:
+# The signatures checked in full and found not to hold, the oldest forgotten
+# first: a 32 byte hash of each, so the whole holds under a megabyte.
+REFUSED = 4096
+_refused: dict[bytes, None] = {}
+_lock = threading.Lock()
+
+
+def signs_bitcoin(
+    bitcoin_address: BitcoinAddress, message: bytes, signature: str, curve: Curve | None = None
+) -> bool:
     """Whether signature is a BIP-322 signature by bitcoin_address of message, in a form
-    the Fuzz text counts and of a spend this module checks."""
+    the Fuzz text counts and of a spend this module checks. curve counts the
+    signature checks made; one that did not hold before costs none."""
+    given = (bitcoin_address, message, signature.encode("utf-8", "surrogatepass"))
+    seen = _sha256(b"".join(len(part).to_bytes(8, "big") + part for part in given))
+    if seen in _refused:
+        return False
+    held = _signs(bitcoin_address, message, signature, Curve() if curve is None else curve)
+    if not held:
+        with _lock:
+            _refused[seen] = None
+            while len(_refused) > REFUSED:
+                del _refused[next(iter(_refused))]
+    return held
+
+
+def _signs(bitcoin_address: BitcoinAddress, message: bytes, signature: str, curve: Curve) -> bool:
     form, body = _form(bitcoin_address, signature)
     if form is None:
         return False
-    try:
-        data = base64.b64decode(body, validate=True)
-    except binascii.Error:
+    data = _decoded(body)
+    if data is None:
         return False
     if form is Form.LEGACY:
-        return _legacy(bitcoin_address, message, data)
+        return _legacy(bitcoin_address, message, data, curve)
     to_spend = to_spend_txid(bitcoin_address, message)
     if form is Form.SIMPLE:
         witness = _witness(data)
@@ -93,7 +117,7 @@ def signs_bitcoin(bitcoin_address: BitcoinAddress, message: bytes, signature: st
         version, script_sig, witness = found
     if witness is None:
         return False
-    return _spends(bitcoin_address, to_spend, version, script_sig, witness)
+    return _spends(bitcoin_address, to_spend, version, script_sig, witness, curve)
 
 
 def _is_p2pkh(script: bytes) -> bool:
@@ -111,6 +135,17 @@ def _form(bitcoin_address: BitcoinAddress, signature: str) -> tuple[Form | None,
     if prefix == Form.SIMPLE.value:
         return (None if _is_p2pkh(bitcoin_address) else Form.SIMPLE), signature[3:]
     return (Form.LEGACY if _is_p2pkh(bitcoin_address) else Form.SIMPLE), signature
+
+
+def _decoded(body: str) -> bytes | None:
+    """The bytes body holds in base64, or None: also for a character past
+    ASCII, and for a last character whose spare bits are not zero, which
+    Bitcoin Core refuses, so one signature has one text."""
+    try:
+        data = base64.b64decode(body, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode() == body else None
 
 
 # The two virtual transactions.
@@ -198,17 +233,22 @@ def _full(data: bytes, to_spend: bytes) -> tuple[bytes, bytes, tuple[bytes, ...]
 
 
 def _spends(
-    script: bytes, to_spend: bytes, version: bytes, script_sig: bytes, witness: tuple[bytes, ...]
+    script: bytes,
+    to_spend: bytes,
+    version: bytes,
+    script_sig: bytes,
+    witness: tuple[bytes, ...],
+    curve: Curve,
 ) -> bool:
     """to_sign, at this version, spending to_spend's one output of script with
     this scriptSig and witness, holds."""
     if _is_p2pkh(script):
-        return not witness and _p2pkh(script, to_spend, version, script_sig)
+        return not witness and _p2pkh(script, to_spend, version, script_sig, curve)
     if _is_p2sh(script):
-        return _p2sh(script, to_spend, version, script_sig, witness)
+        return _p2sh(script, to_spend, version, script_sig, witness, curve)
     if script_sig:
         return False
-    return _witness_spend(script, to_spend, version, witness)
+    return _witness_spend(script, to_spend, version, witness, curve)
 
 
 def _is_p2sh(script: bytes) -> bool:
@@ -216,17 +256,21 @@ def _is_p2sh(script: bytes) -> bool:
 
 
 def _witness_spend(
-    program_script: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...]
+    program_script: bytes,
+    to_spend: bytes,
+    version: bytes,
+    witness: tuple[bytes, ...],
+    curve: Curve,
 ) -> bool:
     """A witness program's spend: P2TR's key path, P2WPKH, P2WSH, or a
     program no rule encumbers."""
     script = program_script
     if len(script) == 34 and script[:2] == b"\x51\x20":
-        return _taproot_key_path(script, to_spend, version, witness)
+        return _taproot_key_path(script, to_spend, version, witness, curve)
     if len(script) == 22 and script[:2] == b"\x00\x14":
-        return _p2wpkh(script[2:], to_spend, version, witness)
+        return _p2wpkh(script[2:], to_spend, version, witness, curve)
     if len(script) == 34 and script[:2] == b"\x00\x20":
-        return _p2wsh(script[2:], to_spend, version, witness)
+        return _p2wsh(script[2:], to_spend, version, witness, curve)
     return _unencumbered(script)
 
 
@@ -240,7 +284,12 @@ def _unencumbered(script: bytes) -> bool:
 
 
 def _p2sh(
-    script: bytes, to_spend: bytes, version: bytes, script_sig: bytes, witness: tuple[bytes, ...]
+    script: bytes,
+    to_spend: bytes,
+    version: bytes,
+    script_sig: bytes,
+    witness: tuple[bytes, ...],
+    curve: Curve,
 ) -> bool:
     """A P2SH spend: a push-only scriptSig whose last push is the redeem
     script the address hashes. A redeem script that is a witness program is
@@ -251,13 +300,13 @@ def _p2sh(
         return False
     redeem = pushed[-1]
     if _is_witness_program(redeem):
-        return len(pushed) == 1 and _witness_spend(redeem, to_spend, version, witness)
+        return len(pushed) == 1 and _witness_spend(redeem, to_spend, version, witness, curve)
     if witness:
         return False
 
     def checksig(signature: bytes, key: bytes, script_code: bytes) -> bool:
         digest = _legacy_digest(script_code, to_spend, version)
-        return _ecdsa_holds(signature, key, digest, compressed=False)
+        return _ecdsa_holds(signature, key, digest, curve, compressed=False)
 
     left = script_run(
         redeem, pushed[:-1], checksig, witness=False, version=int.from_bytes(version, "little")
@@ -273,7 +322,9 @@ def _is_witness_program(script: bytes) -> bool:
     )
 
 
-def _p2wsh(program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...]) -> bool:
+def _p2wsh(
+    program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...], curve: Curve
+) -> bool:
     """A P2WSH spend: the witness's last element is the witness script whose
     SHA-256 is the program, run on the elements before it, with BIP-143's
     signature message."""
@@ -283,7 +334,7 @@ def _p2wsh(program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes
 
     def checksig(signature: bytes, key: bytes, script_code: bytes) -> bool:
         digest = _bip143_digest(script_code, to_spend, version)
-        return _ecdsa_holds(signature, key, digest, compressed=True)
+        return _ecdsa_holds(signature, key, digest, curve, compressed=True)
 
     left = script_run(
         witness_script,
@@ -295,7 +346,9 @@ def _p2wsh(program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes
     return script_clean(left)
 
 
-def _ecdsa_holds(signature: bytes, key_bytes: bytes, digest: bytes, *, compressed: bool) -> bool:
+def _ecdsa_holds(
+    signature: bytes, key_bytes: bytes, digest: bytes, curve: Curve, *, compressed: bool
+) -> bool:
     """An ECDSA signature with its sighash byte, ALL, strict DER and a low s
     (BIP-66, LOW_S), by a key in a strict encoding (STRICTENC), compressed in
     a witness script, of digest."""
@@ -307,7 +360,7 @@ def _ecdsa_holds(signature: bytes, key_bytes: bytes, digest: bytes, *, compresse
     numbers = ecdsa.der(signature[:-1])
     if key is None or numbers is None or not ecdsa.low_s(numbers[1]):
         return False
-    return ecdsa.verify(digest, key, *numbers)
+    return curve.verify(digest, key, *numbers)
 
 
 def _legacy_digest(script_code: bytes, to_spend: bytes, version: bytes) -> bytes:
@@ -350,7 +403,11 @@ def _bip143_digest(script_code: bytes, to_spend: bytes, version: bytes) -> bytes
 
 
 def _taproot_key_path(
-    script: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...]
+    script: bytes,
+    to_spend: bytes,
+    version: bytes,
+    witness: tuple[bytes, ...],
+    curve: Curve,
 ) -> bool:
     """BIP-341's key path: one signature of 64 bytes, or 65 ending in ALL."""
     if len(witness) != 1 or len(witness[0]) not in (64, 65):
@@ -360,7 +417,7 @@ def _taproot_key_path(
     if len(signature) == 65 and sighash_type != SIGHASH_ALL:
         return False
     digest = _taproot_sighash(script, to_spend, version, sighash_type)
-    return bip340.schnorr_verify(digest, script[2:], signature[:64])
+    return curve.schnorr(digest, script[2:], signature[:64])
 
 
 def _taproot_sighash(script: bytes, to_spend: bytes, version: bytes, sighash_type: int) -> bytes:
@@ -382,7 +439,9 @@ def _taproot_sighash(script: bytes, to_spend: bytes, version: bytes, sighash_typ
     return bip340.tagged_hash("TapSighash", message)
 
 
-def _p2wpkh(program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...]) -> bool:
+def _p2wpkh(
+    program: bytes, to_spend: bytes, version: bytes, witness: tuple[bytes, ...], curve: Curve
+) -> bool:
     """A P2WPKH spend: a strict DER signature with a low s, ending in ALL,
     and the compressed key whose hash160 is the program, checked by
     BIP-143's signature message (BIP-322: LOW_S, STRICTENC)."""
@@ -409,10 +468,10 @@ def _p2wpkh(program: bytes, to_spend: bytes, version: bytes, witness: tuple[byte
         + bytes(4)  # lock time 0
         + SIGHASH_ALL.to_bytes(4, "little")
     )
-    return ecdsa.verify(wire.sha256d(preimage), key, *numbers)
+    return curve.verify(wire.sha256d(preimage), key, *numbers)
 
 
-def _p2pkh(script: bytes, to_spend: bytes, version: bytes, script_sig: bytes) -> bool:
+def _p2pkh(script: bytes, to_spend: bytes, version: bytes, script_sig: bytes, curve: Curve) -> bool:
     """A P2PKH spend in the full form, checked by BIP-322's required rules:
     a scriptSig of two direct pushes, which CLEANSTACK and MINIMALDATA
     leave as the only push-only scriptSig that can hold, a strict DER
@@ -445,7 +504,7 @@ def _p2pkh(script: bytes, to_spend: bytes, version: bytes, script_sig: bytes) ->
         + bytes(4)  # lock time 0
         + SIGHASH_ALL.to_bytes(4, "little")
     )
-    return ecdsa.verify(wire.sha256d(preimage), key, *numbers)
+    return curve.verify(wire.sha256d(preimage), key, *numbers)
 
 
 def _two_pushes(script_sig: bytes) -> tuple[bytes, bytes] | None:
@@ -468,7 +527,7 @@ def _sha256(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
 
-def _legacy(script: bytes, message: bytes, data: bytes) -> bool:
+def _legacy(script: bytes, message: bytes, data: bytes, curve: Curve) -> bool:
     """A Legacy signature, for a P2PKH script alone: a header of 27 to 34 and
     r and s, from which the key is recovered and hashed to the script's
     hash (Bitcoin Core's signmessage)."""
@@ -479,7 +538,7 @@ def _legacy(script: bytes, message: bytes, data: bytes) -> bool:
     r, s = int.from_bytes(data[1:33], "big"), int.from_bytes(data[33:], "big")
     framed = wire.varint(len(LEGACY_MAGIC)) + LEGACY_MAGIC
     framed += wire.varint(len(message)) + message
-    key = ecdsa.recover(wire.sha256d(framed), r, s, header & 3)
+    key = curve.recover(wire.sha256d(framed), r, s, header & 3)
     if key is None:
         return False
     return wire.hash160(ecdsa.serialized(key, compressed=compressed)) == script[3:23]

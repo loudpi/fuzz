@@ -101,7 +101,8 @@ from ..model.values import BitcoinNetwork, FuzzError, RefusedError
 from ..network import relay_url
 from ..ports import CAP, Filter, Store
 from . import USER_AGENT, _reqs, outbound
-from .relays import ENDS, EXIT_ON_EOSE, Answer, said
+from ._pinned import QUERY_BYTES, Pins, limits
+from .relays import ENDS, EXIT_ON_EOSE, Answer, oversized, said
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,14 @@ BY_ID = 500
 REFUSALS = ("negentropy", "could not parse command", "unknown envelope label", "unknown cmd")
 # Seconds to wait for a connect, a guard, an EOSE or a REQ's stream.
 WAIT = 10.0
+# What a relay, and all of them, may send in each WINDOW seconds, a connection
+# being open for as long as the loop runs: a first read of a publisher's whole
+# history fits, and a relay that goes on sending is cut until the next window.
+RELAY_PER_WINDOW = QUERY_BYTES
+ALL_PER_WINDOW = 4 * QUERY_BYTES
+WINDOW = 60.0
+# The events of a page checked before the loop turns to its connections.
+TAKE = 8
 # The client's notification buffer, in messages.
 NOTES = 16384
 # The most characters of an error kept, and the seconds between two NOTICEs
@@ -268,6 +277,8 @@ class Loop:
         self.loopback = loopback
         self.extra = extra
         self.watches: dict[str, Watch] = {}
+        # The checked addresses of the relays followed; connects go there.
+        self.pins = Pins(RELAY_PER_WINDOW, ALL_PER_WINDOW, window=WINDOW)
         self.subs: dict[str, tuple[Watch, Sub]] = {}
         self.answers: dict[str, Answer] = {}
         self.seen: dict[str, Status] = {}
@@ -340,8 +351,11 @@ class Loop:
         try:
             self.loop = asyncio.get_running_loop()
             self.done = asyncio.Event()
+            await self.pins.__aenter__()
             builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
-            self.client: Client = builder.notification_channel_size(NOTES).build()
+            builder = builder.notification_channel_size(NOTES).proxy(self.pins.proxy())
+            builder = builder.relay_limits(limits())
+            self.client: Client = builder.build()
             listener = self.listener = asyncio.create_task(self.listen(self.client.notifications()))
         except Exception as error:
             self.failure = error
@@ -359,6 +373,7 @@ class Loop:
             with suppress(NostrSdkError):
                 await self.client.unsubscribe_all()
             await self.client.shutdown()
+            await self.pins.__aexit__()
 
     def followed(self, url: str, items: tuple[Filter, ...], asked: int) -> None:
         watch = self.watches.get(url)
@@ -447,11 +462,17 @@ class Loop:
             if watch.error == STOPPED:
                 return
             error = STOPPED
+        elif (cut := self.pins.why(watch.url)) is not None:
+            error = cut[0]
         error = plain(error)
         watch.error, watch.error_at, watch.failing = error, time.time(), True
         if error != watch.logged:
             watch.logged = error
             logger.warning("kept: %s: %s", watch.url, error)
+
+    def options(self) -> RelayOptions:
+        """What each relay is added with."""
+        return NO_RECONNECT.proxy(self.pins.proxy()).limits(limits())
 
     def stopped(self) -> bool:
         return self.listener is not None and self.listener.done()
@@ -464,6 +485,10 @@ class Loop:
             if found is None:
                 return
             watch, sub = found
+            if (broke := oversized(message.event)) is not None:
+                self.pins.drop(watch.url, broke)
+                self.note(watch, broke)
+                return
             try:
                 self.take([json.loads(message.event.as_json())], sub.filters)
             except Exception as error:
@@ -494,6 +519,8 @@ class Loop:
         refused = []
         for raw in raws:
             if problem(raw) is not None or not any(keep.matches(f, raw) for f in filters):
+                continue
+            if not keep.names_asked(raw, filters, self.chain):
                 continue
             if (
                 raw["kind"] == keep.RELAY_LIST
@@ -618,12 +645,12 @@ class Loop:
         try:
             until = time.monotonic() + WAIT
             args = (watch.url, outbound.RELAY_SCHEMES, self.loopback, until)
-            await asyncio.to_thread(outbound.guard, *args)
+            self.pins.pin(await asyncio.to_thread(outbound.guard, *args))
         except RefusedError, outbound.OutOfTimeError:
             self.note(watch, "refused by the host guard")
             return False
         if await self.client.relay(watch.sdk) is None:
-            await self.client.add_relay(watch.sdk, opts=NO_RECONNECT)
+            await self.client.add_relay(watch.sdk, opts=self.options())
         with suppress(NostrSdkError):
             await self.client.connect_relay(watch.sdk)
         end = time.monotonic() + WAIT
@@ -821,7 +848,10 @@ class Loop:
         """One REQ to the relay, the events of filter among its answer stored."""
         found = await self.ask(watch, asked)
         if found is not None:
-            self.take(found, [filter])
+            for at in range(0, len(found), TAKE):
+                self.take(found[at : at + TAKE], [filter])
+                # The relays' connections run on this loop between checks.
+                await asyncio.sleep(0)
         return found
 
     async def ask(self, watch: Watch, filter: Filter) -> list[JsonObject] | None:
@@ -838,6 +868,10 @@ class Loop:
             while (item := await stream.next()) is not None:
                 if item.event is not None:
                     answer.take(item.event)
+                if answer.broke is not None:
+                    self.pins.drop(watch.url, answer.broke)
+                if self.pins.why(watch.url) is not None:
+                    break
                 if item.error is not None and answer.error is None:
                     answer.error = item.error
             if answer.error is None:
@@ -848,6 +882,9 @@ class Loop:
             return None
         finally:
             del self.answers[id]
+        if (cut := self.pins.why(watch.url)) is not None:
+            watch.unread = cut[0]
+            return None
         if answer.eose and answer.matched <= limit and await self.connected(watch):
             return answer.events
         if answer.error is not None:

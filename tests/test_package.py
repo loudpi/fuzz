@@ -19,7 +19,6 @@ import loudpi
 from loudpi import fuzz
 from loudpi.fuzz import _fuzz as decoder
 from loudpi.fuzz import _timestamps, test_vectors
-from loudpi.fuzz.adapters import _outbox
 
 from .test_test_vectors import VECTORS
 
@@ -97,7 +96,7 @@ FROM_FUZZ = (
     "PUBLICATION_KIND",
     "PATRON_PROOF_KIND",
     "KINDS",
-    "VECTORS",
+    "DECODER_VECTORS",
     "encode",
     "patron",
     "payload",
@@ -110,15 +109,6 @@ STAY_PRIVATE = (
     "Output",
     "Verdict",
     "verdict",
-)
-FROM_OUTBOX = (
-    "RELAY_LIST",
-    "INBOX",
-    "outboxes",
-    "inboxes",
-    "write_relays",
-    "read_relays",
-    "inbox_relays",
 )
 # The names of the public module fuzz.timestamps, from _timestamps.
 FROM_TIMESTAMPS = ("Attestation", "Proof", "ProofError", "Stamp", "check", "read")
@@ -133,11 +123,25 @@ class Public(unittest.TestCase):
                 self.assertIs(getattr(fuzz, name), getattr(decoder, name))
                 self.assertIn(name, fuzz.__all__)
 
-    def test_fuzz_names_the_outbox_s_own_objects(self) -> None:
-        for name in FROM_OUTBOX:
+    def test_the_relay_list_names_live_in_fuzz_relay_lists_alone(self) -> None:
+        names = ("RELAY_LIST", "INBOX", "outboxes", "inboxes")
+        for name in (*names, "write_relays", "read_relays", "inbox_relays"):
             with self.subTest(name=name):
-                self.assertIs(getattr(fuzz, name), getattr(_outbox, name))
-                self.assertIn(name, fuzz.__all__)
+                self.assertTrue(hasattr(fuzz.relay_lists, name))
+                self.assertFalse(hasattr(fuzz, name))
+
+    def test_the_library_keeps_no_registry_of_kinds(self) -> None:
+        from loudpi.fuzz import events
+
+        for name in ("register", "registered", "REGISTRY", "Kind", "Validator"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(events, name))
+
+    def test_kept_shows_its_clients_and_keeps_its_insides_private(self) -> None:
+        client = fuzz.Client(chain="regtest", chain_server=fuzz.Esplora("http://127.0.0.1:1"))
+        kept = fuzz.Kept(client)
+        public = sorted(name for name in vars(kept) if not name.startswith("_"))
+        self.assertEqual(public, ["chain", "client", "relays"])
 
     def test_timestamps_names_the_private_module_s_own_objects(self) -> None:
         from loudpi.fuzz import timestamps
@@ -163,7 +167,7 @@ class Public(unittest.TestCase):
         self.assertNotIn("VERSION", fuzz.__all__)
 
     def test_the_docs_list_each_public_name(self) -> None:
-        for name in (*FROM_FUZZ, *FROM_OUTBOX, *FROM_TIMESTAMPS, "timestamps.py"):
+        for name in (*FROM_FUZZ, *FROM_TIMESTAMPS, "timestamps.py"):
             with self.subTest(name=name):
                 self.assertIn(f"`{name}`", DOCS)
 
@@ -217,9 +221,10 @@ class Namespace(unittest.TestCase):
 
 
 class Setup(unittest.TestCase):
-    def test_the_library_has_no_extras(self) -> None:
-        # One install: every dependency is plain.
-        self.assertNotIn("optional-dependencies", PYPROJECT["project"])
+    def test_the_one_extra_only_checks_signatures_faster(self) -> None:
+        # A plain install needs what it always did and gives the same answers.
+        extras = PYPROJECT["project"]["optional-dependencies"]
+        self.assertEqual(extras, {"fast": ["btclib-libsecp256k1==0.7.1.3"]})
 
     def test_it_stands_on_nostr_sdk_and_bdkpython_with_no_extra(self) -> None:
         # One install: both wheels are plain

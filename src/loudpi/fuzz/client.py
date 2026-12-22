@@ -27,7 +27,9 @@ import base64
 import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import zip_longest
+from typing import cast
 
 import bdkpython
 
@@ -39,7 +41,9 @@ from .adapters.esplora import Esplora
 from .adapters.relays import NostrRelays
 from .drafts import Draft
 from .events.nip01 import problem
+from .keep import names_asked
 from .model import terms
+from .model.curve import Curve
 from .model.events import (
     DELETION_REQUEST,
     AddressRecord,
@@ -47,6 +51,7 @@ from .model.events import (
     SignedEvent,
     event,
     held,
+    record_address,
 )
 from .model.values import (
     BitcoinAddress,
@@ -69,16 +74,26 @@ from .model.values import (
 )
 from .model.view import View, view
 from .network import GENESIS, relay_url
-from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, Relays, Signer
+from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, RelayAnswer, Relays, Signer
 
 # The i tag value that names a Bitcoin address (Fuzz Publishing, One Bitcoin Address Per Key).
 ADDRESS_TAG = "bitcoin:address:"
+# The signature checks one read starts: a signature of one key takes one, of
+# a 20 key multisig at most 20, so this covers hundreds of records. A record
+# past it is not checked, and its Bitcoin address is missed; one already
+# begun is checked in full.
+QUESTION_CHECKS = 4000
+# The older pages asked of a relay whose answer to a by-address query is full.
+# One page holds CAP records, and an honest address has one record a key, so
+# a few pages read past any honest answer. Past them the addresses are missed.
+OLDER_PAGES = 4
 
 
 @dataclass(frozen=True, slots=True)
 class Missed:
     """What a read did not get in time: the chain server's genesis, tip or a
-    block's status; relays; the history of Bitcoin addresses; transactions a
+    block's status; relays; the history of Bitcoin addresses, or the records
+    naming them; transactions a
     patron proof names; set items not followed, and coordinates a store's
     cap dropped a version of; and keys a store's cap dropped events of."""
 
@@ -217,12 +232,14 @@ class Client:
         created_at: int | None = None,
         named: Sequence[str] = (),
         timeout: float = 8.0,
-    ) -> tuple[Outcome, ...]:
+    ) -> Published:
         """Sign a draft with signer, which the client does not keep, and send
         it as send() does: draft.unsigned(signer.key, created_at), now unless
-        given, then signer.sign, then send."""
+        given, then signer.sign, then send. The answer holds the signed event,
+        so its id can be kept and it can be sent again."""
         at = Seconds(int(time.time()) if created_at is None else created_at)
-        return self.send(signer.sign(draft.unsigned(signer.key, at)), named=named, timeout=timeout)
+        signed = signer.sign(draft.unsigned(signer.key, at))
+        return Published(signed, self.send(signed, named=named, timeout=timeout))
 
     def broadcast(self, signed: bytes, *, timeout: float = 8.0) -> Txid:
         """Send a transaction the caller's own Wallet signed, given as a
@@ -235,6 +252,14 @@ class Client:
         until = time.monotonic() + timeout
         self.check_genesis(left(until))
         return self.chain_server.broadcast(raw, left(until), live=self.live)
+
+
+@dataclass(frozen=True, slots=True)
+class Published:
+    """A draft published: the event as signed, and what each relay made of it."""
+
+    event: Mapping[str, object]
+    outcomes: tuple[Outcome, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,25 +342,102 @@ class _Read:
         self.missed_relays: list[str] = []
         self.capped_keys: list[Key] = []
         self.capped: list[Coordinate] = []
+        # The addresses whose by-address answer was not read to its end.
+        self.cut_short: dict[BitcoinAddress, None] = {}
+        self.asked: frozenset[str] = frozenset()
+        # Each raw event read, by identity, once checked.
+        self.checked: dict[int, SignedEvent | None] = {}
+        # The address records past QUESTION_CHECKS, by identity.
+        self.unchecked: dict[int, Mapping[str, object]] = {}
+        self.curve = Curve()
 
     def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
         """Read filters from the read relays and the outbox's write relays."""
         if not filters or left(self.until) <= 0:
             return
-        answer = self.client.relays.query(
-            filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
-        )
+        answer = self.ask(filters, self.client.read_relays, outbox)
         self.raws += answer.events
+        self.missed_relays += answer.missed
         # A capped relay may hold more than it gave, whether or not the
         # Relays filling the slot counts it missed.
-        self.missed_relays += answer.missed
         self.missed_relays += [report.relay for report in answer.reports if report.capped]
+
+    def ask(
+        self, filters: Sequence[Filter], relays: Sequence[str], outbox: Sequence[Key] = ()
+    ) -> RelayAnswer:
+        answer = self.client.relays.query(filters, relays, outbox=outbox, timeout=left(self.until))
         self.capped_keys += answer.keys
         self.capped += answer.coordinates
+        return answer
+
+    def older(self, filter: Filter, relay: str, page: list[Mapping[str, object]]) -> bool:
+        """Read filter further back from a relay whose answer, page, was full:
+        whether its end was reached within OLDER_PAGES and the time."""
+        until: int | None = None
+        for _ in range(OLDER_PAGES):
+            if not page or left(self.until) <= 0:
+                return False
+            oldest = min(cast(int, raw["created_at"]) for raw in page)
+            # A page of one second only is stepped over.
+            until = oldest if until is None or oldest < until else until - 1
+            answer = self.ask([replace(filter, until=until)], [relay])
+            have = {raw["id"] for raw in self.raws}
+            self.raws += [raw for raw in answer.events if raw["id"] not in have]
+            page = list(answer.events)
+            if not any(report.capped for report in answer.reports):
+                return relay not in answer.missed
+            if not all(report.eose for report in answer.reports):
+                return False
+        return False
+
+    def check(self, raw: Mapping[str, object]) -> SignedEvent | None:
+        """held of an event read, checked once, or None for an address record
+        past QUESTION_CHECKS."""
+        if id(raw) in self.checked:
+            return self.checked[id(raw)]
+        if raw.get("kind") == fuzz.ADDRESS_KIND and self.curve.checks >= QUESTION_CHECKS:
+            self.unchecked[id(raw)] = raw
+            return None
+        found = self.checked[id(raw)] = held(raw, self.client.chain, self.curve)
+        return found
 
     def signed(self) -> list[SignedEvent]:
-        found = (held(raw, self.client.chain) for raw in self.raws)
-        return [e for e in found if e is not None]
+        """Each event read that holds, in order. The records of the keys asked
+        are checked first, one of each key in turn."""
+        own: dict[object, list[Mapping[str, object]]] = {}
+        for raw in self.raws:
+            if raw.get("kind") == fuzz.ADDRESS_KIND and raw.get("pubkey") in self.asked:
+                own.setdefault(raw.get("pubkey"), []).append(raw)
+        for turn in zip_longest(*own.values()):
+            for raw in turn:
+                if raw is not None:
+                    self.check(raw)
+        return [e for raw in self.raws if (e := self.check(raw)) is not None]
+
+    def query_naming(self, addresses: set[BitcoinAddress]) -> None:
+        """Read the records naming addresses (Fuzz Publishing, One Bitcoin
+        Address Per Key), less those whose bitcoin tag names another."""
+        chain, before = self.client.chain, len(self.raws)
+        filters = records_naming(addresses, chain)
+        if not filters or left(self.until) <= 0:
+            return
+        answer = self.ask(filters, self.client.read_relays)
+        self.raws += answer.events
+        # A full relay is missed only if the older pages do not reach its end.
+        full = {report.relay for report in answer.reports if report.capped and report.eose}
+        self.missed_relays += [relay for relay in answer.missed if relay not in full]
+        for report in answer.reports:
+            if report.relay not in full:
+                if report.capped:
+                    self.cut_short.update(dict.fromkeys(addresses))
+                    self.missed_relays.append(report.relay)
+                continue
+            ids = set(report.ids)
+            page = [raw for raw in answer.events if raw["id"] in ids]
+            if not self.older(filters[0], report.relay, page):
+                self.cut_short.update(dict.fromkeys(addresses))
+                self.missed_relays.append(report.relay)
+        self.raws[before:] = [r for r in self.raws[before:] if names_asked(r, filters, chain)]
 
     def run(
         self,
@@ -345,6 +447,7 @@ class _Read:
         kept: list[Mapping[str, object]],
     ) -> Reading:
         chain = self.client.chain
+        self.asked = frozenset([*publishers, *patrons])
         # Step 2: the publishers' and patrons' events, and each set asked.
         self.query(step_two(publishers, patrons, sets), owners(publishers, patrons, sets))
         # Step 3: every record naming a publisher's Bitcoin address (Fuzz
@@ -355,7 +458,7 @@ class _Read:
             for r in self.signed()
             if isinstance(r, AddressRecord) and r.key in publishers
         }
-        self.query(records_naming(named, chain))
+        self.query_naming(named)
         unfollowed = self.follow_sets(sets)
         # Step 4: the chain.
         missed_chain = False
@@ -404,11 +507,12 @@ class _Read:
             if script_type(BitcoinAddress(output.script)) is not None
         } - named
         before = {id(raw) for raw in self.raws}
-        self.query(records_naming(paid, chain))
+        self.query_naming(paid)
+        self.signed()
         keys = {
             r.key
             for raw in self.raws
-            if id(raw) not in before and isinstance(r := held(raw, chain), AddressRecord)
+            if id(raw) not in before and isinstance(r := self.check(raw), AddressRecord)
         }
         if keys:
             published = (fuzz.PUBLICATION_KIND, DELETION_REQUEST)
@@ -439,15 +543,18 @@ class _Read:
                     for txid, found in transactions.items()
                     if found.block is not None and statuses.get(found.block, False)
                 }
+        answered = self.view(transactions.values(), confirmed)
+        named_by = (record_address(raw, chain) for raw in self.unchecked.values())
+        past = [address for address in named_by if address is not None]
         missed = Missed(
             chain_server=missed_chain,
             relays=tuple(dict.fromkeys(self.missed_relays)),
-            addresses=tuple(missed_addresses),
+            addresses=tuple(dict.fromkeys([*missed_addresses, *past, *self.cut_short])),
             txids=tuple(missed_txids),
             coordinates=tuple(dict.fromkeys([*unfollowed, *self.capped])),
             keys=tuple(dict.fromkeys(self.capped_keys)),
         )
-        return Reading(self.view(transactions.values(), confirmed), missed)
+        return Reading(answered, missed)
 
     def view(self, found: Iterable[ChainTx], confirmed: set[Txid] | None) -> View:
         unique: dict[str, SignedEvent] = {}

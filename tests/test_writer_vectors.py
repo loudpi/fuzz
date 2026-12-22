@@ -20,7 +20,7 @@ from pathlib import Path
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import psbt, wire
-from loudpi.fuzz.adapters import _outbox as relays
+from loudpi.fuzz import relay_lists as relays
 from loudpi.fuzz.bitcoin import Confirmation, Unspent
 from loudpi.fuzz.events import nip01
 from loudpi.fuzz.events.nip01 import JsonObject

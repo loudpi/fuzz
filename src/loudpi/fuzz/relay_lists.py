@@ -16,11 +16,10 @@ This module maps the tag letters r, relay and p to names, and nothing else does.
 
 from collections.abc import Iterable
 
-from ..events import register
-from ..events.nip01 import JsonObject
-from ..events.tags import newest, values
-from ..model.values import RefusedError
-from ..network import relay_url
+from .events.nip01 import JsonObject
+from .events.tags import newest, values
+from .model.values import RefusedError
+from .network import relay_url
 
 RELAY_LIST = 10002  # NIP-65
 INBOX = 10050  # NIP-17
@@ -145,7 +144,3 @@ def check_inbox(event: JsonObject) -> str | None:
     if any(len(tag) < 2 or relay_url(tag[1]) is None for tag in tags):
         return "every relay tag holds a ws or wss URL without credentials"
     return None
-
-
-register(RELAY_LIST, "relay list", check_relay_list)
-register(INBOX, "message relays", check_inbox)

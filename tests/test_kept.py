@@ -624,6 +624,25 @@ class Take(unittest.TestCase):
         self.assertEqual([e["id"] for e in store.events([Filter(kinds=())])], [profile["id"]])
         self.assertEqual(store.items([Filter(kinds=(1,))]), ((note["id"], note["created_at"]),))
 
+    def test_a_record_that_does_not_hold_leaves_the_rest_of_its_batch_kept(self) -> None:
+        address = "bcrt1qvza2pay5kwxw8j2qm6n87wqym3fdr7u5c64ldt"
+        tags = [Tag.parse(["bitcoin", address]), Tag.parse(["bip322", "\u00e9"])]
+        record = EventBuilder(Kind(3740), "").tags(tags).finalize(Keys.generate())
+        relays = [EventBuilder(Kind(10002), "").finalize(Keys.generate()) for _ in range(2)]
+        batch = [
+            cast(JsonObject, json.loads(event.as_json()))
+            for event in (relays[0], record, relays[1])
+        ]
+        both = [Filter(kinds=(3740, 10002))]
+        store = MemoryStore()
+        kept.Loop(store, "regtest").take(batch, both)
+        # The store knows the record's id, so no relay is asked for it again.
+        self.assertEqual({id for id, _ in store.items([Filter(kinds=(3740,))])}, {batch[1]["id"]})
+        self.assertEqual(
+            {event["id"] for event in store.events(both)},
+            {batch[0]["id"], batch[2]["id"]},
+        )
+
 
 class Start(unittest.TestCase):
     def test_a_loop_that_fails_to_start_says_so(self) -> None:
