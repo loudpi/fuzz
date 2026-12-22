@@ -23,7 +23,6 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
     # settings, and nip19 the text a key or an event is shown as.
     0: (
         "bip340",
-        "_canonicaljson",
         "events.nip01",
         "events.tags",
         "model.bip322",
@@ -54,11 +53,8 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "ports",
         "psbt",
     ),
-    # Patronage: the patron proof, and the outputs that pay a publisher.
-    3: (
-        "events.patron_proof",
-        "_ledger",
-    ),
+    # Patronage: the patron proof.
+    3: ("events.patron_proof",),
     # Every derived term, to the conventions: the publication list.
     4: (
         "drafts",
@@ -94,7 +90,6 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "testing._rpc",
         "testing._sandbox",
         "wallets",
-        "_keyproof",
     ),
 }
 

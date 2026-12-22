@@ -48,7 +48,7 @@
   kit: `testing.sandbox()` starts bitcoind on regtest, an Esplora server
   over it and nak, a relay and a Blossom server, all on 127.0.0.1, for a
   program's own itests.
-- `fixtures/`: the writer and key proof vectors, BIP-322's and BIP-340's own
+- `fixtures/`: the writer vectors, BIP-322's and BIP-340's own
   vectors, NIP-19's own examples, the model's own situations in the test
   vectors' format (`model/situations.json`, signed from the fixed secrets 1
   to 6, so anyone can sign them again), and the recorded bodies and events

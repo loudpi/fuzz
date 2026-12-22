@@ -6,9 +6,9 @@ A patronage transaction carries one output whose script is exactly
 
 OP_RETURN (6a), a push of 36 bytes (24), the ASCII prefix FUZZ, and the
 patron's Nostr key. The payload is 36 bytes, the script 38. payload() gives
-the payload alone, for wallets that take OP_RETURN data in a field, which
-`loudpi-fuzz encode` prints, and check_memo() checks such a payload. A Fuzz client
-that builds the payment needs neither: it writes the script into a PSBT.
+the payload alone, for wallets that take OP_RETURN data in a field. A Fuzz
+client that builds the payment does not need it: it writes the script into a
+PSBT.
 
 Decoder rules:
 1. Only that exact script counts. Any other length, opcode or prefix is not Fuzz.
@@ -26,7 +26,6 @@ beside this module, holds the cases every reader is tested against,
 and a client may serve it as it is.
 """
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,10 +34,7 @@ from . import bip340
 from .bitcoin import TxOutput
 from .model.values import RefusedError
 
-# The Mark of the Fuzz text these rules follow, and the status the text gives it.
-MARK = "III"
-MARK_STATUS = "draft"
-# The version of the Fuzz text. Mark III is Fuzz 3.0.0, and the text counts
+# The version of the Fuzz text these rules follow. The text counts
 # MAJOR.MINOR.PATCH: a major may break Fuzz clients, a minor is a compatible
 # change, a patch changes wording only.
 VERSION = "3.0.0"
@@ -59,32 +55,12 @@ KINDS = {
     PUBLICATION_KIND: "publication",
     PATRON_PROOF_KIND: "patron proof",
 }
-# The three kinds Fuzz adds, at the numbers the Fuzz text fixes.
-FUZZ_KINDS = (ADDRESS_KIND, PUBLICATION_KIND, PATRON_PROOF_KIND)
-# Each kind by the Fuzz text's noun for it.
-KIND_NAMES = {
-    "address record": ADDRESS_KIND,
-    "publication": PUBLICATION_KIND,
-    "patron proof": PATRON_PROOF_KIND,
-}
 
 OP_RETURN = 0x6A
 PREFIX = b"FUZZ"
 KEY_SIZE = 32
 PAYLOAD_SIZE = len(PREFIX) + KEY_SIZE  # 36
 SCRIPT_SIZE = 2 + PAYLOAD_SIZE  # 38
-# All OP_RETURN data in one patronage transaction stays within this many bytes.
-DATA_BUDGET = 42
-
-# The decoder rules above, as a client and the CLI state them.
-RULES = {
-    1: "Only the exact 38 byte script 6a 24 46555a5a <32 byte key> counts.",
-    2: "The key must be a valid x-only point on secp256k1, else the output does not count.",
-    3: "Exactly one Fuzz output names the patron. Two or more void it.",
-    4: "Other OP_RETURN outputs are ignored.",
-    5: "The value of the Fuzz output is ignored.",
-    6: "Inputs and source addresses play no part.",
-}
 
 # What verdict() found in one output: the tokens of the Fuzz text's decoding.
 COUNTED = "fuzz"  # a counted Fuzz output, the only one in the transaction
@@ -93,16 +69,6 @@ OFF_CURVE = "off-curve"  # the Fuzz layout with a key that is no point on the cu
 NEAR_MISS = "near-miss"  # an OP_RETURN holding the prefix, but not the exact layout
 OTHER = "other-op-return"  # any other OP_RETURN
 PLAIN = "plain"  # an output that is no OP_RETURN
-OUTCOMES = {
-    COUNTED: "a counted Fuzz output, the only one in the transaction",
-    VOID: "a counted Fuzz output, in a transaction with two or more",
-    OFF_CURVE: "the Fuzz layout with a key that is no point on the curve",
-    NEAR_MISS: "an OP_RETURN holding the FUZZ prefix, but not the exact layout",
-    OTHER: "any other OP_RETURN",
-    PLAIN: "an output that is no OP_RETURN",
-}
-
-MEMO = re.compile(r"46555a5a[0-9a-f]{64}")
 # The prefix as raw bytes, or as the ASCII of its hex in either case.
 PREFIX_FORMS = (PREFIX, PREFIX.hex().encode(), PREFIX.hex().upper().encode())
 
@@ -138,21 +104,6 @@ def payload(pubkey_hex: str) -> str:
     if not is_x_only_key(key):
         raise RefusedError("not a valid 32 byte x-only public key")
     return (PREFIX + key).hex()
-
-
-def check_memo(memo: object) -> str:
-    """The patron key of a payload, which must be lowercase 46555a5a plus 64 hex
-    with a key on the curve. Raises ValueError otherwise.
-
-    An uppercase memo is refused: a wallet that takes it as text writes its 72
-    ASCII characters, not its 36 bytes.
-    """
-    if not isinstance(memo, str) or not MEMO.fullmatch(memo):
-        raise RefusedError("the memo is not lowercase 46555a5a followed by 64 hex characters")
-    key = memo[len(PREFIX) * 2 :]
-    if not is_x_only_key(bytes.fromhex(key)):
-        raise RefusedError("the memo's key is not a point on secp256k1")
-    return key
 
 
 def encode(pubkey_hex: str) -> str:

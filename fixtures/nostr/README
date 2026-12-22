@@ -14,10 +14,8 @@ hex digit of its sig changed after signing, so its id still matches. nak does
 not escape backspace and form feed, so the id of `control` does not hold.
 
 The publisher's Bitcoin address, tb1q6v5e3q3pfrgkm7sfkf0zwm52mh6lhzfkt0myyp, is the signet
-form of the witness program of the publisher's address in fixtures/ledger/, so a
-test can read that recorded history as this address's. The second
-address, tb1q4lsqq5vjm0s7dfc43nvf2l3jpwvf9klqzs0juv, is the signet form of the
-address that fixtures/ledger/spend_from_address.json pays. Both pass their
+form of one witness program, and the second address,
+tb1q4lsqq5vjm0s7dfc43nvf2l3jpwvf9klqzs0juv, of another. Both pass their
 checksum.
 
 A publication's d and x are one sha256, the file's hash. Where no file stands
