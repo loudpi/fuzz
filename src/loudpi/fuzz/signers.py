@@ -23,7 +23,8 @@ Client.send refuses (events/nip01.py).
 import datetime
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import cast
 from urllib.parse import parse_qs, urlsplit
 
 from nostr_sdk import (
@@ -33,12 +34,14 @@ from nostr_sdk import (
     NostrConnect,
     NostrConnectUri,
     NostrSdkError,
+    RelayOptions,
     UnsignedEvent,
 )
 
 from .adapters import outbound
 from .adapters._held import KeyHolder
 from .adapters._loop import run_call
+from .adapters._pinned import Pins
 from .model.values import Key, RefusedError
 from .network import relay_url
 
@@ -89,21 +92,24 @@ class NsecSigner(KeyHolder):
         return f"NsecSigner(key={self._key})"
 
 
-def guarded(uri: str, loopback: bool, until: float) -> None:
+def guarded(uri: str, loopback: bool, until: float) -> Pins:
     """Every relay a bunker URI names passes the host guard, as the client's
     relays do, before nostr-sdk connects to any; RefusedError names none of
-    them, nor the URI's secret. Loopback relays pass only with loopback."""
+    them, nor the URI's secret. Loopback relays pass only with loopback. The
+    Pins hold their checked addresses, which the connection goes to."""
     relays = parse_qs(urlsplit(uri).query).get("relay", [])
     if not relays:
         raise RefusedError("BunkerSigner: the bunker URI names no relay")
+    pins = Pins()
     for given in relays:
         normal = relay_url(given)
         try:
             if normal is None:
                 raise RefusedError("not a relay URL")
-            outbound.guard(normal, outbound.RELAY_SCHEMES, loopback, until)
+            pins.pin(outbound.guard(normal, outbound.RELAY_SCHEMES, loopback, until))
         except RefusedError, outbound.OutOfTimeError:
             raise RefusedError("BunkerSigner: a relay of the bunker URI is refused") from None
+    return pins
 
 
 class BunkerSigner(KeyHolder):
@@ -114,13 +120,14 @@ class BunkerSigner(KeyHolder):
             self._uri = NostrConnectUri.parse(uri)
         except NostrSdkError:
             raise RefusedError("BunkerSigner: not a bunker URI") from None
-        guarded(uri, loopback, time.monotonic() + timeout)
+        self._relays = guarded(uri, loopback, time.monotonic() + timeout)
         # The connection key: made for the run, it signs only the requests.
         self._app = Keys.generate()
         self.timeout = timeout
 
         async def ask() -> str | None:
-            found = await self._connect().get_public_key_async()
+            async with self._relays as pins:
+                found = await self._connect(pins).get_public_key_async()
             return None if found is None else found.to_hex()
 
         key = run_call(ask, timeout)
@@ -128,8 +135,9 @@ class BunkerSigner(KeyHolder):
             raise RefusedError("BunkerSigner: the bunker gave no key")
         self._key = Key(key)
 
-    def _connect(self) -> NostrConnect:
-        return NostrConnect(self._uri, self._app, datetime.timedelta(seconds=self.timeout), None)
+    def _connect(self, pins: Pins) -> NostrConnect:
+        options = cast(Callable[[], RelayOptions], RelayOptions)().proxy(pins.proxy())
+        return NostrConnect(self._uri, self._app, datetime.timedelta(seconds=self.timeout), options)
 
     @property
     def key(self) -> Key:
@@ -139,7 +147,8 @@ class BunkerSigner(KeyHolder):
         event = unsigned_event(unsigned)
 
         async def signed() -> Event | None:
-            return await self._connect().sign_event_async(event)
+            async with self._relays as pins:
+                return await self._connect(pins).sign_event_async(event)
 
         found = run_call(signed, self.timeout)
         if found is None:
