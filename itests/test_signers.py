@@ -36,7 +36,7 @@ class Publish(unittest.TestCase):
     def test_an_nsec_signer_publishes_a_publication(self) -> None:
         signer = NsecSigner(Key().secret)
         with relay() as url:
-            outcomes = client(url).publish(drafts.publication(FILE), signer, timeout=10.0)
+            outcomes = client(url).publish(drafts.publication(FILE), signer, timeout=10.0).outcomes
             self.assertEqual([o.status for o in outcomes], ["accepted"])
             found = client(url).read(publishers=[signer.key], timeout=10.0)
         self.assertEqual([p.key for p in found.view.publications], [signer.key])
@@ -49,7 +49,7 @@ class Publish(unittest.TestCase):
             self.assertEqual(signer.key, expected)
             self.assertNotIn("secret=", repr(signer))
             before = {thread.ident for thread in threading.enumerate()}
-            outcomes = client(url).publish(drafts.publication(FILE), signer, timeout=15.0)
+            outcomes = client(url).publish(drafts.publication(FILE), signer, timeout=15.0).outcomes
             after = {thread.ident for thread in threading.enumerate()}
             self.assertEqual([o.status for o in outcomes], ["accepted"])
             found = client(url).read(publishers=[expected], timeout=10.0)

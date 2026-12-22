@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from .client import Client as Client
     from .client import Missed as Missed
     from .client import NoFileError as NoFileError
+    from .client import Published as Published
     from .client import Reading as Reading
     from .client import Uploaded as Uploaded
     from .file import FileStore as FileStore
@@ -104,6 +105,7 @@ PUBLIC: Final[dict[str, str]] = {
     "Missed": ".client",
     "NostrRelays": ".adapters.relays",
     "Outcome": ".ports",
+    "Published": ".client",
     "Reading": ".client",
     "RefusedError": ".model.values",
     "WrongTipError": ".model.values",

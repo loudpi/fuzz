@@ -217,12 +217,14 @@ class Client:
         created_at: int | None = None,
         named: Sequence[str] = (),
         timeout: float = 8.0,
-    ) -> tuple[Outcome, ...]:
+    ) -> Published:
         """Sign a draft with signer, which the client does not keep, and send
         it as send() does: draft.unsigned(signer.key, created_at), now unless
-        given, then signer.sign, then send."""
+        given, then signer.sign, then send. The answer holds the signed event,
+        so its id can be kept and it can be sent again."""
         at = Seconds(int(time.time()) if created_at is None else created_at)
-        return self.send(signer.sign(draft.unsigned(signer.key, at)), named=named, timeout=timeout)
+        signed = signer.sign(draft.unsigned(signer.key, at))
+        return Published(signed, self.send(signed, named=named, timeout=timeout))
 
     def broadcast(self, signed: bytes, *, timeout: float = 8.0) -> Txid:
         """Send a transaction the caller's own Wallet signed, given as a
@@ -235,6 +237,14 @@ class Client:
         until = time.monotonic() + timeout
         self.check_genesis(left(until))
         return self.chain_server.broadcast(raw, left(until), live=self.live)
+
+
+@dataclass(frozen=True, slots=True)
+class Published:
+    """A draft published: the event as signed, and what each relay made of it."""
+
+    event: Mapping[str, object]
+    outcomes: tuple[Outcome, ...]
 
 
 @dataclass(frozen=True, slots=True)
