@@ -9,9 +9,9 @@ two address records of P naming one witness program, as a tb1 string
 import unittest
 from collections.abc import Callable, Mapping
 
-from loudpi.fuzz import test_vectors
+from loudpi.fuzz import _fuzz, test_vectors
 from loudpi.fuzz.model import terms
-from loudpi.fuzz.model.chain import Block, Transaction
+from loudpi.fuzz.model.chain import Block, Output, Transaction
 from loudpi.fuzz.model.events import AddressRecord, event, held_events
 from loudpi.fuzz.model.values import (
     BitcoinNetwork,
@@ -22,6 +22,7 @@ from loudpi.fuzz.model.values import (
     bitcoin_address,
     block_hash,
     key,
+    sats,
     txid,
 )
 from loudpi.fuzz.model.view import View, best_chain, view
@@ -163,6 +164,20 @@ class BestChain(unittest.TestCase):
 
     def test_a_block_that_names_itself_has_no_best_chain(self) -> None:
         self.assertIsNone(best_chain(hash_of(1), [block(1, hash_of(1), 1)]))
+
+
+class ATransactionGivenTwice(unittest.TestCase):
+    """The histories of two Bitcoin addresses can hold the same transaction, so
+    a caller that joins them gives it twice."""
+
+    def test_its_sats_count_once(self) -> None:
+        patron = key("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+        named = bytes.fromhex(_fuzz.encode(patron))
+        tx = Transaction(txid_of(1), (Output(A, sats(1000)), Output(named, sats(0))), ())
+        signed = held_events([EVENTS[i] for i in (PUBLICATION, BC1_RECORD)], "main")
+        found = view("main", signed, [tx, tx], [tx.txid])
+        self.assertEqual(found.transactions, (tx,))
+        self.assertEqual(terms.patrons_of(found, P), {patron: 1000})
 
 
 class NoBestChain(unittest.TestCase):

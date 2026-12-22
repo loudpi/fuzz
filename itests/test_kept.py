@@ -4,6 +4,7 @@ NIP-77, a backdated event, a key followed later, a set of 500 items, a
 follow change across REQs, a relay followed again at once, the REQ budget,
 an empty relay that sends no EOSE for a REQ of limit 0 alone, and the
 errors of a relay that sends NOTICE, closes each REQ or never answers, the
+NOTICE a relay without NIP-77 answers the negentropy try with, no error, the
 host guard, fuzz.Client beside it on the main thread, kept.chain on
 bitcoind through a payment, its block and a reorg, a read of kept.client
 asking it nothing, and fuzz.Kept whole: kept.client reads as client reads
@@ -21,7 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import fields
 from functools import partial
@@ -38,6 +39,7 @@ from loudpi.fuzz.adapters.kept import Loop, Status
 from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.client import Client, Missed, Reading
 from loudpi.fuzz.drafts import Draft
+from loudpi.fuzz.events.nip01 import JsonObject
 from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.kept import Kept
 from loudpi.fuzz.memory import MemoryStore
@@ -57,7 +59,7 @@ from loudpi.fuzz.model.values import (
 from loudpi.fuzz.ports import ChainSource, ChainTx, Filter, Head, History, Signer, Store
 from loudpi.fuzz.testing._sandbox import free_port
 
-from .processes import raw, silent
+from .processes import Answer, raw, silent
 
 PUB = fuzz.PUBLICATION_KIND
 SANDBOX: list[testing.Sandbox] = []
@@ -279,6 +281,27 @@ def noting(asked: list[object]) -> list[list[object]]:
     return []
 
 
+# What relays without NIP-77 answer a NEG-OPEN with, in a NOTICE.
+REFUSALS = {
+    "nostr-rs-relay 0.10.0": "could not parse command",
+    "strfry 1.1.3": "ERROR: bad msg: negentropy disabled",
+    "nak 0.23.0": "failed to parse envelope: unknown envelope label",
+}
+
+
+def refusing(texts: Sequence[str], heard: list[object]) -> Answer:
+    """An empty relay without NIP-77, which answers a NEG message with texts,
+    a NOTICE each; the type of each message it gets goes to heard."""
+
+    def answer(asked: list[object]) -> list[list[object]]:
+        heard.append(asked[0])
+        if asked[0] == "REQ":
+            return [["EOSE", asked[1]]]
+        return [["NOTICE", text] for text in texts] if str(asked[0]).startswith("NEG-") else []
+
+    return answer
+
+
 def closing(asked: list[object]) -> list[list[object]]:
     """A relay that closes every REQ."""
     return [["CLOSED", asked[1], "blocked: not here"]] if asked[0] == "REQ" else []
@@ -299,6 +322,33 @@ class Empty(unittest.TestCase):
             found = status(loop, url)
             self.assertEqual(found.error, "NOTICE: slow down")
             self.assertTrue(before <= (found.error_at or 0.0) <= time.time())
+
+    def refused(self, texts: Sequence[str], nips: list[int] | None) -> tuple[str | None, int]:
+        """The error of a relay that answers negentropy with texts, once it
+        is caught up, and how often it was asked for negentropy; nips: those
+        its NIP-11 lists, None for no NIP-11."""
+        heard: list[object] = []
+        document: JsonObject | None = None if nips is None else {"supported_nips": nips}
+        with raw(refusing(texts, heard), document) as url, running() as (loop, _):
+            loop.follow(url, [publications(Keys.generate())])
+            self.assertTrue(until(caught_up(loop, url)))
+            self.assertFalse(status(loop, url).negentropy)
+            return status(loop, url).error, heard.count("NEG-OPEN")
+
+    def test_a_relay_that_refuses_negentropy_with_a_notice_has_no_error(self) -> None:
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay):
+                self.assertEqual(self.refused([text], None), (None, 1))
+                self.assertEqual(self.refused([text], [1, 11, 77]), (None, 1))
+
+    def test_a_relay_whose_nip11_lists_no_nip77_is_not_asked_for_negentropy(self) -> None:
+        self.assertEqual(self.refused(["could not parse command"], [1, 11]), (None, 0))
+
+    def test_a_notice_about_something_else_during_the_try_is_the_error(self) -> None:
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay):
+                found = self.refused(["slow down", text], None)
+                self.assertEqual(found, ("NOTICE: slow down", 1))
 
     def test_a_relay_that_closes_each_req_is_not_caught_up_and_says_why(self) -> None:
         with raw(closing) as url, running() as (loop, _):

@@ -1,13 +1,16 @@
 """The kept loop's steps against a fake nostr-sdk client: live REQs swapped
 when the followed items change, the relay closes one or sends one again
 with no EOSE; a relay's last error and when it came, logged once while it
-stays, a NOTICE, escaped and cut; a store that fails, a read with an error
+stays, a NOTICE, escaped and cut; the NOTICE a relay without NIP-77 answers
+a negentropy try with, no error, and a relay whose NIP-11 lists no 77 not
+tried; a store that fails, a read with an error
 item after its EOSE, catch-up by REQ page by page, a relay not caught up
 from each follow until the loop takes it, and a start that fails."""
 
 import asyncio
 import json
 import sqlite3
+import time
 import unittest
 from collections.abc import Mapping, Sequence
 from functools import partial
@@ -19,8 +22,10 @@ from nostr_sdk import (
     ClientNotificationStream,
     Event,
     EventBuilder,
+    EventId,
     Keys,
     Kind,
+    NostrSdkError,
     RelayMessage,
     RelayStatus,
     RelayUrl,
@@ -80,14 +85,35 @@ class Stream:
         return self.items.pop(0) if self.items else None
 
 
-class Relay:
-    """A fake nostr-sdk relay: connected or not."""
+class Summary:
+    """What a fake negentropy sync found: no event missing."""
 
-    def __init__(self) -> None:
+    remote: Sequence[EventId] = ()
+
+
+class Relay:
+    """A fake nostr-sdk relay: connected or not. For each negentropy sync,
+    counted in syncs, it sends the NOTICEs in says, then answers it or, with
+    refuses, fails it."""
+
+    def __init__(self, notes: Notes) -> None:
+        self.notes = notes
         self.up = True
+        self.syncs = 0
+        self.says: list[str] = []
+        self.refuses = True
 
     def status(self) -> RelayStatus:
         return RelayStatus.CONNECTED if self.up else RelayStatus.DISCONNECTED
+
+    async def sync(self, *_: object) -> Summary:
+        self.syncs += 1
+        for text in self.says:
+            self.notes.put(RelayMessage.notice(text))
+        await asyncio.sleep(0.01)
+        if self.refuses:
+            raise NostrSdkError("negentropy not supported")
+        return Summary()
 
 
 class Fake:
@@ -101,7 +127,7 @@ class Fake:
         self.open: set[str] = set()
         self.refuse: str | None = None
         self.errors: list[str] = []
-        self.peer = Relay()
+        self.peer = Relay(notes)
 
     async def subscribe(self, target: ReqTarget, id: str) -> None:
         if self.refuse is None:
@@ -303,7 +329,7 @@ class Errors(unittest.TestCase):
             rig.plan(kinds(1, 2))
             await rig.swaps()
             rig.watch.pending.clear()
-            rig.watch.read_nip11, rig.watch.delay = True, 0.0
+            rig.watch.read_nip11, rig.watch.delay = time.monotonic(), 0.0
             old = rig.watch.live[0]
             rig.fake.peer.up = False
             with (
@@ -349,6 +375,128 @@ class Errors(unittest.TestCase):
         self.assertTrue(found.caught_up)
         self.assertIn("rate-limited: slow down", found.error or "")
         self.assertIsNotNone(found.error_at)
+
+
+# What relays without NIP-77 answer a NEG-OPEN with, in a NOTICE.
+REFUSALS = {
+    "nostr-rs-relay 0.10.0": "could not parse command",
+    "strfry 1.1.3": "ERROR: bad msg: negentropy disabled",
+    "nak 0.23.0": "failed to parse envelope: unknown envelope label",
+}
+
+
+class Negentropy(unittest.TestCase):
+    async def tried(self, says: Sequence[str], refuses: bool = True) -> Rig:
+        """A rig whose relay was caught up once, saying says when tried with
+        negentropy."""
+        rig = Rig()
+        rig.fake.peer.says, rig.fake.peer.refuses = list(says), refuses
+        rig.plan(kinds(1))
+        self.assertTrue(await rig.loop.catch_up(rig.watch))
+        self.assertEqual(rig.fake.peer.syncs, 1)
+        self.assertEqual(rig.watch.negentropy, not refuses)
+        await rig.settle()
+        return rig
+
+    def test_the_answer_of_a_relay_without_nip77_to_the_try_is_no_error(self) -> None:
+        async def main(text: str) -> str | None:
+            return (await self.tried([text])).watch.error
+
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay), self.assertNoLogs(kept.logger, "WARNING"):
+                self.assertIsNone(asyncio.run(main(text)))
+
+    def test_an_answer_later_than_the_try_waits_is_no_error(self) -> None:
+        async def main(text: str) -> str | None:
+            rig = await self.tried([])
+            rig.notes.put(RelayMessage.notice(text))
+            await rig.settle()
+            return rig.watch.error
+
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay):
+                self.assertIsNone(asyncio.run(main(text)))
+
+    def test_a_notice_about_something_else_during_the_try_is_an_error(self) -> None:
+        async def main(says: Sequence[str]) -> str | None:
+            return (await self.tried(says)).watch.error
+
+        for relay, text in REFUSALS.items():
+            for says in (["slow down", text], [text, "slow down"]):
+                with self.subTest(relay, says=says):
+                    self.assertEqual(asyncio.run(main(says)), "NOTICE: slow down")
+
+    def test_one_notice_is_taken_as_the_answer_to_one_try(self) -> None:
+        async def main(text: str) -> str | None:
+            return (await self.tried([text, text])).watch.error
+
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay):
+                self.assertEqual(asyncio.run(main(text)), f"NOTICE: {text}")
+
+    def test_the_same_text_with_no_try_or_long_after_one_is_an_error(self) -> None:
+        async def main(text: str, wait: float | None) -> str | None:
+            rig = Rig() if wait is None else await self.tried([])
+            with mock.patch.object(kept, "WAIT", wait or 0.0):
+                rig.notes.put(RelayMessage.notice(text))
+                await rig.settle()
+            return rig.watch.error
+
+        for relay, text in REFUSALS.items():
+            for wait in (None, 0.0):
+                with self.subTest(relay, wait=wait):
+                    self.assertEqual(asyncio.run(main(text, wait)), f"NOTICE: {text}")
+
+    def test_the_same_text_from_a_relay_that_answers_the_try_is_an_error(self) -> None:
+        async def main(text: str) -> str | None:
+            return (await self.tried([text], refuses=False)).watch.error
+
+        for relay, text in REFUSALS.items():
+            with self.subTest(relay):
+                self.assertEqual(asyncio.run(main(text)), f"NOTICE: {text}")
+
+    def test_a_relay_whose_nip11_lists_nips_without_77_is_not_tried(self) -> None:
+        async def main(document: object) -> int:
+            rig = Rig()
+            rig.plan(kinds(1))
+            body = json.dumps(document).encode()
+            with mock.patch.object(outbound, "fetch", return_value=mock.Mock(body=body)):
+                await rig.loop.nip11(rig.watch)
+            self.assertTrue(await rig.loop.catch_up(rig.watch))
+            self.assertFalse(rig.watch.negentropy)
+            return rig.fake.peer.syncs
+
+        limits = {"limitation": {"max_subscriptions": 20}}
+        for document, syncs in (
+            ({"supported_nips": [1, 9, 11], **limits}, 0),
+            ({"supported_nips": [1, 9, 11]}, 0),
+            ({"supported_nips": [1, 77], **limits}, 1),
+            ({"supported_nips": ["1", "77"]}, 1),
+            ({"supported_nips": []}, 1),
+            ({"supported_nips": None}, 1),
+            (limits, 1),
+            ([], 1),
+        ):
+            with self.subTest(document=document):
+                self.assertEqual(asyncio.run(main(document)), syncs)
+
+    def test_the_nip11_is_read_again_at_a_connect_a_day_later(self) -> None:
+        async def main() -> list[int]:
+            rig = Rig()
+            body = json.dumps({"supported_nips": [1]}).encode()
+            fetched = []
+            with (
+                mock.patch.object(outbound, "guard"),
+                mock.patch.object(outbound, "fetch", return_value=mock.Mock(body=body)) as fetch,
+            ):
+                for again in (1e9, 1e9, 0.0):
+                    rig.fake.peer.up, rig.watch.up, rig.watch.retry = False, False, 0.0
+                    with mock.patch.object(kept, "NEGENTROPY_AGAIN", again):
+                        self.assertTrue(await rig.loop.connect(rig.watch))
+                    fetched.append(fetch.call_count)
+            return fetched
+
+        self.assertEqual(asyncio.run(main()), [1, 1, 2])
 
 
 def signed(kind: int, at: int, d: str = "x") -> Event:

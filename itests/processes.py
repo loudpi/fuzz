@@ -79,10 +79,11 @@ def silent() -> Iterator[str]:
 
 
 @contextmanager
-def raw(answer: Answer) -> Iterator[str]:
+def raw(answer: Answer, nip11: JsonObject | None = None) -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
     each text message a client sends, the messages answer gives for it, its
-    URL; it answers a plain HTTP request 404 and closes it. Closed on exit."""
+    URL; it answers a plain HTTP request with nip11, or 404 without one, and
+    closes it. Closed on exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
@@ -104,7 +105,10 @@ def raw(answer: Answer) -> Iterator[str]:
                 None,
             )
             if key is None:  # a plain HTTP request, such as a NIP-11 fetch
-                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                found = "404 Not Found" if nip11 is None else "200 OK"
+                body = b"" if nip11 is None else json.dumps(nip11).encode()
+                head = f"HTTP/1.1 {found}\r\nContent-Length: {len(body)}\r\n\r\n"
+                conn.sendall(head.encode() + body)
                 conn.close()
                 return
             accept = base64.b64encode(
