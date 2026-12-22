@@ -12,6 +12,7 @@ import json
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from loudpi.fuzz import bip340
 from loudpi.fuzz.events.nip01 import JsonObject
@@ -164,6 +165,20 @@ class Curve(unittest.TestCase):
         tag = hashlib.sha256(b"BIP0340/challenge").digest()
         expected = hashlib.sha256(tag + tag + b"msg").digest()
         self.assertEqual(bip340.tagged_hash("BIP0340/challenge", b"msg"), expected)
+
+
+class Lifted(unittest.TestCase):
+    """A program asks about the same public keys again and again."""
+
+    def test_a_key_lifted_again_costs_no_square_root(self) -> None:
+        bip340.lift_x(bip340.G[0])
+        with mock.patch.object(bip340, "pow", side_effect=AssertionError, create=True):
+            self.assertEqual(bip340.lift_x(bip340.G[0]), bip340.G)
+
+    def test_the_answers_kept_are_bounded(self) -> None:
+        for x in range(bip340.LIFTED + 10):
+            bip340.lift_x(x)
+        self.assertEqual(bip340._lift_x.cache_info().currsize, bip340.LIFTED)
 
 
 class NoSigning(unittest.TestCase):
