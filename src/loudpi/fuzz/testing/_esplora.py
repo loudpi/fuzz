@@ -60,7 +60,8 @@ def sats(value: Decimal) -> int:
 
 
 def scripthash(script_hex: str) -> str:
-    return hashlib.sha256(bytes.fromhex(script_hex)).digest()[::-1].hex()
+    """The SHA-256 of a script, not reversed, as a public Esplora takes it."""
+    return hashlib.sha256(bytes.fromhex(script_hex)).hexdigest()
 
 
 def output(core: Json) -> Json:

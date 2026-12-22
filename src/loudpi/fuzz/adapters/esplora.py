@@ -1067,9 +1067,10 @@ class Esplora:
 
 
 def scripthash(address: BitcoinAddress) -> str:
-    """The Electrum scripthash of an output script, which Esplora reads: its
-    SHA-256, byte order reversed, in hex."""
-    return hashlib.sha256(address).digest()[::-1].hex()
+    """The scripthash of an output script as Esplora's routes name it: its
+    SHA-256 in hex, not reversed as the Electrum protocol names it. Esplora
+    answers a reversed one with an empty history, not an error."""
+    return hashlib.sha256(address).hexdigest()
 
 
 def scripthash_path(address: BitcoinAddress) -> str:
