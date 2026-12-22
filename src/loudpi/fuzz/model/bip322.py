@@ -21,7 +21,7 @@ for the spends this model knows how to check:
   among them): anyone can spend it (BIP-341), and BIP-322 forbids only
   witness versions above 1, so any witness signs for it
 
-The scripts run under the rules BIP-322 requires and no others.
+The scripts run under consensus and the rules BIP-322 names.
 A P2TR script path, another sighash type, or an opcode
 model.script does not check is not checked here, and its signature does
 not count. A

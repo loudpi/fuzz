@@ -2,19 +2,21 @@
 
 run() executes one script on a stack and gives the stack it leaves, or None
 when the script fails or uses an opcode this module does not check, which
-does not count. It applies the rules BIP-322 requires and no others:
-BIP-66's strict DER and LOW_S, STRICTENC on keys, compressed
-keys in a witness script, NULLDUMMY, NULLFAIL, MINIMALIF in a witness
-script, and BIP-65's and BIP-112's time locks read at time 0 and age 0, as
-BIP-322's to_sign has lock time 0 and sequence 0. The caller checks
-CLEANSTACK with clean().
+does not count. It applies consensus and the rules BIP-322 names, as Bitcoin
+Core's EvalScript does: BIP-66's strict DER and LOW_S, STRICTENC on keys,
+compressed keys in a witness script, NULLDUMMY, NULLFAIL, MINIMALDATA on
+pushes and numbers, MINIMALIF in a witness script, no OP_CODESEPARATOR, no
+NOP left for upgrades, and BIP-65's and BIP-112's time locks read at time 0
+and age 0, as BIP-322's to_sign has lock time 0 and sequence 0. The caller
+checks CLEANSTACK with clean().
 
-The opcodes checked: every push, OP_1NEGATE and OP_1 to OP_16, OP_NOP and
-the NOPs left for upgrades, OP_IF, OP_NOTIF, OP_ELSE, OP_ENDIF, OP_VERIFY,
-OP_RETURN, the stack ops, OP_SIZE, OP_EQUAL(VERIFY), OP_NOT, OP_0NOTEQUAL,
-the hash ops, OP_CHECKSIG(VERIFY) and OP_CHECKMULTISIG(VERIFY). Any other
-makes run() give None. Signatures are checked by the caller's checksig,
-which holds the signature message (legacy or BIP-143).
+The opcodes checked: every push, OP_1NEGATE and OP_1 to OP_16, OP_NOP, OP_IF,
+OP_NOTIF, OP_ELSE, OP_ENDIF, OP_VERIFY, OP_RETURN, the stack ops, OP_SIZE,
+OP_EQUAL(VERIFY), OP_NOT, OP_0NOTEQUAL, the hash ops, OP_CHECKSIG(VERIFY) and
+OP_CHECKMULTISIG(VERIFY). Any other makes run() give None when it runs, and a
+disabled one, OP_VERIF or OP_VERNOTIF anywhere in the script. Signatures are
+checked by the caller's checksig, which holds the signature message (legacy
+or BIP-143).
 """
 
 import hashlib
@@ -45,8 +47,14 @@ OP_RIPEMD160, OP_SHA256, OP_HASH160, OP_HASH256 = 0xA6, 0xA8, 0xA9, 0xAA
 OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG, OP_CHECKMULTISIGVERIFY = (
     0xAC, 0xAD, 0xAE, 0xAF,
 )  # fmt: skip
-OP_NOP1, OP_CHECKLOCKTIMEVERIFY, OP_CHECKSEQUENCEVERIFY = 0xB0, 0xB1, 0xB2
-UPGRADE_NOPS = (OP_NOP1, *range(0xB3, 0xBA))
+OP_CHECKLOCKTIMEVERIFY, OP_CHECKSEQUENCEVERIFY = 0xB1, 0xB2
+OP_CODESEPARATOR = 0xAB
+# The opcodes that fail a script wherever they stand, run or not: OP_VERIF and
+# OP_VERNOTIF, and those disabled for good (CVE-2010-5137), OP_CAT to
+# OP_RIGHT, OP_INVERT to OP_XOR, OP_2MUL, OP_2DIV, and OP_MUL to OP_RSHIFT.
+NEVER = frozenset(
+    (0x65, 0x66, *range(0x7E, 0x82), *range(0x83, 0x87), 0x8D, 0x8E, *range(0x95, 0x9A))
+)
 # BIP-112: a sequence argument with this bit set does nothing; this bit
 # names a time, not blocks; and the low 16 bits are the age.
 SEQUENCE_DISABLE, SEQUENCE_TYPE, SEQUENCE_MASK = 1 << 31, 1 << 22, 0xFFFF
@@ -58,14 +66,19 @@ class Fail(Exception):
 
 def pushes(script: bytes) -> list[bytes] | None:
     """The data a push-only script pushes, in order, or None when it holds
-    another opcode or ends inside a push."""
+    another opcode, a push that is not minimal or of over MAX_ELEMENT bytes,
+    ends inside a push, or is over MAX_SCRIPT bytes."""
     found: list[bytes] = []
+    if len(script) > MAX_SCRIPT:
+        return None
     try:
         for opcode, data in ops(script):
             if data is None:
                 if opcode == OP_1NEGATE or OP_1 <= opcode <= OP_16:
                     found.append(number(small(opcode)))
                     continue
+                return None
+            if len(data) > MAX_ELEMENT or not minimal(opcode, data):
                 return None
             found.append(data)
     except Fail:
@@ -100,6 +113,19 @@ def ops(script: bytes) -> list[tuple[int, bytes | None]]:
         found.append((opcode, script[at : at + size]))
         at += size
     return found
+
+
+def minimal(opcode: int, data: bytes) -> bool:
+    """MINIMALDATA: opcode is the shortest that pushes data."""
+    if not data:
+        return opcode == OP_0
+    if len(data) == 1 and (1 <= data[0] <= 16 or data[0] == 0x81):
+        return False  # OP_1 to OP_16 and OP_1NEGATE push these
+    if len(data) < OP_PUSHDATA1:
+        return opcode == len(data)
+    if len(data) <= 0xFF:
+        return opcode == OP_PUSHDATA1
+    return opcode == (OP_PUSHDATA2 if len(data) <= 0xFFFF else OP_PUSHDATA4)
 
 
 def small(opcode: int) -> int:
@@ -166,6 +192,8 @@ def _run(
 ) -> list[bytes]:
     if len(script) > MAX_SCRIPT:
         raise Fail("the script is too long")
+    if any(len(data) > MAX_ELEMENT for data in stack):
+        raise Fail("an element too long")
     alt: list[bytes] = []
     branches: list[bool] = []
     count = 0
@@ -175,10 +203,14 @@ def _run(
             count += 1
             if count > MAX_OPS:
                 raise Fail("too many opcodes")
+        if opcode in NEVER or (opcode == OP_CODESEPARATOR and not witness):
+            raise Fail(f"opcode {opcode:#04x} fails a script wherever it stands")
         if data is not None:
             if len(data) > MAX_ELEMENT:
                 raise Fail("an element too long")
             if running:
+                if not minimal(opcode, data):
+                    raise Fail("MINIMALDATA")
                 stack.append(data)
             continue
         if opcode in (OP_IF, OP_NOTIF):
@@ -202,6 +234,11 @@ def _run(
             continue
         if not running:
             continue
+        if opcode in (OP_CHECKMULTISIG, OP_CHECKMULTISIGVERIFY):
+            # Each key counts as an opcode.
+            count += read_number(stack[-1])
+            if count > MAX_OPS:
+                raise Fail("too many opcodes")
         step(opcode, stack, alt, script, checksig, witness, version)
         if len(stack) + len(alt) > MAX_STACK:
             raise Fail("the stack is too deep")
@@ -222,7 +259,7 @@ def step(
     """Run one opcode that pushes no data, in a branch taken."""
     if opcode == OP_1NEGATE or OP_1 <= opcode <= OP_16:
         stack.append(number(small(opcode)))
-    elif opcode == OP_NOP or opcode in UPGRADE_NOPS:
+    elif opcode == OP_NOP:
         pass
     elif opcode == OP_VERIFY:
         if not true(stack.pop()):
@@ -270,8 +307,7 @@ def step(
         stack.append(digest(opcode, stack.pop()))
     elif opcode in (OP_CHECKSIG, OP_CHECKSIGVERIFY):
         key, signature = stack.pop(), stack.pop()
-        if witness and len(key) != 33:
-            raise Fail("a witness script takes compressed keys alone")
+        check_encoding(key, witness)
         valid = bool(signature) and checksig(signature, key, script)
         if not valid and signature:
             raise Fail("NULLFAIL")
@@ -313,9 +349,21 @@ def digest(opcode: int, data: bytes) -> bytes:
     return wire.sha256d(data)
 
 
+def check_encoding(key: bytes, witness: bool) -> None:
+    """STRICTENC: Fail unless key is laid out as a SEC 1 public key,
+    compressed in a witness script."""
+    if len(key) == 33 and key[0] in (2, 3):
+        return
+    if witness:
+        raise Fail("a witness script takes compressed keys alone")
+    if len(key) != 65 or key[0] != 4:
+        raise Fail("STRICTENC")
+
+
 def multisig(stack: list[bytes], script: bytes, checksig: CheckSig, witness: bool) -> bool:
-    """OP_CHECKMULTISIG: m of the n keys sign, each signature by a key
-    later in the list than the last; NULLDUMMY and NULLFAIL."""
+    """OP_CHECKMULTISIG: m of the n keys sign, the signatures in the order
+    of their keys; NULLDUMMY and NULLFAIL. Keys are read last first, and one
+    past the last signature's is never read."""
     count = read_number(stack.pop())
     if not 0 <= count <= MAX_MULTISIG_KEYS:
         raise Fail("too many keys")
@@ -326,17 +374,13 @@ def multisig(stack: list[bytes], script: bytes, checksig: CheckSig, witness: boo
     signatures = [stack.pop() for _ in range(needed)]
     if stack.pop() != b"":
         raise Fail("NULLDUMMY")
-    if witness and any(len(key) != 33 for key in keys):
-        raise Fail("a witness script takes compressed keys alone")
-    remaining = list(keys)
-    valid = True
-    for signature in signatures:
-        while remaining and not (signature and checksig(signature, remaining[0], script)):
-            remaining.pop(0)
-        if not remaining:
-            valid = False
+    held = 0
+    for at, key in enumerate(keys):
+        if held == needed or needed - held > count - at:
             break
-        remaining.pop(0)
-    if not valid and any(signatures):
+        check_encoding(key, witness)
+        if signatures[held] and checksig(signatures[held], key, script):
+            held += 1
+    if held < needed and any(signatures):
         raise Fail("NULLFAIL")
-    return valid
+    return held == needed
