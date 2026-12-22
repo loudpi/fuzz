@@ -42,6 +42,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import cast
 
 from nostr_sdk import (
@@ -293,11 +294,9 @@ def why_not(pins: Pins, relay: str) -> str:
     return "not reached" if cut is None else cut[0]
 
 
-def oversized(event: Event) -> str | None:
-    """Why event is past what is taken from a relay, else None."""
-    if len(event.tags()) > MAX_TAGS or len(event.as_json().encode()) > MAX_EVENT:
-        return f"sent an event of more than {MAX_EVENT} bytes or {MAX_TAGS} tags"
-    return None
+def oversized(tags: int, size: int) -> bool:
+    """An event of so many tags and bytes of JSON is past what is taken."""
+    return tags > MAX_TAGS or size > MAX_EVENT
 
 
 def new_client(pins: Pins) -> Client:
@@ -362,23 +361,40 @@ class Answer:
     the first limit of them kept and all counted; and how it ended, by EOSE,
     by CLOSED with any reason, or by an error nostr-sdk gives."""
 
-    def __init__(self, sdk_filter: SdkFilter, limit: int) -> None:
+    def __init__(
+        self,
+        sdk_filter: SdkFilter,
+        limit: int,
+        holds: Callable[[int], bool] = lambda tags: True,
+    ) -> None:
         self.filter = sdk_filter
         self.limit = limit
+        # Whether an event of so many tags may be kept.
+        self.holds = holds
         self.events: list[JsonObject] = []
         self.matched = 0
+        # An event was left out for the tags it holds with those kept.
+        self.full = False
         self.eose = False
         self.error: str | None = None
-        # Why its relay is to be cut.
-        self.broke: str | None = None
         self.end = asyncio.Event()
 
     def take(self, event: Event) -> None:
-        self.broke = self.broke or oversized(event)
-        if self.broke is None and self.filter.match_event(event):
-            self.matched += 1
-            if len(self.events) < self.limit:
-                self.events.append(json.loads(event.as_json()))
+        """Keep an event of the filter, unless it is past MAX_EVENT or
+        MAX_TAGS: it alone is left out, whoever sent it."""
+        if not self.filter.match_event(event):
+            return
+        self.matched += 1
+        if self.matched > self.limit:
+            return
+        text = event.as_json()
+        raw = json.loads(text)
+        if oversized(len(raw["tags"]), len(text.encode())):
+            return
+        if self.holds(len(raw["tags"])):
+            self.events.append(raw)
+        else:
+            self.full = True
 
     def ended(self, message: RelayMessageEnum) -> None:
         if self.end.is_set():
@@ -430,14 +446,14 @@ async def fetch(
         try:
             for limit, sdk_filter in asked:
                 sub = secrets.token_hex(8)
-                answer = answers[(str(url), sub)] = Answer(sdk_filter, limit)
+                answer = answers[(str(url), sub)] = Answer(
+                    sdk_filter, limit, partial(pins.holds, name)
+                )
                 target = ReqTarget.manual({url: [sdk_filter]})
                 stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
                 while (item := await stream.next()) is not None:
                     if item.event is not None:
                         answer.take(item.event)
-                    if answer.broke is not None:
-                        pins.drop(name, answer.broke)
                     if pins.why(name) is not None:
                         return Read(name, (), False)
                     if item.error is not None and answer.error is None:
@@ -448,7 +464,7 @@ async def fetch(
                     with suppress(TimeoutError):
                         await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
                 found += answer.events
-                capped = capped or answer.matched >= limit
+                capped = capped or answer.full or answer.matched >= limit
                 if answer.error is not None:
                     return Read(name, tuple(found), False, capped, answer.error)
                 if relay.status() != RelayStatus.CONNECTED:

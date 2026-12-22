@@ -101,7 +101,7 @@ from ..model.values import BitcoinNetwork, FuzzError, RefusedError
 from ..network import relay_url
 from ..ports import CAP, Filter, Store
 from . import USER_AGENT, _reqs, outbound
-from ._pinned import QUERY_BYTES, Pins, limits
+from ._pinned import RELAY_BYTES, Pins, limits
 from .relays import ENDS, EXIT_ON_EOSE, Answer, oversized, said
 
 logger = logging.getLogger(__name__)
@@ -122,8 +122,8 @@ WAIT = 10.0
 # What a relay, and all of them, may send in each WINDOW seconds, a connection
 # being open for as long as the loop runs: a first read of a publisher's whole
 # history fits, and a relay that goes on sending is cut until the next window.
-RELAY_PER_WINDOW = QUERY_BYTES
-ALL_PER_WINDOW = 4 * QUERY_BYTES
+RELAY_PER_WINDOW = 4 * RELAY_BYTES
+ALL_PER_WINDOW = 2 * RELAY_PER_WINDOW
 WINDOW = 60.0
 # The events of a page checked before the loop turns to its connections.
 TAKE = 8
@@ -485,10 +485,6 @@ class Loop:
             if found is None:
                 return
             watch, sub = found
-            if (broke := oversized(message.event)) is not None:
-                self.pins.drop(watch.url, broke)
-                self.note(watch, broke)
-                return
             try:
                 self.take([json.loads(message.event.as_json())], sub.filters)
             except Exception as error:
@@ -520,9 +516,13 @@ class Loop:
         for raw in raws:
             if problem(raw) is not None or not any(keep.matches(f, raw) for f in filters):
                 continue
-            if not keep.names_asked(raw, filters, self.chain):
-                continue
-            if (
+            # Kept as refused, so negentropy does not ask for them again.
+            text = json.dumps(raw, separators=(",", ":"), ensure_ascii=False)
+            if oversized(len(raw["tags"]), len(text.encode())) or not keep.names_asked(
+                raw, filters, self.chain
+            ):
+                refused.append(keep.entry(raw))
+            elif (
                 raw["kind"] == keep.RELAY_LIST
                 or (self.extra is not None and self.extra(raw))
                 or held(raw, self.chain) is not None
@@ -771,8 +771,13 @@ class Loop:
             due = failed is None or time.monotonic() - failed > NEGENTROPY_AGAIN
             if due and not watch.no_nip77:
                 done = await self.negentropy(watch, chosen)
-            if done is False or (done is None and not await self.by_req(watch, chosen)):
-                watch.pending |= names & watch.followed()
+            missed = names if done is False else set[str]()
+            if done is None:
+                missed = names - await self.by_req(watch, chosen)
+            if missed:
+                watch.pending |= missed & watch.followed()
+                if names - missed:
+                    self.store.mark(watch.url, sorted(names - missed), start)
                 return False
             watch.negentropy = bool(done)
             if done:
@@ -822,45 +827,67 @@ class Loop:
         if text is not None:
             self.notice(str(watch.sdk), text)
 
-    async def by_req(self, watch: Watch, chosen: Sequence[Filter]) -> bool:
+    async def by_req(self, watch: Watch, chosen: Sequence[Filter]) -> set[str]:
         """Read the items by REQ: since each mark less MARGIN, or whole. The
-        seconds paging names unsure are added to those each item has."""
+        seconds paging names unsure are added to those each item has. The
+        names of the items read: a filter that fails stops no other, and
+        those by key, which only that key can fill, are read first."""
         marks = self.store.marks(watch.url)
         bands: dict[int | None, list[Filter]] = {}
         for item in chosen:
             mark = marks.get(_reqs.name(item))
             bands.setdefault(None if mark is None else max(0, mark - MARGIN), []).append(item)
-        for since, items in bands.items():
-            for filter, held_items in _reqs.groups(items):
-                ask = partial(self.page, watch, filter)
-                found = await _reqs.paged(ask, replace(filter, since=since), None, watch.largest)
-                if found is None:
-                    return False
-                watch.largest = found.largest
-                for item in held_items:
-                    name = _reqs.name(item)
-                    unsure = {*watch.unsure.get(name, ()), *found.unsure}
-                    if unsure:
-                        watch.unsure[name] = tuple(sorted(unsure, reverse=True))
-        return True
+        reads = [
+            (since, filter, held_items)
+            for since, items in bands.items()
+            for filter, held_items in _reqs.groups(items)
+        ]
+        read: set[str] = set()
+        for since, filter, held_items in sorted(reads, key=lambda one: bool(one[1].tags)):
+            ask = partial(self.page, watch, filter)
+            found = await _reqs.paged(ask, replace(filter, since=since), None, watch.largest)
+            if found is None:
+                continue
+            watch.largest = found.largest
+            for item in held_items:
+                name = _reqs.name(item)
+                read.add(name)
+                unsure = {*watch.unsure.get(name, ()), *found.unsure}
+                if unsure:
+                    watch.unsure[name] = tuple(sorted(unsure, reverse=True))
+        return read
 
     async def page(self, watch: Watch, filter: Filter, asked: Filter) -> list[JsonObject] | None:
-        """One REQ to the relay, the events of filter among its answer stored."""
-        found = await self.ask(watch, asked)
-        if found is not None:
-            for at in range(0, len(found), TAKE):
-                self.take(found[at : at + TAKE], [filter])
-                # The relays' connections run on this loop between checks.
-                await asyncio.sleep(0)
-        return found
+        """One REQ to the relay, the events of filter among its answer stored
+        as they come; the id and created_at of each."""
+        seen: list[JsonObject] = []
 
-    async def ask(self, watch: Watch, filter: Filter) -> list[JsonObject] | None:
+        def keep_them(events: list[JsonObject]) -> None:
+            seen.extend({"id": e["id"], "created_at": e["created_at"]} for e in events)
+            self.take(events, [filter])
+
+        return seen if await self.ask(watch, asked, keep_them) is not None else None
+
+    async def ask(
+        self,
+        watch: Watch,
+        filter: Filter,
+        sink: Callable[[list[JsonObject]], None] | None = None,
+    ) -> list[JsonObject] | None:
         """The events one REQ to the relay gives, or None when it gave no
-        EOSE in time, sent CLOSED, or dropped."""
+        EOSE in time, sent CLOSED, or dropped. With sink, the events go to it
+        TAKE at a time as they come, also from a read that fails, and none is
+        returned."""
         asked = sdk(filter)
         limit = filter.limit or CAP
         id = secrets.token_hex(8)
         answer = self.answers[id] = Answer(asked, limit)
+
+        def pour(least: int) -> None:
+            if sink is not None and len(answer.events) >= least:
+                sink(answer.events)
+                answer.events = []
+
         try:
             target = ReqTarget.manual({watch.sdk: [asked]})
             wait = datetime.timedelta(seconds=WAIT)
@@ -868,8 +895,10 @@ class Loop:
             while (item := await stream.next()) is not None:
                 if item.event is not None:
                     answer.take(item.event)
-                if answer.broke is not None:
-                    self.pins.drop(watch.url, answer.broke)
+                    if sink is not None and len(answer.events) >= TAKE:
+                        pour(TAKE)
+                        # The relays' connections run on this loop.
+                        await asyncio.sleep(0)
                 if self.pins.why(watch.url) is not None:
                     break
                 if item.error is not None and answer.error is None:
@@ -882,6 +911,7 @@ class Loop:
             return None
         finally:
             del self.answers[id]
+            pour(1)
         if (cut := self.pins.why(watch.url)) is not None:
             watch.unread = cut[0]
             return None

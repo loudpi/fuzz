@@ -29,12 +29,14 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import zip_longest
+from typing import cast
 
 import bdkpython
 
 from . import _fuzz as fuzz
 from . import wire
 from .adapters import USER_AGENT
+from .adapters._pinned import LIGHT_TAGS
 from .adapters.blossom import BlossomServers
 from .adapters.esplora import Esplora
 from .adapters.relays import NostrRelays
@@ -82,6 +84,11 @@ ADDRESS_TAG = "bitcoin:address:"
 # past it is not checked, and its Bitcoin address is missed; one already
 # begun is checked in full.
 QUESTION_CHECKS = 4000
+# What one read holds of the events its queries give: the characters of their
+# content and tags, and the tags past LIGHT_TAGS in each. Past either, an event
+# is left out and the read relays are missed.
+READ_BYTES = 16 * 1024 * 1024
+READ_TAGS = 40_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,6 +349,8 @@ class _Read:
         # The address records past QUESTION_CHECKS, by identity.
         self.unchecked: dict[int, Mapping[str, object]] = {}
         self.curve = Curve()
+        self.bytes = 0
+        self.tags = 0
 
     def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
         """Read filters from the read relays and the outbox's write relays."""
@@ -350,13 +359,26 @@ class _Read:
         answer = self.client.relays.query(
             filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
         )
-        self.raws += answer.events
+        self.hold(answer.events)
         # A capped relay may hold more than it gave, whether or not the
         # Relays filling the slot counts it missed.
         self.missed_relays += answer.missed
         self.missed_relays += [report.relay for report in answer.reports if report.capped]
         self.capped_keys += answer.keys
         self.capped += answer.coordinates
+
+    def hold(self, events: Iterable[Mapping[str, object]]) -> None:
+        """Add the events read, within READ_BYTES and READ_TAGS."""
+        for raw in events:
+            tags = cast(list[list[str]], raw.get("tags") or [])
+            size = len(str(raw.get("content", ""))) + sum(len(v) for t in tags for v in t)
+            heavy = max(0, len(tags) - LIGHT_TAGS)
+            if self.bytes + size > READ_BYTES or (heavy and self.tags + heavy > READ_TAGS):
+                self.missed_relays += self.client.read_relays
+                continue
+            self.bytes += size
+            self.tags += heavy
+            self.raws.append(raw)
 
     def check(self, raw: Mapping[str, object]) -> SignedEvent | None:
         """held of an event read, checked once, or None for an address record

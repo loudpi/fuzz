@@ -36,11 +36,17 @@ SIZES = {1: 4, 4: 16}
 # events loudpi's publishers had on three public relays in December 2026 came
 # to 15 kB in all, the largest 2 kB, so this leaves room for a relay that
 # holds a hundred times as much.
-RELAY_BYTES = 4 * 1024 * 1024
+RELAY_BYTES = 2 * 1024 * 1024
 # The bytes all the relays of one call may send: four relays at their budget.
 # Parsed events take a few times their size on the wire, so this holds one
 # call to tens of megabytes.
 QUERY_BYTES = 4 * RELAY_BYTES
+# A parsed tag takes about 400 bytes of memory, thirty times what it takes on
+# the wire, so tags are counted apart: those past LIGHT_TAGS in one event, by
+# relay and by query. Our events hold at most 13 tags, so none of them counts.
+LIGHT_TAGS = 32
+RELAY_TAGS = 10_000
+QUERY_TAGS = 4 * RELAY_TAGS
 # What a relay may send even once QUERY_BYTES are spent, so a few large relays
 # cannot crowd out the others: far over what one relay of ours sends.
 RELAY_FLOOR = 256 * 1024
@@ -85,10 +91,23 @@ class Pins:
     def clear(self) -> None:
         self.spent: dict[tuple[str, int], int] = {}
         self.sum = 0
+        self.tags: dict[str, int] = {}
+        self.tag_sum = 0
         # Why each host and port was cut, and whether by what it sent itself.
         self.cut: dict[tuple[str, int], tuple[str, bool]] = {}
         self.since = time.monotonic()
         self.ended: dict[tuple[str, int], asyncio.Event] = {}
+
+    def holds(self, url: str, tags: int) -> bool:
+        """Count the tags of one event kept from the relay at url; False, and
+        it is not to be kept, past a budget."""
+        count = max(0, tags - LIGHT_TAGS)
+        spent = self.tags.get(url, 0) + count
+        if count and (spent > RELAY_TAGS or self.tag_sum + count > QUERY_TAGS):
+            return False
+        self.tags[url] = spent
+        self.tag_sum += count
+        return True
 
     async def cut_off(self, url: str) -> None:
         """Return once the relay at url is cut."""
