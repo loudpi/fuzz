@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from .model.values import FileHash as FileHash
     from .model.values import FuzzError as FuzzError
     from .model.values import Key as Key
+    from .model.values import OutOfTimeError as OutOfTimeError
     from .model.values import RefusedError as RefusedError
     from .model.values import Sats as Sats
     from .model.values import Txid as Txid
@@ -111,6 +112,7 @@ PUBLIC: Final[dict[str, str]] = {
     "WifWallet": ".wallets",
     "BlossomServers": ".adapters.blossom",
     "NoFileError": ".client",
+    "OutOfTimeError": ".model.values",
     "Uploaded": ".client",
     # The kept mode, its lag report, the stores it keeps events in under
     # their caps, and where kept.chain keeps what it read.

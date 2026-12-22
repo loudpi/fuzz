@@ -55,7 +55,7 @@ from nostr_sdk import (
 from nostr_sdk import Filter as SdkFilter
 
 from ..events.nip01 import JsonObject, problem
-from ..model.values import Key, RefusedError
+from ..model.values import Key, OutOfTimeError, RefusedError
 from ..network import relay_url
 from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
 from . import _outbox, outbound
@@ -141,10 +141,14 @@ class NostrRelays:
         reads: dict[str, Read] = {}
         given = self.tried(relays, reads, until)
         extra = self.tried(named, reads, until)
-        return run_call(
-            lambda: self._query(asked, given, extra, outbox, lists, reads, until),
-            max(0.0, timeout),
-        )
+        try:
+            return run_call(
+                lambda: self._query(asked, given, extra, outbox, lists, reads, until),
+                max(0.0, timeout),
+            )
+        except OutOfTimeError:
+            # The relays not read whole by now stand as missed.
+            return answered(reads, ())
 
     async def _query(
         self,
@@ -173,16 +177,7 @@ class NostrRelays:
                     reads[read.relay] = read
         finally:
             await client.shutdown()
-        events: dict[str, JsonObject] = {}
-        reports = []
-        for read in reads.values():
-            kept = verified(read.events)
-            for event in kept:
-                events.setdefault(event["id"], event)
-            ids = tuple(dict.fromkeys(event["id"] for event in kept))
-            reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids))
-        missed = tuple(report.relay for report in reports if not report.eose or report.capped)
-        return RelayAnswer(tuple(events.values()), missed, tuple(reports), tuple(outboxes))
+        return answered(reads, tuple(outboxes))
 
     def tried(self, relays: Iterable[str], reads: dict[str, Read], until: float) -> list[str]:
         """The relays past the host guard and not yet tried, each once in its
@@ -205,7 +200,10 @@ class NostrRelays:
         until = inner(timeout)
         passed, refused = self.admitted(relays, until)
         guarded = tuple(Outcome(url, "failed", "refused by the host guard") for url in refused)
-        sent = run_call(lambda: self._send(signed, passed, until), max(0.0, timeout))
+        try:
+            sent = run_call(lambda: self._send(signed, passed, until), max(0.0, timeout))
+        except OutOfTimeError:
+            sent = tuple(Outcome(name, "timeout", "out of time") for name in passed)
         return guarded + sent
 
     async def _send(self, signed: Event, passed: list[str], until: float) -> tuple[Outcome, ...]:
@@ -240,6 +238,22 @@ class NostrRelays:
             else:
                 outcomes.append(outcome(name, failed.get(str(parsed), "no answer")))
         return tuple(outcomes)
+
+
+def answered(
+    reads: Mapping[str, Read], outboxes: tuple[tuple[Key, tuple[str, ...]], ...]
+) -> RelayAnswer:
+    """The answer of a query, from what each relay tried has sent."""
+    events: dict[str, JsonObject] = {}
+    reports = []
+    for read in reads.values():
+        kept = verified(read.events)
+        for event in kept:
+            events.setdefault(event["id"], event)
+        ids = tuple(dict.fromkeys(event["id"] for event in kept))
+        reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids))
+    missed = tuple(report.relay for report in reports if not report.eose or report.capped)
+    return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
 def new_client() -> Client:

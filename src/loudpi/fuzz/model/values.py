@@ -40,6 +40,11 @@ class RefusedError(FuzzError, ValueError):
     reads, a URL or host the guard refuses among them."""
 
 
+class OutOfTimeError(FuzzError, TimeoutError):
+    """A call ran past its timeout before it had an answer. Every timeout the
+    library raises is one, and also a builtin TimeoutError."""
+
+
 class WrongTipError(FuzzError):
     """A term that reads the chain was asked of a View with no best chain:
     the walk from the chain tip did not reach the first block (Definitions And Test Vectors, Best

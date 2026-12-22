@@ -57,6 +57,7 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from ..model import values
 from ..model.values import FuzzError, RefusedError
 
 # Ports a scheme names when the URL names none.
@@ -87,7 +88,7 @@ class TooLargeError(FetchError):
     """The body is longer than the fetch's limit."""
 
 
-class OutOfTimeError(FetchError):
+class OutOfTimeError(FetchError, values.OutOfTimeError):
     """The deadline passed before the answer was read."""
 
 

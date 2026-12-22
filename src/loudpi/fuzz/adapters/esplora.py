@@ -82,7 +82,7 @@ from typing import IO, Any, Protocol, TypeIs
 from .. import ports
 from ..bitcoin import Confirmation, Head, History, Tx, TxInput, TxOutput, Unspent, dedupe
 from ..events.nip01 import JsonObject, is_count
-from ..model import chain
+from ..model import chain, values
 from ..model.values import BitcoinAddress, BitcoinNetwork, BlockHash, FuzzError, RefusedError, Txid
 from ..network import GENESIS, esplora_url
 from . import USER_AGENT, outbound
@@ -270,7 +270,7 @@ class OverLimitError(EsploraError):
     more than the server reads for one address. Nothing says its network."""
 
 
-class OutOfTimeError(EsploraError):
+class OutOfTimeError(EsploraError, values.OutOfTimeError):
     """The 10 second budget ran out before the read finished."""
 
 
