@@ -5,8 +5,9 @@ each relay and keeps the store current with them.
 - Each relay has its own task. It connects the relay itself, nostr-sdk's
   reconnect off, after the host guard passes it: at once, then after a drop
   or failure FIRST_RETRY seconds, doubling to LAST_RETRY until the relay is
-  caught up again. It reads the relay's NIP-11 max_subscriptions once, again
-  at the next connect when the fetch fails.
+  caught up again. It reads the relay's NIP-11 max_subscriptions and
+  supported_nips once, again at the next connect when the fetch fails or a
+  day went by.
 - The items followed on a relay are merged into live REQs, limit 1, within
   the REQ budget (adapters._reqs): limit 1, since nostr-rs-relay 0.10.0
   sends no EOSE for a REQ whose filters all have limit 0, and a REQ counts
@@ -24,9 +25,13 @@ each relay and keeps the store current with them.
 - After each connect, for each item newly followed, and for each item that
   was in no live REQ for a time, the relay is caught up: by negentropy
   (NIP-77), direction down and dry run, against the store's items for each
-  merged filter, the ids missing read 500 at a time; a relay whose
-  negentropy fails once is read by REQ, and tried with negentropy again a
-  day later. By REQ an item with a mark is read since its mark less MARGIN
+  merged filter, the ids missing read 500 at a time; a relay whose NIP-11
+  lists NIPs and not 77 is not asked and read by REQ; one whose negentropy
+  fails once is read by REQ, and tried with negentropy again a day later. A
+  relay without NIP-77 may answer the try with a NOTICE, which names no REQ:
+  one NOTICE per try is taken as its answer, not as an error, when it comes
+  within WAIT seconds of the NEG-OPEN, says what REFUSALS lists and the try
+  fails. By REQ an item with a mark is read since its mark less MARGIN
   seconds, one with none whole, each paged back by until (_reqs.paged),
   each page stored as it comes.
 - A failure of a REQ, a catch-up or the store is put in Status.error, and
@@ -108,6 +113,9 @@ MARKS = 60.0
 NEGENTROPY_AGAIN = 86400.0
 SYNC_TIMEOUT = 3.0
 BY_ID = 500
+# Parts of the NOTICEs, in lower case, that relays without NIP-77 answer a
+# NEG-OPEN with: strfry, nostr-rs-relay, nak, and a strfry that has no NEG-OPEN.
+REFUSALS = ("negentropy", "could not parse command", "unknown envelope label", "unknown cmd")
 # Seconds to wait for a connect, a guard, an EOSE or a REQ's stream.
 WAIT = 10.0
 # The client's notification buffer, in messages.
@@ -186,11 +194,18 @@ class Watch:
         # The items a catch-up running reads.
         self.catching: set[str] = set()
         self.up = False
-        self.read_nip11 = False
+        # The monotonic time its NIP-11 was last read, None if never.
+        self.read_nip11: float | None = None
+        # Whether its NIP-11 lists NIPs and not 77.
+        self.no_nip77 = False
         self.delay = FIRST_RETRY
         self.pause = FIRST_RETRY
         self.retry = 0.0
         self.failed: float | None = None
+        # The monotonic time of a NEG-OPEN that no NOTICE answered yet, and
+        # the NOTICE taken as the answer, an error if the try goes on.
+        self.tried: float | None = None
+        self.answer: str | None = None
         self.negentropy = False
         self.unsure: dict[str, tuple[int, ...]] = {}
         self.largest = 0
@@ -402,11 +417,18 @@ class Loop:
                     self.heard(message)
 
     def notice(self, url: str, text: str) -> None:
-        """A NOTICE of a relay followed: its error when it had no failure
-        since it was last caught up, logged at most once every NOTICES
-        seconds."""
+        """A NOTICE of a relay followed: the answer to a negentropy try, or
+        its error when it had no failure since it was last caught up, logged
+        at most once every NOTICES seconds."""
         for watch in self.watches.values():
             if str(watch.sdk) == url:
+                if (
+                    watch.tried is not None
+                    and time.monotonic() - watch.tried <= WAIT
+                    and any(part in text.lower() for part in REFUSALS)
+                ):
+                    watch.tried, watch.answer = None, text
+                    continue
                 error = plain(f"NOTICE: {text}")
                 if self.stopped():
                     self.note(watch, STOPPED)
@@ -581,7 +603,7 @@ class Loop:
         if await self.connected(watch):
             return True
         if watch.up:
-            watch.up = False
+            watch.up, watch.tried = False, None
             self.note(watch, "disconnected")
             watch.retry = time.monotonic() + watch.delay
             for sub in watch.live:
@@ -613,14 +635,15 @@ class Loop:
         watch.up = True
         for sub in watch.live:
             sub.sent = time.monotonic()
-        if not watch.read_nip11:
+        read = watch.read_nip11
+        if read is None or time.monotonic() - read > NEGENTROPY_AGAIN:
             await self.nip11(watch)
         watch.pending = watch.followed()
         return True
 
     async def nip11(self, watch: Watch) -> None:
-        """The relay's max_subscriptions from its NIP-11 document, read once
-        it is fetched."""
+        """The relay's max_subscriptions from its NIP-11 document, and whether
+        the document lists NIPs and not 77, read once it is fetched."""
         url = "http" + watch.url[2:]
         accept = {"Accept": "application/nostr+json"}
         try:
@@ -629,10 +652,16 @@ class Loop:
             )
         except FuzzError:
             return
-        watch.read_nip11 = True
+        watch.read_nip11 = time.monotonic()
         try:
-            found = json.loads(response.body)["limitation"]["max_subscriptions"]
-        except ValueError, KeyError, TypeError:
+            document = json.loads(response.body)
+        except ValueError:
+            return
+        nips = document.get("supported_nips") if isinstance(document, dict) else None
+        watch.no_nip77 = isinstance(nips, list) and bool(nips) and "77" not in map(str, nips)
+        try:
+            found = document["limitation"]["max_subscriptions"]
+        except KeyError, TypeError:
             return
         if type(found) is int and found > 0:
             watch.subscriptions = found
@@ -711,7 +740,9 @@ class Loop:
             chosen = [item for item in watch.plan.followed if _reqs.name(item) in names]
             start = int(time.time())
             done = None
-            if watch.failed is None or time.monotonic() - watch.failed > NEGENTROPY_AGAIN:
+            failed = watch.failed
+            due = failed is None or time.monotonic() - failed > NEGENTROPY_AGAIN
+            if due and not watch.no_nip77:
                 done = await self.negentropy(watch, chosen)
             if done is False or (done is None and not await self.by_req(watch, chosen)):
                 watch.pending |= names & watch.followed()
@@ -739,13 +770,16 @@ class Loop:
                 NegentropyItem(id=EventId.parse(id), timestamp=Timestamp.from_secs(at))
                 for id, at in self.store.items([filter])
             ]
+            watch.tried, watch.answer = time.monotonic(), None
             try:
                 summary = await relay.sync(sdk(filter), known, options)
             except NostrSdkError:
                 if not await self.connected(watch):
+                    self.not_refused(watch)
                     return False
                 watch.failed = time.monotonic()
                 return None
+            self.not_refused(watch)
             missing = [id.to_hex() for id in summary.remote]
             for at in range(0, len(missing), BY_ID):
                 ids = tuple(missing[at : at + BY_ID])
@@ -753,6 +787,13 @@ class Loop:
                     return False
         watch.failed = None
         return True
+
+    def not_refused(self, watch: Watch) -> None:
+        """The relay did not refuse the negentropy try: a NOTICE taken as its
+        answer is an error."""
+        text, watch.tried, watch.answer = watch.answer, None, None
+        if text is not None:
+            self.notice(str(watch.sdk), text)
 
     async def by_req(self, watch: Watch, chosen: Sequence[Filter]) -> bool:
         """Read the items by REQ: since each mark less MARGIN, or whole. The
