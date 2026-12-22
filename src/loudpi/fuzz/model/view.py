@@ -56,7 +56,7 @@ def view(
 ) -> View:
     """The View on chain of these signed events, transactions and confirmed
     txids (None for no best chain), or RefusedError for an address record
-    read on another chain."""
+    read on another chain. A transaction given twice is held once."""
     seen = tuple(events)
     for found in seen:
         if isinstance(found, AddressRecord) and found.chain != chain:
@@ -68,7 +68,7 @@ def view(
         withdrawals=tuple(e for e in seen if isinstance(e, Withdrawal)),
         patron_proofs=tuple(e for e in seen if isinstance(e, PatronProof)),
         sets=tuple(e for e in seen if isinstance(e, NostrSet)),
-        transactions=tuple(transactions),
+        transactions=tuple({tx.txid: tx for tx in transactions}.values()),
         confirmed=None if confirmed is None else frozenset(confirmed),
     )
 

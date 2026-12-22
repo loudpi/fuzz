@@ -820,7 +820,10 @@ class Call:
         status, body = self.answer(f"/tx/{txid}")
         if status == 404:
             return None
-        return parse_transaction(self.host, checked(self.host, status, body))
+        found = parse_transaction(self.host, checked(self.host, status, body))
+        if found.txid != txid:
+            raise EsploraError(self.host, f"sent another transaction for {txid}")
+        return found
 
     def tx_hex(self, txid: str) -> str:
         """One transaction as raw hex. An unknown txid raises EsploraError."""
