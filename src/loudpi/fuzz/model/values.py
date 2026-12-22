@@ -141,7 +141,7 @@ def key(text: str) -> Key:
     if text.lower().startswith("npub1"):
         try:
             return Key(PublicKey.parse(text).to_hex())
-        except NostrSdkError:
+        except NostrSdkError, UnicodeEncodeError:
             pass
     raise refused("key", text, "64 lowercase hex characters or an npub") from None
 
@@ -197,7 +197,7 @@ def bitcoin_address(text: str, chain: BitcoinNetwork) -> BitcoinAddress:
     bdkpython reads it."""
     try:
         found = bdkpython.Address(text, BDK_NETWORK[chain])
-    except bdkpython.AddressParseError:
+    except bdkpython.AddressParseError, UnicodeEncodeError:
         raise refused("Bitcoin address", text, f"a Bitcoin address on {chain}") from None
     return BitcoinAddress(found.script_pubkey().to_bytes())
 

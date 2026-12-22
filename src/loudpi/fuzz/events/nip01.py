@@ -109,7 +109,8 @@ def well_formed(event: object) -> TypeIs[JsonObject]:
         and event["kind"] <= 65535
         and isinstance(tags, list)
         and all(
-            isinstance(tag, list) and all(isinstance(value, str) for value in tag) for tag in tags
+            isinstance(tag, list) and tag and all(isinstance(value, str) for value in tag)
+            for tag in tags
         )
         and isinstance(event.get("content"), str)
     )
@@ -124,8 +125,11 @@ def problem(event: object) -> str | None:
             return "id mismatch"
     except UnicodeEncodeError:
         return "malformed"
+    # The signature signs the id, which holds, so nostr-sdk is given no tags
+    # and no content: its binding copies a text a byte at a time, 45 ms for 60 kB.
+    bare = {name: event[name] for name in ("id", "pubkey", "created_at", "kind", "sig")}
     try:
-        signed = Event.from_json(json.dumps(event))
+        signed = Event.from_json(json.dumps({**bare, "tags": [], "content": ""}))
     except NostrSdkError:
         return "bad signature"
     if not signed.verify_signature():

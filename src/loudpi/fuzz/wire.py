@@ -122,7 +122,8 @@ def varint(n: int) -> bytes:
 
 
 class Reader:
-    """Bytes read front to back. Running past the end raises RefusedError."""
+    """Bytes read front to back. Running past the end raises RefusedError,
+    and so does a compact size not in its shortest form, as in Bitcoin Core."""
 
     def __init__(self, data: bytes) -> None:
         self.data = data
@@ -138,7 +139,12 @@ class Reader:
     def varint(self) -> int:
         first = self.take(1)[0]
         size = {0xFD: 2, 0xFE: 4, 0xFF: 8}.get(first, 0)
-        return int.from_bytes(self.take(size), "little") if size else first
+        if not size:
+            return first
+        found = int.from_bytes(self.take(size), "little")
+        if len(varint(found)) != 1 + size:
+            raise RefusedError("a compact size is longer than it need be")
+        return found
 
     def done(self) -> bool:
         return self.at == len(self.data)
