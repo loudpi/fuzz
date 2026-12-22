@@ -35,6 +35,7 @@ GENESIS_PATH = "/block-height/0"
 # A block, txid and address of the signet fixtures.
 BLOCK = "00000013d9add6d5c488552b4fdd7746a5240025ff1e278361d8f3008930387a"
 TXID = "c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346"
+OTHER = "0e" * 32
 ADDRESS = "tb1qcdgmq9fs3lzukvref3z7v0qd2tpu5l9xat8xxm"
 SCRIPT = bitcoin_address(ADDRESS, "signet")
 # The scripthash Esplora reads SCRIPT's history by, from its own sha256.
@@ -121,6 +122,8 @@ SITES: dict[str, dict[str, Route]] = {
         f"/scripthash/{SCRIPTHASH}/txs/mempool": (200, "[]"),
         f"/scripthash/{SCRIPTHASH}/txs/chain": (200, recorded("address_txs_chain.json")),
         f"/tx/{TXID}": (200, recorded("tx.json")),
+        # Another transaction than the one asked for.
+        f"/tx/{OTHER}": (200, recorded("tx.json")),
         f"/block/{BLOCK}/status": (200, recorded("block_status.json")),
         f"/block/{UNKNOWN}/status": (200, recorded("block_status_unknown.json")),
         f"/block/{BLOCK}/header": (200, recorded("block_header.txt")),
@@ -364,6 +367,10 @@ class ChainSourceReads(unittest.TestCase):
         assert found is not None
         self.assertEqual((found.transaction.txid, found.block), (TXID, BLOCK))
         self.assertIsNone(self.source.transaction(Txid(UNKNOWN), 5.0))
+
+    def test_a_transaction_that_is_not_the_one_asked_for_is_refused(self) -> None:
+        with self.assertRaises(esplora.EsploraError):
+            self.source.transaction(Txid(OTHER), 5.0)
 
     def test_a_transaction_carries_its_block_s_height_and_time(self) -> None:
         found = self.source.transaction(Txid(TXID), 5.0)
