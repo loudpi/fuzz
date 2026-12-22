@@ -35,6 +35,8 @@ Changes from the reference:
    affine once, which avoids a modular inverse per step.
 3. The debug and test vector code is removed. The vectors run in
    tests/test_bip340.py.
+4. lift_x keeps the last LIFTED answers, since a program asks about the same
+   public keys again and again.
 
 Names keep the BIP's symbols (p, n, G, P, R, r, s, e) for line by line review
 against the reference. Points are affine (x, y) tuples, and None is the point
@@ -42,6 +44,7 @@ at infinity. Not constant time, which is fine: nothing here touches a secret.
 """
 
 import hashlib
+from functools import lru_cache
 
 p = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -80,8 +83,17 @@ def bytes_from_int(x: int) -> bytes:
     return x.to_bytes(32, byteorder="big")
 
 
+# How many answers lift_x keeps.
+LIFTED = 4096
+
+
 def lift_x(x: int) -> Point | None:
     """The point with x coordinate x and even y, or None if none exists."""
+    return _lift_x(x)
+
+
+@lru_cache(LIFTED)
+def _lift_x(x: int) -> Point | None:
     if x >= p:
         return None
     y_sq = (pow(x, 3, p) + 7) % p
