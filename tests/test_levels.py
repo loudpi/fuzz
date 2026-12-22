@@ -26,6 +26,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "events.nip01",
         "events.tags",
         "model.bip322",
+        "model.curve",
         "model.ecdsa",
         "model.script",
         "model.values",

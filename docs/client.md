@@ -18,6 +18,29 @@ that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 
+A relay is read within limits. One call takes at most 2 MiB from a relay and
+8 MiB from all of its relays together, each relay keeping a 256 KiB share. A
+relay past that is cut and missed, its report says why, and the others count.
+An event over 128 KiB or 2000 tags is left out alone. An event's tags past 32
+count against 10,000 a relay and 40,000 a query; an event past that is left
+out and its relay is missed. One `Client.read` holds at most 16 MiB of content
+and tag text and 40,000 such tags; past either, the read relays are missed.
+The kept mode checks and stores events as they arrive, records an event over
+the size limits as refused, and allows 8 MiB a relay and 16 MiB in all in each
+minute. A store's caps count events, not bytes.
+
+An address record's BIP-322 signature is checked in full, and only for an
+address that was asked for: a record an address query gives whose `bitcoin`
+tag names another is skipped. A signature that does not hold is remembered,
+up to 4096 of them, and costs nothing again. One read starts at most 4000
+signature checks, the records of the keys asked first; a record past that is
+not checked and its Bitcoin address is in `Reading.missed`. The `fast` extra,
+`loudpi-fuzz[fast]`, checks with libsecp256k1 through
+`btclib-libsecp256k1`; without it the library's Python code gives the same
+answers, about 70 times slower for each check. The extra has wheels for
+Linux, macOS and Windows; where it has none, installing it builds from source
+and needs a C compiler and CMake.
+
 A `ChainSource` reads a Bitcoin address's `History` whole, or its `Head`,
 the newest part: `fuzz.Esplora` reads chain pages, newest first, until a
 full page holds a confirmed transaction of a kept `History`. Each

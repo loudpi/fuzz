@@ -796,6 +796,8 @@ class Kept:
         texts = set(five[0].tags[0][1]) if five else set()
         each: dict[str, dict[Key, None]] = {}
         for raw in reversed(self._store.events(five) if five else ()):
+            if not keep.names_asked(raw, five, self._base.chain):
+                continue
             found = self._held(raw, checked)
             if not isinstance(found, AddressRecord):
                 continue

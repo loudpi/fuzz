@@ -41,7 +41,7 @@ from nostr_sdk import (
 from .adapters import outbound
 from .adapters._held import KeyHolder
 from .adapters._loop import run_call
-from .adapters._pinned import Pins
+from .adapters._pinned import Pins, limits
 from .model.values import Key, RefusedError
 from .network import relay_url
 
@@ -136,7 +136,9 @@ class BunkerSigner(KeyHolder):
         self._key = Key(key)
 
     def _connect(self, pins: Pins) -> NostrConnect:
-        options = cast(Callable[[], RelayOptions], RelayOptions)().proxy(pins.proxy())
+        options = (
+            cast(Callable[[], RelayOptions], RelayOptions)().proxy(pins.proxy()).limits(limits())
+        )
         return NostrConnect(self._uri, self._app, datetime.timedelta(seconds=self.timeout), options)
 
     @property
