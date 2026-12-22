@@ -462,7 +462,7 @@ class Chain(unittest.TestCase):
         signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
         signature = wallet.sign_message(record_message(signer.key))
         record = drafts.address_record(wallet.address_text, signature, "regtest")
-        outcomes = client.publish(record, signer, timeout=10.0)
+        outcomes = client.publish(record, signer, timeout=10.0).outcomes
         self.assertEqual([o.status for o in outcomes], ["accepted"])
         with Kept(client, publishers=[signer.key], chain_every=0.2) as kept:
             asked = Asked(kept.chain.server)
@@ -619,7 +619,7 @@ class Restart(unittest.TestCase):
         signer, wallet, payer = sandbox.signer(), sandbox.wallet(), sandbox.wallet()
         signature = wallet.sign_message(record_message(signer.key))
         record = drafts.address_record(wallet.address_text, signature, "regtest")
-        outcomes = client.publish(record, signer, timeout=10.0)
+        outcomes = client.publish(record, signer, timeout=10.0).outcomes
         self.assertEqual([o.status for o in outcomes], ["accepted"])
         txid = sandbox.pay(payer, [(wallet.address_text, Sats(10_000))], signer.key)
         block = sandbox.mine()

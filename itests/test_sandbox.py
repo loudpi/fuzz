@@ -170,7 +170,7 @@ class Relays(unittest.TestCase):
     def test_the_relay_adapter_reads_what_the_nak_signer_sent(self) -> None:
         signer = box().signer()
         client = box().client()
-        outcomes = client.publish(drafts.publication(self.FILE), signer, timeout=10.0)
+        outcomes = client.publish(drafts.publication(self.FILE), signer, timeout=10.0).outcomes
         self.assertEqual([o.status for o in outcomes], ["accepted"])
         found = client.read(publishers=[signer.key], timeout=10.0)
         self.assertEqual([p.key for p in found.view.publications], [signer.key])
@@ -182,7 +182,9 @@ class Relays(unittest.TestCase):
             BunkerSigner(box().bunker(), loopback=True),
         ):
             with self.subTest(signer=type(signer).__name__):
-                outcomes = client.publish(drafts.publication(self.FILE), signer, timeout=15.0)
+                outcomes = client.publish(
+                    drafts.publication(self.FILE), signer, timeout=15.0
+                ).outcomes
                 self.assertEqual([o.status for o in outcomes], ["accepted"])
 
     def test_one_more_relay_is_its_own(self) -> None:
