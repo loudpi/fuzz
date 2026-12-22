@@ -36,6 +36,7 @@ import bdkpython
 from . import _fuzz as fuzz
 from . import wire
 from .adapters import USER_AGENT
+from .adapters._pinned import LIGHT_TAGS
 from .adapters.blossom import BlossomServers
 from .adapters.esplora import Esplora
 from .adapters.relays import NostrRelays
@@ -87,6 +88,11 @@ QUESTION_CHECKS = 4000
 # One page holds CAP records, and an honest address has one record a key, so
 # a few pages read past any honest answer. Past them the addresses are missed.
 OLDER_PAGES = 4
+# What one read holds of the events its queries give: the characters of their
+# content and tags, and the tags past LIGHT_TAGS in each. Past either, an event
+# is left out and the read relays are missed.
+READ_BYTES = 16 * 1024 * 1024
+READ_TAGS = 40_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,13 +356,15 @@ class _Read:
         # The address records past QUESTION_CHECKS, by identity.
         self.unchecked: dict[int, Mapping[str, object]] = {}
         self.curve = Curve()
+        self.bytes = 0
+        self.tags = 0
 
     def query(self, filters: Sequence[Filter], outbox: Sequence[Key] = ()) -> None:
         """Read filters from the read relays and the outbox's write relays."""
         if not filters or left(self.until) <= 0:
             return
         answer = self.ask(filters, self.client.read_relays, outbox)
-        self.raws += answer.events
+        self.hold(answer.events)
         self.missed_relays += answer.missed
         # A capped relay may hold more than it gave, whether or not the
         # Relays filling the slot counts it missed.
@@ -382,13 +390,26 @@ class _Read:
             until = oldest if until is None or oldest < until else until - 1
             answer = self.ask([replace(filter, until=until)], [relay])
             have = {raw["id"] for raw in self.raws}
-            self.raws += [raw for raw in answer.events if raw["id"] not in have]
+            self.hold(raw for raw in answer.events if raw["id"] not in have)
             page = list(answer.events)
             if not any(report.capped for report in answer.reports):
                 return relay not in answer.missed
             if not all(report.eose for report in answer.reports):
                 return False
         return False
+
+    def hold(self, events: Iterable[Mapping[str, object]]) -> None:
+        """Add the events read, within READ_BYTES and READ_TAGS."""
+        for raw in events:
+            tags = cast(list[list[str]], raw.get("tags") or [])
+            size = len(str(raw.get("content", ""))) + sum(len(v) for t in tags for v in t)
+            heavy = max(0, len(tags) - LIGHT_TAGS)
+            if self.bytes + size > READ_BYTES or (heavy and self.tags + heavy > READ_TAGS):
+                self.missed_relays += self.client.read_relays
+                continue
+            self.bytes += size
+            self.tags += heavy
+            self.raws.append(raw)
 
     def check(self, raw: Mapping[str, object]) -> SignedEvent | None:
         """held of an event read, checked once, or None for an address record
@@ -422,7 +443,7 @@ class _Read:
         if not filters or left(self.until) <= 0:
             return
         answer = self.ask(filters, self.client.read_relays)
-        self.raws += answer.events
+        self.hold(answer.events)
         # A full relay is missed only if the older pages do not reach its end.
         full = {report.relay for report in answer.reports if report.capped and report.eose}
         self.missed_relays += [relay for relay in answer.missed if relay not in full]
