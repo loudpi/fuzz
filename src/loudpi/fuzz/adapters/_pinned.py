@@ -38,8 +38,8 @@ SIZES = {1: 4, 4: 16}
 # holds a hundred times as much.
 RELAY_BYTES = 2 * 1024 * 1024
 # The bytes all the relays of one call may send: four relays at their budget.
-# Parsed events take a few times their size on the wire, so this holds one
-# call to tens of megabytes.
+# Parsed events take far more than their size on the wire: a read of relays
+# that each send their whole budget grew a process by up to 125 MB.
 QUERY_BYTES = 4 * RELAY_BYTES
 # A parsed tag takes about 400 bytes of memory, thirty times what it takes on
 # the wire, so tags are counted apart: those past LIGHT_TAGS in one event, by

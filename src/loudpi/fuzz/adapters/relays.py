@@ -27,10 +27,11 @@ read for each outbox key. Each filter is its own REQ, sent with its limit.
 A relay that sends CLOSED, with any reason, or no EOSE in time, or as many
 events as the limit, or more, is missed: it was not read whole.
 
-A relay is read within limits: the bytes it and the call's relays together
-may send (adapters._pinned), MAX_EVENT bytes and MAX_TAGS tags an event. One
-past a limit is cut and missed, its report says why, and none of its events
-are kept.
+A relay is read within limits (adapters._pinned). One past the bytes it, or
+the call's relays together, may send is cut and missed, its report says why,
+and a query keeps none of its events. An event past MAX_EVENT bytes or
+MAX_TAGS tags is left out alone. Past the tags a query may hold, events of
+many tags are left out and their relay is capped.
 """
 
 import ast
