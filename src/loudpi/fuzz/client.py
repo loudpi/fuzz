@@ -27,7 +27,7 @@ import base64
 import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import cast
 
@@ -75,7 +75,7 @@ from .model.values import (
 )
 from .model.view import View, view
 from .network import GENESIS, relay_url
-from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, Relays, Signer
+from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, RelayAnswer, Relays, Signer
 
 # The i tag value that names a Bitcoin address (Fuzz Publishing, One Bitcoin Address Per Key).
 ADDRESS_TAG = "bitcoin:address:"
@@ -84,6 +84,10 @@ ADDRESS_TAG = "bitcoin:address:"
 # past it is not checked, and its Bitcoin address is missed; one already
 # begun is checked in full.
 QUESTION_CHECKS = 4000
+# The older pages asked of a relay whose answer to a by-address query is full.
+# One page holds CAP records, and an honest address has one record a key, so
+# a few pages read past any honest answer. Past them the addresses are missed.
+OLDER_PAGES = 4
 # What one read holds of the events its queries give: the characters of their
 # content and tags, and the tags past LIGHT_TAGS in each. Past either, an event
 # is left out and the read relays are missed.
@@ -94,7 +98,8 @@ READ_TAGS = 40_000
 @dataclass(frozen=True, slots=True)
 class Missed:
     """What a read did not get in time: the chain server's genesis, tip or a
-    block's status; relays; the history of Bitcoin addresses; transactions a
+    block's status; relays; the history of Bitcoin addresses, or the records
+    naming them; transactions a
     patron proof names; set items not followed, and coordinates a store's
     cap dropped a version of; and keys a store's cap dropped events of."""
 
@@ -343,6 +348,8 @@ class _Read:
         self.missed_relays: list[str] = []
         self.capped_keys: list[Key] = []
         self.capped: list[Coordinate] = []
+        # The addresses whose by-address answer was not read to its end.
+        self.cut_short: dict[BitcoinAddress, None] = {}
         self.asked: frozenset[str] = frozenset()
         # Each raw event read, by identity, once checked.
         self.checked: dict[int, SignedEvent | None] = {}
@@ -356,16 +363,44 @@ class _Read:
         """Read filters from the read relays and the outbox's write relays."""
         if not filters or left(self.until) <= 0:
             return
-        answer = self.client.relays.query(
-            filters, self.client.read_relays, outbox=outbox, timeout=left(self.until)
-        )
+        answer = self.ask(filters, self.client.read_relays, outbox)
         self.hold(answer.events)
+        self.missed_relays += answer.missed
         # A capped relay may hold more than it gave, whether or not the
         # Relays filling the slot counts it missed.
-        self.missed_relays += answer.missed
         self.missed_relays += [report.relay for report in answer.reports if report.capped]
+
+    def ask(
+        self, filters: Sequence[Filter], relays: Sequence[str], outbox: Sequence[Key] = ()
+    ) -> RelayAnswer:
+        answer = self.client.relays.query(filters, relays, outbox=outbox, timeout=left(self.until))
         self.capped_keys += answer.keys
         self.capped += answer.coordinates
+        return answer
+
+    def older(self, filter: Filter, relay: str, page: list[Mapping[str, object]]) -> bool:
+        """Read filter further back from a relay whose answer, page, was full:
+        whether all of it was read within OLDER_PAGES and the time. A second
+        that fills a page is stepped over, and what it held is not all read."""
+        until: int | None = None
+        stepped = False
+        for _ in range(OLDER_PAGES):
+            if not page or left(self.until) <= 0:
+                return False
+            oldest = min(cast(int, raw["created_at"]) for raw in page)
+            if until is None or oldest < until:
+                until = oldest
+            else:
+                until, stepped = until - 1, True
+            answer = self.ask([replace(filter, until=until)], [relay])
+            have = {raw["id"] for raw in self.raws}
+            self.hold(raw for raw in answer.events if raw["id"] not in have)
+            page = list(answer.events)
+            if not any(report.capped for report in answer.reports):
+                return not stepped and relay not in answer.missed
+            if not all(report.eose for report in answer.reports):
+                return False
+        return False
 
     def hold(self, events: Iterable[Mapping[str, object]]) -> None:
         """Add the events read, within READ_BYTES and READ_TAGS."""
@@ -409,7 +444,24 @@ class _Read:
         Address Per Key), less those whose bitcoin tag names another."""
         chain, before = self.client.chain, len(self.raws)
         filters = records_naming(addresses, chain)
-        self.query(filters)
+        if not filters or left(self.until) <= 0:
+            return
+        answer = self.ask(filters, self.client.read_relays)
+        self.hold(answer.events)
+        # A full relay is missed only if the older pages do not reach its end.
+        full = {report.relay for report in answer.reports if report.capped and report.eose}
+        self.missed_relays += [relay for relay in answer.missed if relay not in full]
+        for report in answer.reports:
+            if report.relay not in full:
+                if report.capped:
+                    self.cut_short.update(dict.fromkeys(addresses))
+                    self.missed_relays.append(report.relay)
+                continue
+            ids = set(report.ids)
+            page = [raw for raw in answer.events if raw["id"] in ids]
+            if not self.older(filters[0], report.relay, page):
+                self.cut_short.update(dict.fromkeys(addresses))
+                self.missed_relays.append(report.relay)
         self.raws[before:] = [r for r in self.raws[before:] if names_asked(r, filters, chain)]
 
     def run(
@@ -522,7 +574,7 @@ class _Read:
         missed = Missed(
             chain_server=missed_chain,
             relays=tuple(dict.fromkeys(self.missed_relays)),
-            addresses=tuple(dict.fromkeys([*missed_addresses, *past])),
+            addresses=tuple(dict.fromkeys([*missed_addresses, *past, *self.cut_short])),
             txids=tuple(missed_txids),
             coordinates=tuple(dict.fromkeys([*unfollowed, *self.capped])),
             keys=tuple(dict.fromkeys(self.capped_keys)),

@@ -34,7 +34,9 @@ address that was asked for: a record an address query gives whose `bitcoin`
 tag names another is skipped. A signature that does not hold is remembered,
 up to 4096 of them, and costs nothing again. One read starts at most 4000
 signature checks, the records of the keys asked first; a record past that is
-not checked and its Bitcoin address is in `Reading.missed`. The `fast` extra,
+not checked and its Bitcoin address is in `Reading.missed`. A relay whose
+answer to a by-address query is full is asked for up to 4 older pages; past
+them, those addresses are in `Reading.missed`. The `fast` extra,
 `loudpi-fuzz[fast]`, checks with libsecp256k1 through
 `btclib-libsecp256k1`; without it the library's Python code gives the same
 answers, about 70 times slower for each check. The extra has wheels for
