@@ -92,7 +92,7 @@ def signs_bitcoin(
     if not held:
         with _lock:
             _refused[seen] = None
-            if len(_refused) > REFUSED:
+            while len(_refused) > REFUSED:
                 del _refused[next(iter(_refused))]
     return held
 

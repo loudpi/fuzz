@@ -221,9 +221,10 @@ class Namespace(unittest.TestCase):
 
 
 class Setup(unittest.TestCase):
-    def test_the_library_has_no_extras(self) -> None:
-        # One install: every dependency is plain.
-        self.assertNotIn("optional-dependencies", PYPROJECT["project"])
+    def test_the_one_extra_only_checks_signatures_faster(self) -> None:
+        # A plain install needs what it always did and gives the same answers.
+        extras = PYPROJECT["project"]["optional-dependencies"]
+        self.assertEqual(extras, {"fast": ["btclib-libsecp256k1==0.7.1.3"]})
 
     def test_it_stands_on_nostr_sdk_and_bdkpython_with_no_extra(self) -> None:
         # One install: both wheels are plain
