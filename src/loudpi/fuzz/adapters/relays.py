@@ -11,9 +11,9 @@ Every relay passes the host guard (adapters.outbound) before nostr-sdk is
 given it: a ws or wss URL with no credentials, whose name resolves to public
 addresses only, or to loopback ones when the adapter is made with
 loopback=True. nostr-sdk connects only to the relays added, so the guard
-holds for every connection. nostr-sdk looks the name up again itself, so a
-DNS answer can change between the check and the connect: a limit written
-down, not hidden. The guard is not nostr-sdk's AdmitPolicy, the first
+holds for every connection, and it connects to the addresses the guard
+checked, through adapters._pinned, never to a name it looks up again. The
+guard is not nostr-sdk's AdmitPolicy, the first
 choice: nostr-sdk 0.45.2 calls a Python AdmitPolicy from its own
 threads, where it finds no event loop unless uniffi_set_event_loop sets one
 for the whole process, which the library's one loop per call rules
@@ -60,6 +60,7 @@ from ..network import relay_url
 from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
 from . import _outbox, outbound
 from ._loop import run_call
+from ._pinned import Pins
 
 # A REQ's stream ends at the relay's EOSE: its stored events, no live
 # subscription. nostr-sdk's generated binding leaves this constructor
@@ -105,9 +106,11 @@ class NostrRelays:
         # Whether the guard admits relays on 127.0.0.1, ::1 and the like.
         self.loopback = loopback
 
-    def admitted(self, relays: Iterable[str], until: float) -> tuple[list[str], list[str]]:
-        """The relays past the host guard, each once in its normal form, and
-        those refused, as given."""
+    def admitted(
+        self, relays: Iterable[str], until: float, pins: Pins
+    ) -> tuple[list[str], list[str]]:
+        """The relays past the host guard, each once in its normal form, their
+        checked addresses in pins, and those refused, as given."""
         passed: list[str] = []
         refused: list[str] = []
         for url in relays:
@@ -115,7 +118,7 @@ class NostrRelays:
             try:
                 if normal is None:
                     raise RefusedError("not a ws or wss relay URL")
-                outbound.guard(normal, outbound.RELAY_SCHEMES, self.loopback, until)
+                pins.pin(outbound.guard(normal, outbound.RELAY_SCHEMES, self.loopback, until))
             except RefusedError, outbound.OutOfTimeError:
                 refused.append(url)
                 continue
@@ -139,11 +142,12 @@ class NostrRelays:
             return RelayAnswer((), ())
         until = inner(timeout)
         reads: dict[str, Read] = {}
-        given = self.tried(relays, reads, until)
-        extra = self.tried(named, reads, until)
+        pins = Pins()
+        given = self.tried(relays, reads, until, pins)
+        extra = self.tried(named, reads, until, pins)
         try:
             return run_call(
-                lambda: self._query(asked, given, extra, outbox, lists, reads, until),
+                lambda: self._query(asked, given, extra, outbox, lists, reads, until, pins),
                 max(0.0, timeout),
             )
         except OutOfTimeError:
@@ -159,30 +163,35 @@ class NostrRelays:
         lists: Filter,
         reads: dict[str, Read],
         until: float,
+        pins: Pins,
     ) -> RelayAnswer:
-        client = new_client()
         outboxes: list[tuple[Key, tuple[str, ...]]] = []
-        try:
-            for read in await fetch(client, given + extra, asked, until):
-                reads[read.relay] = read
-            if outbox:
-                listed = await fetch(client, given, [lists], until)
-                for read in listed:
-                    reads[read.relay] = joined(reads[read.relay], read)
-                write = _outbox.outboxes(e for read in listed for e in verified(read.events))
-                keys = dict.fromkeys(outbox)
-                outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
-                more = self.tried((url for _, urls in outboxes for url in urls), reads, until)
-                for read in await fetch(client, more, asked, until):
+        async with pins:
+            client = new_client(pins)
+            try:
+                for read in await fetch(client, given + extra, asked, until):
                     reads[read.relay] = read
-        finally:
-            await client.shutdown()
+                if outbox:
+                    listed = await fetch(client, given, [lists], until)
+                    for read in listed:
+                        reads[read.relay] = joined(reads[read.relay], read)
+                    write = _outbox.outboxes(e for read in listed for e in verified(read.events))
+                    keys = dict.fromkeys(outbox)
+                    outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
+                    urls = (url for _, listed_urls in outboxes for url in listed_urls)
+                    more = self.tried(urls, reads, until, pins)
+                    for read in await fetch(client, more, asked, until):
+                        reads[read.relay] = read
+            finally:
+                await client.shutdown()
         return answered(reads, tuple(outboxes))
 
-    def tried(self, relays: Iterable[str], reads: dict[str, Read], until: float) -> list[str]:
+    def tried(
+        self, relays: Iterable[str], reads: dict[str, Read], until: float, pins: Pins
+    ) -> list[str]:
         """The relays past the host guard and not yet tried, each once in its
         normal form; each the guard refuses joins reads as such."""
-        passed, refused = self.admitted(relays, until)
+        passed, refused = self.admitted(relays, until, pins)
         for url in refused:
             reads.setdefault(url, Read(url, (), False, error="refused by the host guard"))
         fresh = [url for url in passed if url not in reads]
@@ -198,30 +207,34 @@ class NostrRelays:
         except NostrSdkError:
             raise RefusedError("the event does not read as a NIP-01 event") from None
         until = inner(timeout)
-        passed, refused = self.admitted(relays, until)
+        pins = Pins()
+        passed, refused = self.admitted(relays, until, pins)
         guarded = tuple(Outcome(url, "failed", "refused by the host guard") for url in refused)
         try:
-            sent = run_call(lambda: self._send(signed, passed, until), max(0.0, timeout))
+            sent = run_call(lambda: self._send(signed, passed, until, pins), max(0.0, timeout))
         except OutOfTimeError:
             sent = tuple(Outcome(name, "timeout", "out of time") for name in passed)
         return guarded + sent
 
-    async def _send(self, signed: Event, passed: list[str], until: float) -> tuple[Outcome, ...]:
+    async def _send(
+        self, signed: Event, passed: list[str], until: float, pins: Pins
+    ) -> tuple[Outcome, ...]:
         if not passed:
             return ()
-        client = new_client()
-        try:
-            urls = [RelayUrl.parse(name) for name in passed]
-            for parsed in urls:
-                await client.add_relay(parsed)
-            await client.try_connect(left(halfway(until)))
-            reached = [parsed for parsed in urls if await connected(client, parsed)]
-            output = None
-            if reached:
-                target = SendEventTarget.to(reached)
-                output = await client.send_event(signed, target, ok_timeout=left(until))
-        finally:
-            await client.shutdown()
+        async with pins:
+            client = new_client(pins)
+            try:
+                urls = [RelayUrl.parse(name) for name in passed]
+                for parsed in urls:
+                    await client.add_relay(parsed)
+                await client.try_connect(left(halfway(until)))
+                reached = [parsed for parsed in urls if await connected(client, parsed)]
+                output = None
+                if reached:
+                    target = SendEventTarget.to(reached)
+                    output = await client.send_event(signed, target, ok_timeout=left(until))
+            finally:
+                await client.shutdown()
         if output is None:
             return tuple(Outcome(name, "failed", "not reached") for name in passed)
         # nostr-sdk names a relay by its own RelayUrl; each is read back here
@@ -256,12 +269,12 @@ def answered(
     return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
-def new_client() -> Client:
-    """A nostr-sdk client with its defaults: no gossip, so it connects only to
-    the relays added. nostr-sdk's generated binding leaves ClientBuilder's
-    constructor unannotated."""
+def new_client(pins: Pins) -> Client:
+    """A nostr-sdk client that connects through pins, else with its defaults:
+    no gossip, so it connects only to the relays added. nostr-sdk's generated
+    binding leaves ClientBuilder's constructor unannotated."""
     builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
-    return builder.build()
+    return builder.proxy(pins.proxy()).build()
 
 
 async def connected(client: Client, url: RelayUrl) -> bool:

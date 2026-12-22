@@ -17,8 +17,8 @@ that resolves to one global and one loopback address is refused either way.
 public(host) resolves and returns the one checked address. Callers connect
 to that address, never to the name again, so a DNS answer cannot switch
 addresses between the check and the connect. The relay adapter checks each
-relay this way before nostr-sdk connects to it, which looks the name up
-again (adapters/relays.py says so). fetch() is the HTTP client, through
+relay this way, and nostr-sdk connects through a proxy that knows only the
+addresses checked here (adapters/_pinned.py). fetch() is the HTTP client, through
 http.client to the checked address, with TLS checked against the name, no
 redirects followed, a byte limit and one deadline for the whole exchange.
 Each fetch sends the User-Agent its caller names, since the core names no
@@ -102,8 +102,10 @@ class Target:
     port: int
     # Path and query, as the request line carries them.
     path: str
-    # The checked address; empty until resolved.
+    # The checked address, and every address the name resolved to, each
+    # checked; both empty until resolved.
     address: str = ""
+    addresses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -281,9 +283,10 @@ def guard(
     """A URL that passed every check, with its checked address. Raises
     RefusedError or OutOfTimeError."""
     target = parse(url, schemes, loopback)
-    address = public(target.host, target.port, loopback, until)
+    found = resolve(target.host, target.port, until)
+    address = checked(target.host, found, loopback)
     check_scheme(target, address)
-    return replace(target, address=address)
+    return replace(target, address=address, addresses=tuple(found))
 
 
 def relay(url: str, loopback: bool = False) -> Target:

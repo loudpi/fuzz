@@ -101,6 +101,7 @@ from ..model.values import BitcoinNetwork, FuzzError, RefusedError
 from ..network import relay_url
 from ..ports import CAP, Filter, Store
 from . import USER_AGENT, _reqs, outbound
+from ._pinned import Pins
 from .relays import ENDS, EXIT_ON_EOSE, Answer, said
 
 logger = logging.getLogger(__name__)
@@ -268,6 +269,8 @@ class Loop:
         self.loopback = loopback
         self.extra = extra
         self.watches: dict[str, Watch] = {}
+        # The checked addresses of the relays followed; connects go there.
+        self.pins = Pins()
         self.subs: dict[str, tuple[Watch, Sub]] = {}
         self.answers: dict[str, Answer] = {}
         self.seen: dict[str, Status] = {}
@@ -340,8 +343,10 @@ class Loop:
         try:
             self.loop = asyncio.get_running_loop()
             self.done = asyncio.Event()
+            await self.pins.__aenter__()
             builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
-            self.client: Client = builder.notification_channel_size(NOTES).build()
+            builder = builder.notification_channel_size(NOTES).proxy(self.pins.proxy())
+            self.client: Client = builder.build()
             listener = self.listener = asyncio.create_task(self.listen(self.client.notifications()))
         except Exception as error:
             self.failure = error
@@ -359,6 +364,7 @@ class Loop:
             with suppress(NostrSdkError):
                 await self.client.unsubscribe_all()
             await self.client.shutdown()
+            await self.pins.__aexit__()
 
     def followed(self, url: str, items: tuple[Filter, ...], asked: int) -> None:
         watch = self.watches.get(url)
@@ -618,12 +624,12 @@ class Loop:
         try:
             until = time.monotonic() + WAIT
             args = (watch.url, outbound.RELAY_SCHEMES, self.loopback, until)
-            await asyncio.to_thread(outbound.guard, *args)
+            self.pins.pin(await asyncio.to_thread(outbound.guard, *args))
         except RefusedError, outbound.OutOfTimeError:
             self.note(watch, "refused by the host guard")
             return False
         if await self.client.relay(watch.sdk) is None:
-            await self.client.add_relay(watch.sdk, opts=NO_RECONNECT)
+            await self.client.add_relay(watch.sdk, opts=NO_RECONNECT.proxy(self.pins.proxy()))
         with suppress(NostrSdkError):
             await self.client.connect_relay(watch.sdk)
         end = time.monotonic() + WAIT
