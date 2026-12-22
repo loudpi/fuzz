@@ -137,6 +137,12 @@ class Public(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(events, name))
 
+    def test_kept_shows_its_clients_and_keeps_its_insides_private(self) -> None:
+        client = fuzz.Client(chain="regtest", chain_server=fuzz.Esplora("http://127.0.0.1:1"))
+        kept = fuzz.Kept(client)
+        public = sorted(name for name in vars(kept) if not name.startswith("_"))
+        self.assertEqual(public, ["chain", "client", "relays"])
+
     def test_timestamps_names_the_private_module_s_own_objects(self) -> None:
         from loudpi.fuzz import timestamps
 
