@@ -127,7 +127,7 @@ def naddr(address: Naddr) -> str:
     kind, signer, d = parts_of(coordinate(address.coordinate))
     author = public_key(signer)
     relays = relay_urls(address.relays)
-    size = 2 + len(d.encode()) + KEY_TLV + KIND_TLV + size_of(relays)
+    size = 2 + len(d.encode("utf-8", "replace")) + KEY_TLV + KIND_TLV + size_of(relays)
     return written(
         "naddr",
         size,
@@ -137,12 +137,18 @@ def naddr(address: Naddr) -> str:
 
 def from_npub(text: str) -> Key:
     """The key an npub holds, or RefusedError."""
-    return Key(read(text, "npub", Nip19Enum.PUBKEY).npub.to_hex())
+    key = Key(read(text, "npub", Nip19Enum.PUBKEY).npub.to_hex())
+    if npub(key) != text.lower():  # nostr-sdk reads a bech32m checksum too
+        raise RefusedError(f"not {form_of('npub')}")
+    return key
 
 
 def from_note(text: str) -> EventId:
     """The event id a note holds, or RefusedError."""
-    return EventId(read(text, "note", Nip19Enum.NOTE).event_id.to_hex())
+    id = EventId(read(text, "note", Nip19Enum.NOTE).event_id.to_hex())
+    if note(id) != text.lower():  # nostr-sdk reads a bech32m checksum too
+        raise RefusedError(f"not {form_of('note')}")
+    return id
 
 
 def from_nprofile(text: str) -> Nprofile:
@@ -185,7 +191,7 @@ def read[T](text: str, prefix: str, variant: type[T]) -> T:
     if len(text) <= LONGEST and text.startswith(prefix + "1"):
         try:
             found = Nip19.from_bech32(text).as_enum()
-        except NostrSdkError:
+        except NostrSdkError, UnicodeEncodeError:
             found = None
         if isinstance(found, variant):
             return found
@@ -202,7 +208,7 @@ def written(prefix: str, size: int, write: Callable[[], str]) -> str:
         raise RefusedError(f"{prefix}: longer than {LONGEST} characters, the most nostr-sdk reads")
     try:
         return write()
-    except NostrSdkError:
+    except NostrSdkError, UnicodeEncodeError:
         raise RefusedError(f"{prefix}: not a value {form_of(prefix)} holds") from None
 
 
@@ -216,7 +222,7 @@ def public_key(key: Key) -> PublicKey:
 def relay_urls(relays: tuple[str, ...]) -> list[RelayUrl]:
     try:
         return [RelayUrl.parse(relay) for relay in relays]
-    except NostrSdkError:
+    except NostrSdkError, UnicodeEncodeError:
         raise RefusedError("relay: not a relay URL") from None
 
 

@@ -31,7 +31,6 @@ wallet to sign for, bc1q and bc1p, is checked.
 """
 
 import base64
-import binascii
 import hashlib
 from enum import Enum
 
@@ -76,9 +75,8 @@ def signs_bitcoin(bitcoin_address: BitcoinAddress, message: bytes, signature: st
     form, body = _form(bitcoin_address, signature)
     if form is None:
         return False
-    try:
-        data = base64.b64decode(body, validate=True)
-    except binascii.Error:
+    data = _decoded(body)
+    if data is None:
         return False
     if form is Form.LEGACY:
         return _legacy(bitcoin_address, message, data)
@@ -111,6 +109,17 @@ def _form(bitcoin_address: BitcoinAddress, signature: str) -> tuple[Form | None,
     if prefix == Form.SIMPLE.value:
         return (None if _is_p2pkh(bitcoin_address) else Form.SIMPLE), signature[3:]
     return (Form.LEGACY if _is_p2pkh(bitcoin_address) else Form.SIMPLE), signature
+
+
+def _decoded(body: str) -> bytes | None:
+    """The bytes body holds in base64, or None: also for a character past
+    ASCII, and for a last character whose spare bits are not zero, which
+    Bitcoin Core refuses, so one signature has one text."""
+    try:
+        data = base64.b64decode(body, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode() == body else None
 
 
 # The two virtual transactions.

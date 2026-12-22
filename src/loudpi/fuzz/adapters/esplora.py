@@ -167,16 +167,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     with a fresh timeout, while the client reads only the configured host.
     """
 
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: Message,
-        newurl: str,
+    def http_error_302(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: Message
     ) -> None:
+        # Not redirect_request, which urllib asks only once it has parsed the
+        # Location, raising ValueError for one that is no URL.
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def deadline_of(timeout: object) -> float:

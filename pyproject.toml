@@ -33,6 +33,7 @@ Source = "https://github.com/loudpi/fuzz"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.177.1",
     "mypy>=2.4.1",
     "ruff>=0.17.0",
 ]
