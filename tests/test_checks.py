@@ -2,15 +2,19 @@
 once for one that does not hold, and within a read's budget."""
 
 import unittest
+from typing import cast
 from unittest import mock
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import client, drafts, keep
+from loudpi.fuzz.adapters import kept
+from loudpi.fuzz.adapters._pinned import LIGHT_TAGS, QUERY_TAGS, Pins
+from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model import bip322, curve, events
 from loudpi.fuzz.model.values import address_text
 from loudpi.fuzz.ports import Filter
 
-from .test_kept_mode import Party, Raw, Rig
+from .test_kept_mode import READ, Party, Raw, Rig
 
 
 def counted() -> mock._patch[mock.MagicMock]:
@@ -67,6 +71,40 @@ class ByAddress(unittest.TestCase):
             found = rig.client.read(publishers=[p.key], timeout=5.0)
         self.assertEqual(len(found.view.address_records), 1)
         self.assertEqual(checks.call_count, 1)
+
+
+class Held(unittest.TestCase):
+    def test_one_query_holds_so_many_tags_from_all_its_relays(self) -> None:
+        pins = Pins()
+        event = LIGHT_TAGS + 1000
+        kept = [pins.holds(f"wss://{n}", event) for n in range(100) for _ in range(20)]
+        self.assertEqual(sum(kept), QUERY_TAGS // 1000)
+        self.assertTrue(pins.holds("wss://0", LIGHT_TAGS), "a light event is always kept")
+
+    def test_one_read_holds_so_many_tags(self) -> None:
+        p = Party()
+        records = [p.record(), p.publication(1)]
+        rig = Rig(records)
+        with mock.patch.object(client, "READ_TAGS", 0), mock.patch.object(client, "LIGHT_TAGS", 1):
+            found = rig.client.read(publishers=[p.key], timeout=5.0)
+        self.assertEqual(found.view.address_records, ())
+        self.assertEqual(found.missed.relays, (READ,))
+
+
+class KeptRefuses(unittest.TestCase):
+    def test_a_record_skipped_for_its_address_is_refused(self) -> None:
+        """So negentropy does not ask a relay for it again."""
+        q = Party()
+        record = q.record()
+        store = MemoryStore()
+        kept_loop = kept.Loop(store, "regtest")
+        by_address = Filter(kinds=(fuzz.ADDRESS_KIND,), tags=(("i", ("bitcoin:address:x",)),))
+        tags = [*cast(list[list[str]], record["tags"])]
+        tags[2] = ["i", "bitcoin:address:x"]
+        asked = q.sign(drafts.Draft(fuzz.ADDRESS_KIND, tuple(map(tuple, tags)), ""))
+        kept_loop.take([asked], [by_address])
+        self.assertIn(asked["id"], [id for id, _ in store.items([by_address])])
+        self.assertEqual(len(store.events([by_address])), 0)
 
 
 class Budget(unittest.TestCase):

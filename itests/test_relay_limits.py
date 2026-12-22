@@ -46,7 +46,11 @@ class Hostile:
     """One relay: the events it answers a REQ with, again and again when
     endless, and the extensions each client offered it."""
 
-    def __init__(self, events: Sequence[str], endless: bool = False) -> None:
+    def __init__(
+        self, events: Sequence[str], endless: bool = False, quiet_live: bool = False
+    ) -> None:
+        # With quiet_live, a live REQ (limit 1) gets its EOSE and no event.
+        self.quiet_live = quiet_live
         self.events = events
         self.endless = endless
         self.offered: list[str | None] = []
@@ -60,6 +64,9 @@ class Hostile:
                 if asked[0] != "REQ":
                     continue
                 name = json.dumps(asked[1])
+                if self.quiet_live and all(f.get("limit") == 1 for f in asked[2:]):
+                    await socket.send(f'["EOSE",{name}]')
+                    continue
                 for n in count():
                     if not self.endless and n == len(self.events):
                         break
@@ -202,6 +209,25 @@ class Limits(unittest.TestCase):
                 # Refused, so negentropy does not ask for it again.
                 known = [id for id, _ in store.items([wanted])]
                 self.assertIn(json.loads(events[0])["id"], known)
+            finally:
+                loop.stop()
+
+    def test_the_kept_mode_keeps_what_a_cut_read_gave(self) -> None:
+        store = MemoryStore()
+        loop = kept.Loop(store, "regtest", loopback=True)
+        wanted = Filter(kinds=(fuzz.PUBLICATION_KIND,), authors=WANTED.authors)
+        large = [event(60_000, n=n) for n in range(kept.RELAY_PER_WINDOW // 60_000 + 5)]
+        with relays(Hostile([publication(0), *large], quiet_live=True)) as (url,):
+            loop.start()
+            try:
+                loop.follow(url, [wanted, WANTED])
+                until = time.monotonic() + 45
+                errors: list[str | None] = []
+                while time.monotonic() < until and "bytes" not in str(errors):
+                    errors = [s.error for s in loop.status()]
+                    time.sleep(0.05)
+                self.assertIn("bytes", str(errors))
+                self.assertEqual(len(store.events([wanted])), 1)
             finally:
                 loop.stop()
 
