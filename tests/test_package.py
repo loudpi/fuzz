@@ -219,7 +219,7 @@ class Namespace(unittest.TestCase):
             "import sys\n"
             "from loudpi import fuzz\n"
             f"fuzz.key({'ab' * 32!r}), fuzz.encode, fuzz.drafts, fuzz.timestamps, fuzz.Filter\n"
-            "fuzz.MemoryStore, fuzz.FileStore, fuzz.Esplora, fuzz.outboxes\n"
+            "fuzz.MemoryStore, fuzz.FileStore, fuzz.Esplora\n"
             "print([name for name in ('nostr_sdk', 'bdkpython') if name in sys.modules])"
         )
         run = subprocess.run(

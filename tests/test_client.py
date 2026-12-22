@@ -353,7 +353,7 @@ class ReadsEachEventOnce(unittest.TestCase):
             relays=relays,
         )
         with mock.patch.object(nip01, "problem", wraps=nip01.problem) as checked:
-            found = client.read(publishers=[P], kept=[given], timeout=5.0)
+            found = client.read(publishers=[P], kept=[dict(given)], timeout=5.0)
         self.assertEqual([p.id for p in found.view.publications], [PUBLICATION])
         self.assertEqual(checked.call_count, 2 * relays.queries + 1)
 
