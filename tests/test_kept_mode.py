@@ -950,6 +950,17 @@ class Runs(unittest.TestCase):
 
 
 class Lags(unittest.TestCase):
+    def test_followed_on_names_the_items_followed_on_a_relay_marked_or_not(self) -> None:
+        p, c = Party(), Party()
+        rig = Rig([], publishers=[p.key])
+        rig.settle()
+        before = rig.kept.followed_on(READ)
+        self.assertTrue(before)
+        self.assertEqual(rig.kept.followed_on("wss://not.followed.example"), frozenset())
+        rig.kept.follow(filters=[Filter(kinds=(MUTES,), authors=(c.key,))])
+        rig.kept._update()
+        self.assertEqual(len(rig.kept.followed_on(READ) - before), 1)
+
     def test_lag_names_each_relay_followed_the_chain_and_the_keys_a_cap_dropped(self) -> None:
         p, q = Party(), Party()
         lists = p.sign(Draft(RELAY_LIST, (("r", OUT),), ""))
