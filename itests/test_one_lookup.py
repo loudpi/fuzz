@@ -72,7 +72,7 @@ class OneLookup(unittest.TestCase):
     def test_the_proxy_connects_to_no_name_the_guard_did_not_pass(self) -> None:
         async def asked(host: bytes, port: int) -> bytes:
             pins = Pins()
-            pins.pin(outbound.guard("ws://127.0.0.1:1", outbound.RELAY_SCHEMES, True))
+            pins.pin(outbound.guard("ws://127.0.0.1:1234", outbound.RELAY_SCHEMES, True))
             async with pins:
                 assert pins.server is not None
                 at = pins.server.sockets[0].getsockname()[1]
@@ -84,5 +84,5 @@ class OneLookup(unittest.TestCase):
                 writer.close()
                 return answer
 
-        self.assertEqual(asyncio.run(asked(b"localhost", 1)), NOT_ALLOWED)
-        self.assertEqual(asyncio.run(asked(b"127.0.0.1", 2)), NOT_ALLOWED)
+        self.assertEqual(asyncio.run(asked(b"localhost", 1234)), NOT_ALLOWED)
+        self.assertEqual(asyncio.run(asked(b"127.0.0.1", 1235)), NOT_ALLOWED)
