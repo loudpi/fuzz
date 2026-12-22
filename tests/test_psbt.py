@@ -213,6 +213,50 @@ class Spenders(unittest.TestCase):
             psbt.Spender(BitcoinAddress(SCRIPT))
 
 
+# 4 bytes of fingerprint, then m/84'/1'/0'/0/5 as BIP-174 writes each number.
+ORIGIN = bytes.fromhex("73c5da0a5400008001000080000000800000000005000000")
+
+
+class KeyOrigins(unittest.TestCase):
+    def built(self, kind: str) -> tuple[psbt.Spender, bytes]:
+        origin = psbt.key_origin("73c5da0a", "m/84'/1h/0'/0/5")
+        paying = replace(spender(kind), origin=origin)
+        coins = psbt.coins(utxos(kind), paying)
+        return paying, build(paying, coins, LINES, previous(kind), 2, 100).psbt
+
+    def test_a_segwit_v0_input_names_the_path_of_its_key(self) -> None:
+        for kind in ("p2wpkh", "p2sh-p2wpkh"):
+            with self.subTest(kind):
+                paying, written = self.built(kind)
+                # A key of 34 bytes, type 0x06 and the key; a value of 24.
+                self.assertIn(b"\x22\x06" + paying.public_key + b"\x18" + ORIGIN, written)
+
+    def test_a_taproot_input_names_the_path_of_its_internal_key(self) -> None:
+        paying, written = self.built("p2tr")
+        # Type 0x16 and the x-only key; no leaf hashes, then the origin.
+        self.assertIn(b"\x21\x16" + paying.internal + b"\x19\x00" + ORIGIN, written)
+
+    def test_a_path_without_its_public_key_is_refused(self) -> None:
+        origin = psbt.key_origin("73c5da0a", "m/84'/1'/0'/0/5")
+        for kind in ("p2wpkh", "p2tr"):
+            with self.subTest(kind), self.assertRaisesRegex(RefusedError, "public key"):
+                psbt.Spender(address_of(kind), origin=origin)
+
+    def test_text_that_is_no_key_origin_is_refused(self) -> None:
+        for fingerprint, path in (
+            ("73c5da", "m/84'"),
+            ("73c5da0g", "m/84'"),
+            ("73c5da0a", "84'/1'"),
+            ("73c5da0a", "m/84x"),
+            ("73c5da0a", "m/1''"),
+            ("73c5da0a", "m//1"),
+            ("73c5da0a", "m/2147483648"),
+            ("73c5da0a", "m" + "/0" * 256),
+        ):
+            with self.subTest(path=path[:20]), self.assertRaises(RefusedError):
+                psbt.key_origin(fingerprint, path)
+
+
 class Coins(unittest.TestCase):
     def test_confirmed_coins_largest_first(self) -> None:
         coins = psbt.coins(utxos("p2wpkh"), spender("p2wpkh"))

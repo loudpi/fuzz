@@ -4,8 +4,9 @@ loudpi-fuzz builds the unsigned transaction and hands it over as a version 0
 PSBT. The patron's wallet signs it and broadcasts it; loudpi-fuzz never sees
 a signature, a private key or an xpub here.
 
-A Spender is a paying address, as its script, and the public key its wallet
-gave; it checks itself when made. A Coin is one confirmed UTXO of a Spender.
+A Spender is a paying address, as its script, the public key its wallet gave
+and, when known, that key's KeyOrigin; it checks itself when made. A Coin is one
+confirmed UTXO of a Spender.
 plan() is Fuzz's own selector: it takes the patron's key, the
 payment lines as (BitcoinAddress, sats), the coins of one or more paying
 addresses and the change spender, selects coins largest first across every
@@ -30,6 +31,10 @@ Inputs may be P2WPKH, P2TR key path or P2SH-P2WPKH. Each segwit v0 input
 carries its whole previous transaction (non-witness UTXO) and its witness
 UTXO. A P2SH-P2WPKH input needs the wallet's public key for its redeem
 script; a P2TR input carries the internal key when the wallet gives it.
+An input whose Spender has a KeyOrigin names it, with its public key, in
+PSBT_IN_BIP32_DERIVATION or PSBT_IN_TAP_BIP32_DERIVATION: a signer that finds
+its key by path reads it there. key_origin() reads the text a wallet gives.
+The path is not checked against the key; outputs name none.
 The Spender checks each key against the address: hash160 for v0, the
 BIP-341 tweak for taproot. Every input type here is segwit, so the txid is
 fixed before the wallet signs: Plan.txid gives it, so a client can name the
@@ -39,6 +44,7 @@ Everything here is pure: no I/O, no web layer, no wallet method. It raises
 the model's one error, RefusedError.
 """
 
+import re
 import secrets
 import struct
 from collections.abc import Iterable, Mapping, Sequence
@@ -52,6 +58,10 @@ from .model.values import BitcoinAddress, Key, RefusedError, Sats, Txid, script_
 from .wire import Output, RawInput, RawTransaction, Reader, hash160, read, varint
 
 MAGIC = b"psbt\xff"
+# Added to a child number derived hardened (BIP-32).
+HARDENED = 0x80000000
+# BIP-32 counts a key's depth in one byte.
+MAX_DEPTH = 255
 VERSION = 2
 # Opt in to replacement, so a spender can bump a stuck payment.
 SEQUENCE = 0xFFFFFFFD
@@ -60,6 +70,8 @@ GLOBAL_UNSIGNED_TX = 0x00
 IN_NON_WITNESS_UTXO = 0x00
 IN_WITNESS_UTXO = 0x01
 IN_REDEEM_SCRIPT = 0x04
+IN_BIP32_DERIVATION = 0x06
+IN_TAP_BIP32_DERIVATION = 0x16
 IN_TAP_INTERNAL_KEY = 0x17
 
 # The input types a Spender pays from.
@@ -150,6 +162,45 @@ def taproot_output_key(internal: bytes) -> bytes | None:
 
 
 @dataclass(frozen=True)
+class KeyOrigin:
+    """Where a wallet derives a public key (BIP-174): the fingerprint of its
+    master key, 4 bytes, and the child numbers from the master key, HARDENED
+    added to a hardened one. RefusedError otherwise."""
+
+    fingerprint: bytes
+    path: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.fingerprint) != 4:
+            raise RefusedError("a master key fingerprint is 4 bytes")
+        if len(self.path) > MAX_DEPTH or not all(0 <= n < 2 * HARDENED for n in self.path):
+            raise RefusedError("a key path is at most 255 child numbers of 32 bits")
+
+    @property
+    def value(self) -> bytes:
+        """The bytes a PSBT holds: the fingerprint, then each number."""
+        return self.fingerprint + b"".join(n.to_bytes(4, "little") for n in self.path)
+
+
+def key_origin(fingerprint: str, path: str) -> KeyOrigin:
+    """The KeyOrigin a wallet writes as text: 8 hex digits, and a path such as
+    m/84'/0'/0'/0/0, where ' or h marks a hardened number. RefusedError for any
+    other text."""
+    if not re.fullmatch(r"[0-9a-fA-F]{8}", fingerprint):
+        raise RefusedError("a master key fingerprint is 8 hex digits")
+    root, *parts = path.split("/")
+    if root != "m" or len(parts) > MAX_DEPTH:
+        raise RefusedError("a key path starts with m and has at most 255 numbers")
+    numbers = []
+    for part in parts:
+        found = re.fullmatch(r"([0-9]{1,10})(['h]?)", part)
+        if found is None or int(found[1]) >= HARDENED:
+            raise RefusedError("a key path is numbers under 2147483648, each with ' or h or none")
+        numbers.append(int(found[1]) + (HARDENED if found[2] else 0))
+    return KeyOrigin(bytes.fromhex(fingerprint), tuple(numbers))
+
+
+@dataclass(frozen=True)
 class Spender:
     """A paying address, as its script, and the public key its wallet gave:
     33 bytes compressed, or 32 x-only for taproot, else empty. It checks
@@ -160,9 +211,12 @@ class Spender:
 
     address: BitcoinAddress
     public_key: bytes = b""
+    origin: KeyOrigin | None = None
 
     def __post_init__(self) -> None:
         kind, script, key = self.input_type, self.address, self.public_key
+        if self.origin is not None and not key:
+            raise RefusedError("a key path needs the public key derived at it")
         if kind == P2WPKH and key:
             if compressed_point(key) is None or hash160(key) != script[2:]:
                 raise RefusedError("the public key is not the key of this P2WPKH address")
@@ -391,6 +445,15 @@ def key_value(key: bytes, value: bytes) -> bytes:
     return varint(len(key)) + key + varint(len(value)) + value
 
 
+def derivation(spender: Spender, origin: KeyOrigin) -> bytes:
+    """The input field naming origin with the spender's key. A taproot key
+    path spend has no script leaf, so its field counts none."""
+    if spender.input_type == P2TR:
+        key = bytes([IN_TAP_BIP32_DERIVATION]) + spender.internal
+        return key_value(key, varint(0) + origin.value)
+    return key_value(bytes([IN_BIP32_DERIVATION]) + spender.public_key, origin.value)
+
+
 def encode(
     tx: RawTransaction, chosen: Sequence[Coin], previous: Mapping[Txid, RawTransaction]
 ) -> bytes:
@@ -405,6 +468,8 @@ def encode(
         found += key_value(bytes([IN_WITNESS_UTXO]), utxo)
         if spender.redeem:
             found += key_value(bytes([IN_REDEEM_SCRIPT]), spender.redeem)
+        if spender.origin is not None:
+            found += derivation(spender, spender.origin)
         if spender.internal:
             found += key_value(bytes([IN_TAP_INTERNAL_KEY]), spender.internal)
         found += b"\x00"
