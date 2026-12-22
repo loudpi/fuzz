@@ -54,11 +54,12 @@ from nostr_sdk import (
 )
 from nostr_sdk import Filter as SdkFilter
 
+from .. import relay_lists
 from ..events.nip01 import JsonObject, problem
 from ..model.values import Key, OutOfTimeError, RefusedError
 from ..network import relay_url
 from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
-from . import _outbox, outbound
+from . import outbound
 from ._loop import run_call
 from ._pinned import Pins
 
@@ -137,7 +138,7 @@ class NostrRelays:
         named: Sequence[str] = (),
     ) -> RelayAnswer:
         asked = [f.capped(cap) for f in filters]
-        lists = Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(outbox)).capped(cap)
+        lists = Filter(kinds=(relay_lists.RELAY_LIST,), authors=tuple(outbox)).capped(cap)
         if not asked:
             return RelayAnswer((), ())
         until = inner(timeout)
@@ -175,7 +176,9 @@ class NostrRelays:
                     listed = await fetch(client, given, [lists], until)
                     for read in listed:
                         reads[read.relay] = joined(reads[read.relay], read)
-                    write = _outbox.outboxes(e for read in listed for e in verified(read.events))
+                    write = relay_lists.outboxes(
+                        e for read in listed for e in verified(read.events)
+                    )
                     keys = dict.fromkeys(outbox)
                     outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
                     urls = (url for _, listed_urls in outboxes for url in listed_urls)

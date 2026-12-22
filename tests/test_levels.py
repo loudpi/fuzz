@@ -52,6 +52,7 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "model.view",
         "ports",
         "psbt",
+        "relay_lists",
     ),
     # Patronage: the patron proof.
     3: ("events.patron_proof",),
@@ -73,7 +74,6 @@ LEVELS: Final[dict[int, tuple[str, ...]]] = {
         "adapters._held",
         "adapters.blossom",
         "adapters._loop",
-        "adapters._outbox",
         "adapters.esplora",
         "adapters.kept",
         "adapters.outbound",
