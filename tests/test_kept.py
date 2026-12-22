@@ -12,7 +12,7 @@ import json
 import sqlite3
 import time
 import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from typing import cast
 from unittest import mock
@@ -555,12 +555,15 @@ class Pages:
     def __init__(self, events: list[JsonObject], limit: int, fail: int | None = None) -> None:
         self.events, self.limit, self.fail, self.asked = events, limit, fail, 0
 
-    async def ask(self, watch: kept.Watch, filter: Filter) -> list[JsonObject] | None:
+    async def ask(
+        self, watch: kept.Watch, filter: Filter, sink: Callable[[list[JsonObject]], None]
+    ) -> list[JsonObject] | None:
         self.asked += 1
         if self.fail is not None and self.asked > self.fail:
             return None
         found = keep.ranked([e for e in self.events if keep.matches(filter, e)])
-        return found[: min(self.limit, filter.limit or self.limit)]
+        sink(found[: min(self.limit, filter.limit or self.limit)])
+        return []
 
 
 def publication(d: str, at: int) -> JsonObject:
@@ -574,13 +577,13 @@ class ByReq(unittest.TestCase):
         store = MemoryStore()
         item = Filter(kinds=(PUB,), authors=(K,))
 
-        async def main() -> bool:
+        async def main() -> set[str]:
             rig = Rig(store)
             pages = Pages(events, limit=3, fail=1)
             with mock.patch.object(rig.loop, "ask", pages.ask):
                 return await rig.loop.by_req(rig.watch, [item])
 
-        self.assertFalse(asyncio.run(main()))
+        self.assertEqual(asyncio.run(main()), set())
         self.assertEqual(len(store.events([item])), 3)
 
     def test_unsure_seconds_stay_until_negentropy_reads_them(self) -> None:
