@@ -16,11 +16,11 @@ This module maps the tag letters r, relay and p to names, and nothing else does.
 
 from collections.abc import Iterable
 
-from ..events import register
-from ..events.nip01 import JsonObject
-from ..events.tags import newest, values
-from ..model.values import RefusedError
-from ..network import relay_url
+from .events import register
+from .events.nip01 import JsonObject
+from .events.tags import newest, values
+from .model.values import RefusedError
+from .network import relay_url
 
 RELAY_LIST = 10002  # NIP-65
 INBOX = 10050  # NIP-17

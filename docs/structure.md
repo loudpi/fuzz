@@ -6,7 +6,7 @@
   the public names. Among them are the Fuzz kinds and the Fuzz output,
   from `_fuzz.py`: `ADDRESS_KIND`, `PUBLICATION_KIND`, `PATRON_PROOF_KIND`,
   `KINDS`, `VECTORS` (the decoder vectors), `patron`, `encode` and
-  `payload`; and the reads of relay lists, from `adapters/_outbox.py`:
+  `payload`. `relay_lists.py`, `fuzz.relay_lists`, reads relay lists:
   `RELAY_LIST`, `INBOX`, `outboxes`, `inboxes`, `write_relays`,
   `read_relays` and `inbox_relays`. `timestamps.py` reads NIP-03 proofs:
   `read`, `check`, `Proof`, `Attestation`, `Stamp` and `ProofError`. `client.py` holds `fuzz.Client`, and `ports.py` the

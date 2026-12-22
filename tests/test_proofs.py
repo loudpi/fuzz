@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from loudpi.fuzz import events
-from loudpi.fuzz.adapters import _outbox as relays
+from loudpi.fuzz import relay_lists as relays
 from loudpi.fuzz.events import deletion, patron_proof, proofs
 
 ROOT = Path(__file__).resolve().parent.parent

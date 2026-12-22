@@ -19,7 +19,6 @@ import loudpi
 from loudpi import fuzz
 from loudpi.fuzz import _fuzz as decoder
 from loudpi.fuzz import _timestamps, test_vectors
-from loudpi.fuzz.adapters import _outbox
 
 from .test_test_vectors import VECTORS
 
@@ -111,15 +110,6 @@ STAY_PRIVATE = (
     "Verdict",
     "verdict",
 )
-FROM_OUTBOX = (
-    "RELAY_LIST",
-    "INBOX",
-    "outboxes",
-    "inboxes",
-    "write_relays",
-    "read_relays",
-    "inbox_relays",
-)
 # The names of the public module fuzz.timestamps, from _timestamps.
 FROM_TIMESTAMPS = ("Attestation", "Proof", "ProofError", "Stamp", "check", "read")
 
@@ -133,11 +123,12 @@ class Public(unittest.TestCase):
                 self.assertIs(getattr(fuzz, name), getattr(decoder, name))
                 self.assertIn(name, fuzz.__all__)
 
-    def test_fuzz_names_the_outbox_s_own_objects(self) -> None:
-        for name in FROM_OUTBOX:
+    def test_the_relay_list_names_live_in_fuzz_relay_lists_alone(self) -> None:
+        names = ("RELAY_LIST", "INBOX", "outboxes", "inboxes")
+        for name in (*names, "write_relays", "read_relays", "inbox_relays"):
             with self.subTest(name=name):
-                self.assertIs(getattr(fuzz, name), getattr(_outbox, name))
-                self.assertIn(name, fuzz.__all__)
+                self.assertTrue(hasattr(fuzz.relay_lists, name))
+                self.assertFalse(hasattr(fuzz, name))
 
     def test_timestamps_names_the_private_module_s_own_objects(self) -> None:
         from loudpi.fuzz import timestamps
@@ -163,7 +154,7 @@ class Public(unittest.TestCase):
         self.assertNotIn("VERSION", fuzz.__all__)
 
     def test_the_docs_list_each_public_name(self) -> None:
-        for name in (*FROM_FUZZ, *FROM_OUTBOX, *FROM_TIMESTAMPS, "timestamps.py"):
+        for name in (*FROM_FUZZ, *FROM_TIMESTAMPS, "timestamps.py"):
             with self.subTest(name=name):
                 self.assertIn(f"`{name}`", DOCS)
 

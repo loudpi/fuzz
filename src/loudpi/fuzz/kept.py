@@ -78,8 +78,8 @@ from types import TracebackType
 from typing import Self, cast
 
 from . import _fuzz as fuzz
-from . import keep
-from .adapters import _outbox, _reqs
+from . import keep, relay_lists
+from .adapters import _reqs
 from .adapters.kept import Loop, Status, no_running_loop
 from .adapters.relays import MAX_OUTBOX
 from .client import Client, item_filters, left, owners, records_naming, step_two
@@ -680,7 +680,7 @@ class Kept:
         keys = owners(publishers, patrons, sets)
         extra = [Filter(kinds=(kind,), authors=tuple(keys)) for kind in kinds] if keys else []
         extra += filters
-        lists = [Filter(kinds=(_outbox.RELAY_LIST,), authors=tuple(keys))] if keys else []
+        lists = [Filter(kinds=(relay_lists.RELAY_LIST,), authors=tuple(keys))] if keys else []
         seen = self._signed(two, checked)
         named = {
             r.bitcoin_address for r in seen if isinstance(r, AddressRecord) and r.key in publishers
@@ -711,7 +711,7 @@ class Kept:
             five.append(Filter(kinds=published, authors=tuple(sorted(derived))))
         read = [*two, *lists, *three, *item_filters(items), *five, *extra]
         on: dict[str, list[Filter]] = {url: read for url in self.read_relays if read}
-        write = _outbox.outboxes(cast(Iterable[dict[str, object]], self.store.events(lists)))
+        write = relay_lists.outboxes(cast(Iterable[dict[str, object]], self.store.events(lists)))
         outboxes = {k: write[k][:MAX_OUTBOX] for k in keys if k in write}
         own: dict[Key, frozenset[str]] = {}
         for k, urls in outboxes.items():
