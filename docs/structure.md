@@ -31,7 +31,7 @@
   signed events, the view of one Fuzz client on one network, and one
   function per derived term; `test_vectors.py` reads the test vectors and grades a Fuzz
   client; `events/` holds NIP-01's signed event (`nip01.py`), the patron
-  proof, deletions and the event registry; `drafts.py` drafts the events a
+  proof and deletions; `drafts.py` drafts the events a
   Nostr public key is asked to sign; `psbt.py` writes a payment from a
   self-checking `Spender` and its `Coin`s; `wire.py` reads and writes a
   transaction's bytes; `bitcoin.py` types what a chain server tells;

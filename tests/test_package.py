@@ -130,6 +130,13 @@ class Public(unittest.TestCase):
                 self.assertTrue(hasattr(fuzz.relay_lists, name))
                 self.assertFalse(hasattr(fuzz, name))
 
+    def test_the_library_keeps_no_registry_of_kinds(self) -> None:
+        from loudpi.fuzz import events
+
+        for name in ("register", "registered", "REGISTRY", "Kind", "Validator"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(events, name))
+
     def test_timestamps_names_the_private_module_s_own_objects(self) -> None:
         from loudpi.fuzz import timestamps
 
