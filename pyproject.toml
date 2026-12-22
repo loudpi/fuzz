@@ -46,6 +46,8 @@ build-backend = "uv_build"
 # loudpi is a namespace package (PEP 420): the wheel holds loudpi/fuzz/ and
 # no loudpi/__init__.py, so other distributions can add modules under loudpi.
 module-name = "loudpi.fuzz"
+# What the unit tests read, so the sdist runs its own tests.
+source-include = [".python-version", "docs/**", "fixtures/**", "itests/**", "tests/**"]
 
 [tool.ruff]
 line-length = 100
