@@ -25,17 +25,23 @@ kept.stop()  # or: with fuzz.Kept(...) as kept:
 On each read relay it follows the filters `Client.read` asks of those keys
 and sets. Among them are the Bitcoin addresses the followed histories and
 proven transactions pay, at most `Caps.paid` per key, and the keys whose
-address records name them, at most `Caps.paid_keys` per address. On
-each followed key's write relays (NIP-65, at most 20) it follows that key's
-own events. Live REQs hold the filters, each with limit 1, since a REQ
-counts as open once its EOSE comes and nostr-rs-relay 0.10.0 sends no EOSE
-for a REQ whose filters all have limit 0; each brings at most one stored
-event per filter. After a connect, a live REQ sent again with no EOSE in
-10 seconds is opened again. After each connect a relay is caught up by
+address records name them, at most `Caps.paid_keys` per address. On each
+followed key's write relays (NIP-65, at most 20) it follows that key's own
+events. Live REQs hold the filters, each with limit 1, since a REQ counts
+as open once its EOSE comes and nostr-rs-relay 0.10.0 sends no EOSE for a
+REQ whose filters all have limit 0; each brings at most one stored event
+per filter. After a connect, a live REQ sent again with no EOSE in 10
+seconds is opened again. After each connect a relay is caught up by
 negentropy (NIP-77) where it answers it, else by REQ since the time it was
-last caught up less 10 minutes. A relay that holds none of what is followed
-is caught up once these reads end empty. `kept.chain` reads the tip and the head
-of each followed Bitcoin address every `chain_every` seconds.
+last caught up less 10 minutes. A relay whose NIP-11 `supported_nips` lists
+NIPs and not 77 is not asked for negentropy; one that did not answer it is
+asked again a day later at the earliest. The NIP-11 is read at the first
+connect, and at a connect a day or more after the last read. So a relay
+that answers NIP-77 and does not list it is caught up by REQ, which misses
+a new event dated earlier than that. A relay that holds none of what is
+followed is caught up once these reads end empty. `kept.chain` reads the
+tip and the head of each followed Bitcoin address every `chain_every`
+seconds.
 
 Beside the Fuzz kinds, the kept mode follows the kinds and filters the
 program names, and no others; the library chooses none. `kinds` are kinds
@@ -140,16 +146,22 @@ and the whole read a day after the last one. With a `MemoryStore`,
   items over its REQ budget, read live. `unsure` names each item and second
   whose events paging could not read whole. `error` is its last error: a
   connect that failed, the reason of a REQ it closed, no EOSE in time, a
-  catch-up read not answered whole, or a NOTICE it sent. A NOTICE does not
-  replace another error since the relay was last caught up. `error_at` is
-  the local time the error came. Characters that do not print are
-  escaped, and `error` is cut to 200 characters. Both stay once the relay
-  is caught up again. While it is not caught up, an `error_at` later than
-  `behind` seconds ago came since it was last caught up; while it is,
-  `error` came before, or is a NOTICE. The kept mode logs each error on
-  the `loudpi.fuzz.adapters.kept` logger at WARNING, when it differs from
-  the one logged before, and once more after the relay was caught up again;
-  a NOTICE at most once a minute for each relay.
+  catch-up read not answered whole, or a NOTICE it sent. The NOTICE a relay
+  without NIP-77 answers a negentropy try with is not an error: at most one
+  for each try, within 10 seconds of asking, that names negentropy or a
+  message the relay does not know, when the try failed. A NOTICE names no
+  REQ, so one with such a text about another message sent in those seconds
+  is taken for the answer; when that message is a REQ, the REQ then has no
+  EOSE, which is an error of its own. A NOTICE does not replace another
+  error since the relay was last caught up. `error_at` is the local time
+  the error came. Characters that do not print are escaped, and `error` is
+  cut to 200 characters. Both stay once the relay is caught up again. While
+  it is not caught up, an `error_at` later than `behind` seconds ago came
+  since it was last caught up; while it is, `error` came before, or is a
+  NOTICE. The kept mode logs each error on the `loudpi.fuzz.adapters.kept`
+  logger at WARNING, when it differs from the one logged before, and once
+  more after the relay was caught up again; a NOTICE at most once a minute
+  for each relay.
 - `read_relays_behind`: the largest `behind` of the read relays.
 - `outbox_not_caught_up`: how many outbox relays are not caught up.
 - `capped`: each key and kind a store cap dropped events of that a filter
