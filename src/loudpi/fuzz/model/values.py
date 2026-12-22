@@ -17,15 +17,17 @@ against, a Bitcoin address is compared by its script, not its text, and a
 coordinate is an addressable event's kind:key:d.
 A string names a Bitcoin address only on one network, so its parser takes
 the network whose chain is read; the script it returns names none.
+
+nostr-sdk and bdkpython take most of the time the library takes to import,
+so each loads in the first parser call that needs it.
 """
 
 import hashlib
 import re
-from collections.abc import Mapping
-from typing import Final, Literal, NewType
+from typing import TYPE_CHECKING, Final, Literal, NewType
 
-import bdkpython
-from nostr_sdk import NostrSdkError, PublicKey
+if TYPE_CHECKING:
+    import bdkpython
 
 
 class FuzzError(Exception):
@@ -76,17 +78,22 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 # NIP-01 kinds run from 0 to 65535.
 KIND = re.compile(r"0|[1-9][0-9]{0,4}")
 LARGEST_KIND = 65535
-# Definitions And Test Vectors, Bitcoin address: the strings that name a
-# Bitcoin address on each network are bdkpython's for that network: bc, 0x00
-# and 0x05 on mainnet; tb, 0x6f and 0xc4 on testnet4 and signet, which share
-# them. The text names no regtest strings; these are Bitcoin Core's, bcrt, 0x6f
-# and 0xc4, as every regtest tool writes them.
-BDK_NETWORK: Final[Mapping[BitcoinNetwork, bdkpython.Network]] = {
-    "main": bdkpython.Network.BITCOIN,
-    "testnet4": bdkpython.Network.TESTNET4,
-    "signet": bdkpython.Network.SIGNET,
-    "regtest": bdkpython.Network.REGTEST,
-}
+
+
+def bdk_network(chain: BitcoinNetwork) -> bdkpython.Network:
+    """bdkpython's name for a network, whose strings name a Bitcoin address
+    there (Definitions And Test Vectors, Bitcoin address): bc, 0x00 and 0x05
+    on mainnet; tb, 0x6f and 0xc4 on testnet4 and signet, which share them.
+    The text names no regtest strings; these are Bitcoin Core's, bcrt, 0x6f
+    and 0xc4, as every regtest tool writes them."""
+    import bdkpython
+
+    return {
+        "main": bdkpython.Network.BITCOIN,
+        "testnet4": bdkpython.Network.TESTNET4,
+        "signet": bdkpython.Network.SIGNET,
+        "regtest": bdkpython.Network.REGTEST,
+    }[chain]
 
 
 # The prefixes of a BIP-32 extended private key, in base58check: xprv and
@@ -139,6 +146,8 @@ def key(text: str) -> Key:
     if HEX64.fullmatch(text):
         return Key(text)
     if text.lower().startswith("npub1"):
+        from nostr_sdk import NostrSdkError, PublicKey
+
         try:
             return Key(PublicKey.parse(text).to_hex())
         except NostrSdkError:
@@ -195,8 +204,10 @@ def bitcoin_address(text: str, chain: BitcoinNetwork) -> BitcoinAddress:
     base58check string with the network's version byte. A string of another
     network names no Bitcoin address, a tb1 string read on mainnet among them.
     bdkpython reads it."""
+    import bdkpython
+
     try:
-        found = bdkpython.Address(text, BDK_NETWORK[chain])
+        found = bdkpython.Address(text, bdk_network(chain))
     except bdkpython.AddressParseError:
         raise refused("Bitcoin address", text, f"a Bitcoin address on {chain}") from None
     return BitcoinAddress(found.script_pubkey().to_bytes())
@@ -241,9 +252,11 @@ def address_text(address: BitcoinAddress, chain: BitcoinNetwork) -> str:
     names. bdkpython writes it."""
     if script_type(address) is None:
         raise RefusedError("Bitcoin address: not a script a string names")
+    import bdkpython
+
     script = bdkpython.Script(bytes(address))
     try:
-        return str(bdkpython.Address.from_script(script, BDK_NETWORK[chain]))
+        return str(bdkpython.Address.from_script(script, bdk_network(chain)))
     except bdkpython.FromScriptError:
         raise RefusedError("Bitcoin address: not a script a string names") from None
 

@@ -199,12 +199,29 @@ class Namespace(unittest.TestCase):
             "        raise RuntimeError(event)\n"
             "sys.addaudithook(offline)\n"
             "from loudpi import fuzz\n"
-            "print(fuzz.Client.__name__, fuzz.Esplora.__name__, fuzz.drafts.__name__)"
+            "print(fuzz.Client.__name__, fuzz.WifWallet.__name__, fuzz.drafts.__name__)\n"
+            "print('nostr_sdk' in sys.modules, 'bdkpython' in sys.modules)"
         )
         run = subprocess.run(
             [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
         )
-        self.assertEqual(run.stdout.split(), ["Client", "Esplora", "loudpi.fuzz.drafts"])
+        self.assertEqual(
+            run.stdout.split(), ["Client", "WifWallet", "loudpi.fuzz.drafts", "True", "True"]
+        )
+
+    def test_a_name_that_needs_no_wheel_loads_none(self) -> None:
+        # The two wheels are most of the time an import takes.
+        code = (
+            "import sys\n"
+            "from loudpi import fuzz\n"
+            f"fuzz.key({'ab' * 32!r}), fuzz.encode, fuzz.drafts, fuzz.timestamps, fuzz.Filter\n"
+            "fuzz.MemoryStore, fuzz.FileStore, fuzz.Esplora, fuzz.outboxes\n"
+            "print([name for name in ('nostr_sdk', 'bdkpython') if name in sys.modules])"
+        )
+        run = subprocess.run(
+            [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+        )
+        self.assertEqual(run.stdout.strip(), "[]")
 
     def test_the_package_says_it_is_typed(self) -> None:
         # PEP 561: a type checker reads the package's own annotations.

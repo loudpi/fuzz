@@ -20,12 +20,12 @@ from . import psbt, wire
 from .adapters._held import KeyHolder
 from .model import bip322
 from .model.values import (
-    BDK_NETWORK,
     WIF,
     BitcoinAddress,
     BitcoinNetwork,
     RefusedError,
     address_text,
+    bdk_network,
     script_type,
 )
 
@@ -62,7 +62,7 @@ class WifWallet(KeyHolder):
         try:
             descriptor = bdkpython.Descriptor(f"{DESCRIPTORS[script]}({wif})", kind)
             wallet = bdkpython.Wallet.create_single(
-                descriptor, BDK_NETWORK[chain], bdkpython.Persister.new_in_memory()
+                descriptor, bdk_network(chain), bdkpython.Persister.new_in_memory()
             )
         except bdkpython.DescriptorError, bdkpython.DescriptorKeyError, KeyError:
             raise RefusedError("WifWallet: not a WIF private key of that network") from None

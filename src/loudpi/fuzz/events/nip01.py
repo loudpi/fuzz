@@ -8,14 +8,13 @@ and nak's for such content (tests/test_events.py, the BIP-340 fixtures).
 This is the pure core's part of Nostr: what an event is, with no relay. The
 relay client, loudpi.fuzz.nostr, reads and sends events and checks each one here;
 loudpi.fuzz.model reads events checked here and imports no client.
+nostr-sdk loads in the first call that needs it (loudpi.fuzz.model.values).
 """
 
 import hashlib
 import json
 import re
 from typing import Any, TypeIs
-
-from nostr_sdk import Event, NostrSdkError, PublicKey
 
 from .. import bip340
 from ..model.values import RefusedError
@@ -64,6 +63,8 @@ def nostr_key(text: str) -> str:
     checked here: nostr-sdk 0.45.2 takes an x with no point."""
     found = text.strip().lower()
     if found.startswith("npub1"):
+        from nostr_sdk import NostrSdkError, PublicKey
+
         try:
             found = PublicKey.parse(found).to_hex()
         except NostrSdkError:
@@ -75,6 +76,8 @@ def nostr_key(text: str) -> str:
 
 def npub(key: str) -> str:
     """The NIP-19 npub of a key given as hex; ValueError as nostr_key()."""
+    from nostr_sdk import PublicKey
+
     return PublicKey.parse(nostr_key(key)).to_bech32()
 
 
@@ -124,6 +127,8 @@ def problem(event: object) -> str | None:
             return "id mismatch"
     except UnicodeEncodeError:
         return "malformed"
+    from nostr_sdk import Event, NostrSdkError
+
     try:
         signed = Event.from_json(json.dumps(event))
     except NostrSdkError:
