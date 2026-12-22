@@ -33,7 +33,8 @@ Changes from the reference:
 1. pubkey_gen and schnorr_sign are removed. loudpi-fuzz holds no secret keys.
 2. point_add and point_mul compute in Jacobian coordinates and convert back to
    affine once, which avoids a modular inverse per step.
-3. The debug and test vector code is removed. The vectors run in
+3. s times G plus (n - e) times P is one point_mul_add.
+4. The debug and test vector code is removed. The vectors run in
    tests/test_bip340.py.
 
 Names keep the BIP's symbols (p, n, G, P, R, r, s, e) for line by line review
@@ -166,6 +167,46 @@ def point_mul(P: Point | None, n: int) -> Point | None:
     return to_affine(jacobian_mul(to_jacobian(P), n))
 
 
+def naf_digits(k: int) -> list[int]:
+    """The width 5 NAF of k, lowest first: digits d[i] whose sum of d[i] * 2^i
+    is k, each 0 or odd and from -15 to 15, with at least four 0s after each
+    that is not 0."""
+    digits = []
+    while k:
+        d = 0
+        if k & 1:
+            d = k % 32
+            if d > 16:
+                d -= 32
+        digits.append(d)
+        k = (k - d) >> 1
+    return digits
+
+
+def odd_multiples(J: Jacobian) -> list[Jacobian]:
+    """1, 3, 5 and so on to 15 times J, as naf_digits asks for them."""
+    twice = jacobian_double(J)
+    found = [J]
+    while len(found) < 8:
+        found.append(jacobian_add(found[-1], twice))
+    return found
+
+
+def point_mul_add(P: Point | None, a: int, Q: Point | None, b: int) -> Point | None:
+    """a times P plus b times Q, as two point_mul and a point_add give it. One
+    pass doubles for both, and adds once in about six bits of each."""
+    terms = [(odd_multiples(to_jacobian(T)), naf_digits(k)) for T, k in ((P, a), (Q, b))]
+    R = INFINITY
+    for i in range(max(len(digits) for _, digits in terms) - 1, -1, -1):
+        R = jacobian_double(R)
+        for multiples, digits in terms:
+            d = digits[i] if i < len(digits) else 0
+            if d:
+                X, Y, Z = multiples[abs(d) // 2]
+                R = jacobian_add(R, (X, Y if d > 0 else p - Y, Z))
+    return to_affine(R)
+
+
 def schnorr_verify(msg: bytes, pubkey: bytes, sig: bytes) -> bool:
     """True if sig is a valid BIP-340 signature of msg by the x-only pubkey."""
     if len(pubkey) != 32:
@@ -178,7 +219,7 @@ def schnorr_verify(msg: bytes, pubkey: bytes, sig: bytes) -> bool:
     if (P is None) or (r >= p) or (s >= n):
         return False
     e = int_from_bytes(tagged_hash("BIP0340/challenge", sig[0:32] + pubkey + msg)) % n
-    R = point_add(point_mul(G, s), point_mul(P, n - e))
+    R = point_mul_add(G, s, P, n - e)
     if (R is None) or (not has_even_y(R)) or (x(R) != r):
         return False
     return True

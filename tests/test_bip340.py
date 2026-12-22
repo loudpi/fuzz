@@ -12,6 +12,7 @@ import json
 import time
 import unittest
 from pathlib import Path
+from random import Random
 
 from loudpi.fuzz import bip340
 from loudpi.fuzz.events.nip01 import JsonObject
@@ -150,6 +151,29 @@ class Curve(unittest.TestCase):
         triple = bip340.point_add(double, bip340.G)
         self.assertEqual(bip340.point_mul(bip340.G, 2), double)
         self.assertEqual(bip340.point_mul(bip340.G, 3), triple)
+
+    def test_point_mul_add_is_two_point_muls_added(self) -> None:
+        G, n = bip340.G, bip340.n
+        opposite = (G[0], bip340.p - G[1])
+        random = Random(340)
+        edges = (0, 1, 2, 15, 16, 17, 31, 32, n - 1, n, 2**256 - 1)
+        cases = [(Q, a, b) for Q in (G, opposite, None) for a in edges for b in (0, 1, n - 1)]
+        for _ in range(20):
+            Q = bip340.point_mul(G, random.randrange(1, n))
+            cases.append((Q, random.randrange(n), random.randrange(n)))
+        for Q, a, b in cases:
+            with self.subTest(Q=Q, a=a, b=b):
+                self.assertEqual(
+                    bip340.point_mul_add(G, a, Q, b),
+                    bip340.point_add(bip340.point_mul(G, a), bip340.point_mul(Q, b)),
+                )
+
+    def test_naf_digits_sum_to_the_number(self) -> None:
+        for k in (*range(200), bip340.n - 1, 2**256 - 1):
+            with self.subTest(k=k):
+                digits = bip340.naf_digits(k)
+                self.assertEqual(sum(d * 2**i for i, d in enumerate(digits)), k)
+                self.assertTrue(all(d == 0 or (d % 2 and abs(d) < 16) for d in digits))
 
     def test_order_times_g_is_infinity(self) -> None:
         self.assertIsNone(bip340.point_mul(bip340.G, bip340.n))

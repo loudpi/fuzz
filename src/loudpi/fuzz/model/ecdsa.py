@@ -74,7 +74,7 @@ def verify(digest: bytes, key: Point, r: int, s: int) -> bool:
     z = int.from_bytes(digest, "big") % n
     w = pow(s, -1, n)
     u1, u2 = z * w % n, r * w % n
-    R = bip340.point_add(bip340.point_mul(G, u1), bip340.point_mul(key, u2))
+    R = bip340.point_mul_add(G, u1, key, u2)
     return R is not None and R[0] % n == r
 
 
@@ -91,7 +91,5 @@ def recover(digest: bytes, r: int, s: int, recovery_id: int) -> Point | None:
         R = (R[0], p - R[1])
     z = int.from_bytes(digest, "big") % n
     r_inverse = pow(r, -1, n)
-    sR = bip340.point_mul(R, s)
-    zG = bip340.point_mul(G, (n - z) % n)
-    Q = bip340.point_mul(bip340.point_add(sR, zG), r_inverse)
-    return Q if Q is not None and verify(digest, Q, r, s) else None
+    # verify() holds for this key: u1 G + u2 Q is R again.
+    return bip340.point_mul_add(R, s * r_inverse % n, G, (n - z) * r_inverse % n)

@@ -9,8 +9,11 @@ import base64
 import json
 import unittest
 from pathlib import Path
+from random import Random
 
+from loudpi.fuzz import bip340
 from loudpi.fuzz.events.nip01 import JsonObject
+from loudpi.fuzz.model import ecdsa
 from loudpi.fuzz.model.bip322 import signs_bitcoin
 from loudpi.fuzz.model.values import BitcoinNetwork, bitcoin_address
 
@@ -288,6 +291,33 @@ CORE_SIGNATURE = (
 )
 # The P2WPKH of the same key.
 CORE_P2WPKH = "bcrt1qvza2pay5kwxw8j2qm6n87wqym3fdr7u5c64ldt"
+
+
+class Recovery(unittest.TestCase):
+    def test_a_signature_verifies_by_the_key_recovered_from_it(self) -> None:
+        # recover() does not verify again, so this shows that it need not.
+        random = Random(322)
+        for _ in range(8):
+            digest = random.randbytes(32)
+            r = random.randrange(1, bip340.n)
+            s = random.randrange(1, bip340.n)
+            for recovery_id in range(4):
+                with self.subTest(digest=digest.hex(), r=r, s=s, recovery_id=recovery_id):
+                    key = ecdsa.recover(digest, r, s, recovery_id)
+                    self.assertTrue(key is None or ecdsa.verify(digest, key, r, s))
+
+    def test_the_key_that_signed_is_recovered(self) -> None:
+        random = Random(323)
+        for _ in range(4):
+            secret, nonce = random.randrange(1, bip340.n), random.randrange(1, bip340.n)
+            digest = random.randbytes(32)
+            key, R = bip340.point_mul(bip340.G, secret), bip340.point_mul(bip340.G, nonce)
+            assert key is not None and R is not None
+            z = int.from_bytes(digest, "big")
+            s = pow(nonce, -1, bip340.n) * (z + R[0] * secret) % bip340.n
+            found = [ecdsa.recover(digest, R[0], s, recovery_id) for recovery_id in (0, 1)]
+            self.assertEqual(found[R[1] & 1], key)
+            self.assertNotEqual(found[1 - (R[1] & 1)], key)
 
 
 class Legacy(unittest.TestCase):
