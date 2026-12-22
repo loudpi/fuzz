@@ -31,8 +31,6 @@ from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import cast
 
-import bdkpython
-
 from . import _fuzz as fuzz
 from . import wire
 from .adapters import USER_AGENT
@@ -324,6 +322,8 @@ def extracted(signed: bytes) -> bytes:
     that holds neither a scriptSig nor a witness: it is not signed."""
     if not signed.startswith(PSBT_MAGIC):
         return signed
+    import bdkpython
+
     try:
         transaction = bdkpython.Psbt(base64.b64encode(signed).decode()).extract_tx()
     except (bdkpython.PsbtParseError, bdkpython.ExtractTxError) as error:

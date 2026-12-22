@@ -16,6 +16,7 @@ import json
 import subprocess
 import sys
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 from loudpi.fuzz import test_vectors
@@ -79,14 +80,35 @@ def vectors() -> list[test_vectors.Vector]:
     return [vector for path in FILES for vector in test_vectors.load(path).vectors]
 
 
+@dataclass(frozen=True)
+class Graded:
+    """What the model made of one vector: the answers it misses, and the
+    questions it skips."""
+
+    vector: test_vectors.Vector
+    misses: list[test_vectors.Miss]
+    skips: list[str]
+
+
+# Every vector of FILES, graded once: a sitting takes a second.
+GRADED: list[Graded] = []
+
+
+def setUpModule() -> None:
+    for vector in vectors():
+        skipped = test_vectors.skips(vector, ModelClient(vector.situation))
+        GRADED.append(Graded(vector, test_vectors.grade(vector, ModelClient), list(skipped)))
+    unittest.addModuleCleanup(GRADED.clear)
+
+
 def misses(question: str) -> list[test_vectors.Miss]:
     """Every answer of the model to question that differs from a test
     vector's, but in the vectors of NOT_PASSED."""
     return [
         miss
-        for vector in vectors()
-        if vector.id not in NOT_PASSED
-        for miss in test_vectors.grade(vector, ModelClient)
+        for graded in GRADED
+        if graded.vector.id not in NOT_PASSED
+        for miss in graded.misses
         if miss.question == question
     ]
 
@@ -99,11 +121,13 @@ def sitting() -> dict[str, int]:
     is not asked: a vector whose every question it may skip is not asked, and
     one it misses or skips a question of is failed."""
     found = {PASSED_KEY: 0, FAIL: 0, SKIP: 0}
-    for vector in test_vectors.load(VECTORS).vectors:
-        skipped = test_vectors.skips(vector, ModelClient(vector.situation))
-        if set(skipped) == set(vector.answers.asked()):
+    pinned = {vector.id for vector in test_vectors.load(VECTORS).vectors}
+    for graded in GRADED:
+        if graded.vector.id not in pinned:
+            continue
+        if set(graded.skips) == set(graded.vector.answers.asked()):
             found[SKIP] += 1
-        elif skipped or test_vectors.grade(vector, ModelClient):
+        elif graded.skips or graded.misses:
             found[FAIL] += 1
         else:
             found[PASSED_KEY] += 1
@@ -113,11 +137,10 @@ def sitting() -> dict[str, int]:
 def not_passed() -> dict[str, list[str]]:
     """Each vector the model misses or skips a question of, with those questions."""
     found: dict[str, list[str]] = {}
-    for vector in vectors():
-        missed = [miss.question for miss in test_vectors.grade(vector, ModelClient)]
-        skipped = test_vectors.skips(vector, ModelClient(vector.situation))
-        if missed or skipped:
-            found[vector.id] = sorted(set(missed + skipped))
+    for graded in GRADED:
+        missed = [miss.question for miss in graded.misses]
+        if missed or graded.skips:
+            found[graded.vector.id] = sorted(set(missed + graded.skips))
     return found
 
 

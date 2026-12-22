@@ -114,6 +114,15 @@ class Verify(unittest.TestCase):
         event["pubkey"] = PUBLISHER
         self.assertFalse(nip01.verify(event))
 
+    def test_tampered_content_with_its_own_id_fails(self) -> None:
+        # nostr-sdk is not given the content: the id it checks commits to it.
+        for event in NAK_EVENTS:
+            changed = {**event, "content": event["content"] + "x"}
+            changed["id"] = nip01.event_id(changed)
+            with self.subTest(event["id"]):
+                self.assertIsNone(nip01.problem(event))
+                self.assertEqual(nip01.problem(changed), "bad signature")
+
     def test_borrowed_signature_fails(self) -> None:
         event = fixtures("tie_a")[0]
         event["sig"] = EVENTS["tie_b"]["sig"]
