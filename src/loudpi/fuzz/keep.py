@@ -35,7 +35,8 @@ and Bitcoin address. Every other event Fuzz reads stays up to its cap:
   records, patron proofs, kind 5, mute lists and relay lists; and the
   address records naming a followed address. So a followed event pushes
   out none that decides a payment. Under either cap a kind 5 naming a held
-  event goes only after that event, so not while that event is own(). Once
+  event goes only after that event, so not while that event is own(), nor
+  before the cap reaches that event's turn. Once
   a kind 5 of a key is dropped, a followed event of that key no newer than
   it is not held, as the kind 5 may name it: a deleted event does not come
   back as live, and reads of the key and kind are missed. Taking a record can
@@ -484,12 +485,14 @@ def evict(held: Held, arriving: Sequence[Event], follows: Follows, caps: Caps) -
 
 def next_taken(held: Held, follows: Follows, tiers: Sequence[int]) -> Event | None:
     """The event a cap of the whole store takes next of tiers: the first
-    stored, or for a kind 5 naming held events the first of those, a kind 5
-    naming one own() left where it is."""
-    for turn in tiers:
+    stored, or for a kind 5 naming held events the first of those. A kind 5
+    naming one own(), or one of a tier() this cap has not reached, is left
+    where it is."""
+    for n, turn in enumerate(tiers):
+        reached = tiers[: n + 1]
         for found in held.derived(follows, turn):
             named = named_held(held, found) if found["kind"] == DELETION else []
-            if not any(own(e, follows) for e in named):
+            if all(not own(e, follows) and tier(e, follows) in reached for e in named):
                 return (*named, found)[0]
     return None
 

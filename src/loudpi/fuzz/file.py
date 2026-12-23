@@ -322,6 +322,8 @@ class Rows:
             self.lost.pop(key, None)
         (count,) = self.db.execute("SELECT count(*) FROM refused").fetchone()
         if count > cap:
+            # A forgotten kind 5 refuses nothing.
+            self.lost.clear()
             self.db.execute(
                 "DELETE FROM refused WHERE n IN (SELECT n FROM refused ORDER BY n LIMIT ?)",
                 (count - cap,),
@@ -382,6 +384,8 @@ class FileStore:
                 for sql in CHAIN:
                     self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
+            # For lost_deletion(). An index changes no layout.
+            self.db.execute("CREATE INDEX IF NOT EXISTS refused_place ON refused (place)")
             for keys, addresses, sets, extra in self.db.execute(
                 "SELECT keys, addresses, sets, extra FROM follows"
             ):

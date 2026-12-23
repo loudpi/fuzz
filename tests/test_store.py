@@ -750,6 +750,25 @@ class Deleted(InMemory):
         self.assertEqual(added.dropped, (note["id"],))
         self.assertIn(deleted["id"], ids(store))
 
+    def test_a_kind_5_the_refused_table_forgot_refuses_nothing(self) -> None:
+        store = self.follow(Caps(followed=1, refused=2))
+        note = event(NOTE, Q, 5)
+        store.add([self.deletion(Q, 9, note), self.deletion(K1, 9)])
+        self.assertEqual(store.add([event(NOTE, Q, 4)]).kept, ())
+        store.add([event(FILES, Q, at) for at in (1, 2)])
+        self.assertEqual(store.add([note]).kept, (note["id"],))
+
+    def test_the_followed_cap_takes_no_record_a_kind_5_names(self) -> None:
+        store = self.store(Caps(followed=1))
+        extra = frozenset({Filter(kinds=(DELETION,), authors=(K1,))})
+        store.follow(Follows(addresses=frozenset({X}), extra=extra))
+        held = record(K1, X)
+        first, second = self.deletion(K1, 2, held), self.deletion(K1, 3)
+        store.add([held, first])
+        added = store.add([second])
+        self.assertEqual(added.dropped, (second["id"],))
+        self.assertEqual(ids(store), {held["id"], first["id"]})
+
 
 class DeletedInFile(InFile, Deleted):
     pass
