@@ -247,6 +247,45 @@ class ReqsOfOneRelay(unittest.TestCase):
         self.assertEqual((report.eose, report.error), (False, "blocked: not you"))
         self.assertEqual(len(asked_for), 4)
 
+    def test_no_more_are_open_than_the_channel_holds(self) -> None:
+        # A relay that ends none: the REQs it gets are those open at once.
+        for limit, opened in ((1000, 2), (500, 4), (10, 8)):
+            with self.subTest(limit=limit):
+                asked_for: list[object] = []
+
+                def mute(asked: list[object], seen: list[object] = asked_for) -> list[list[object]]:
+                    if asked[0] == "REQ":
+                        seen.append(asked[1])
+                    return []
+
+                filters = [Filter(kinds=(kind,), limit=limit) for kind in range(1, 11)]
+                with raw(mute) as url:
+                    NostrRelays(loopback=True).query(
+                        filters, [url], outbox=(), timeout=3.0, cap=1000
+                    )
+                self.assertEqual(len(asked_for), opened)
+                self.assertLess(opened * (limit + 1), 2048)
+
+    def test_events_of_a_req_asked_twice_stay_within_its_limit(self) -> None:
+        key = Key()
+        first, second = (key.sign(1, content=content) for content in ("one", "two"))
+        asked_for: list[object] = []
+
+        def differs(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            asked_for.append(asked[1])
+            sub = asked[1]
+            if len(asked_for) == 1:
+                return [["EVENT", sub, first], ["CLOSED", sub, "error: busy"]]
+            return [["EVENT", sub, second], ["EOSE", sub]]
+
+        filters = [Filter(kinds=(1,), limit=1), Filter(kinds=(2,), limit=1)]
+        with raw(differs) as url:
+            found = NostrRelays(loopback=True).query(filters, [url], outbox=(), timeout=4.0)
+        (report,) = found.reports
+        self.assertEqual((report.capped, report.ids), (True, (second["id"],)))
+
     def test_a_connection_dropped_mid_read_is_missed(self) -> None:
         asked_for: list[object] = []
 

@@ -25,7 +25,8 @@ relay, each once, kind 5 included, so only the View applies withdrawals; a
 report per relay tried, the guard's refusals among them; and the write relays
 read for each outbox key. Each filter is its own REQ, sent with its limit.
 The REQs of a relay share one connection and run at once, at most OPEN over
-all the relays of a round, and one a relay when there are more. A REQ CLOSED
+all the relays of a round, one a relay when there are more, and no more than
+the channel nostr-sdk holds their events in takes (CHANNEL). A REQ CLOSED
 while others ran is sent once more alone. A relay that sends CLOSED, with any
 reason, or no EOSE in time, or as many events as the limit, or more, is
 missed: it was not read whole.
@@ -94,13 +95,15 @@ MAX_TAGS = 2000
 # messages, with none read yet. A client holds all of it, about 170 bytes a
 # message, and each call makes a client: 1 << 16 took 11 MB each.
 NOTES = 1 << 13
-# The most events one REQ of a read asks for. nostr-sdk holds what each relay
-# sends in a channel of 2048 messages, and ends the stream of a reader that
-# falls further behind as if it were whole (nostr-sdk 0.45.2). PAGE events and
-# their EOSE fit it, so a relay that keeps to the limit cannot be cut; a larger
-# limit is read back a page at a time, by until. A relay that sends past the
-# limit is cut only after more than PAGE events, and so is capped.
+# The most events one REQ of a read asks for. nostr-sdk holds what a relay
+# sends in one channel of CHANNEL messages, shared by all REQs on the
+# connection, and ends the stream of a reader that falls further behind as if
+# it were whole (nostr-sdk 0.45.2). So the REQs open at once on a relay ask,
+# their ends counted, for fewer events than that (at_once()), and a relay that
+# keeps to the limits cannot be cut; a larger limit is read back a page at a
+# time, by until.
 PAGE = 1000
+CHANNEL = 2048
 # The REQs open at once over the relays of a round, so that NOTES holds their
 # messages, and no relay is asked for more than relays commonly allow one
 # connection (strfry allows 20).
@@ -397,10 +400,12 @@ class Part:
     # The REQ ended in an error on a connection still open, as by CLOSED.
     refused: bool = False
 
-    def after(self, first: Part) -> Part:
-        """This answer to a filter asked again, with the events of the first."""
-        events = {event["id"]: event for event in (*first.events, *self.events)}
-        return replace(self, events=tuple(events.values()), capped=first.capped or self.capped)
+    def after(self, first: Part, limit: int) -> Part:
+        """This answer to a filter asked again, with what else the first sent,
+        at most limit events: capped when the two hold more."""
+        events = {event["id"]: event for event in (*self.events, *first.events)}
+        capped = first.capped or self.capped or len(events) > limit
+        return replace(self, events=tuple(events.values())[:limit], capped=capped)
 
 
 class Answer:
@@ -458,8 +463,8 @@ async def fetch(
     client: Client, relays: list[str], filters: Sequence[Filter], until: float, pins: Pins
 ) -> list[Read]:
     """What each relay sends for the filters, each relay read at once, within
-    until. Each filter is its own REQ, OPEN // len(relays) of them at once on a
-    relay, one at least; one CLOSED beside others is sent again alone, until
+    until. Each filter is its own REQ, at_once() of them at once on a relay;
+    one CLOSED beside others is sent again alone, until
     one of those is CLOSED too. Each asks at most PAGE events; a larger limit
     is read back by until. Its events come from nostr-sdk's stream of the REQ,
     which loses none while an answer fits one page (see PAGE); its end, EOSE or
@@ -486,7 +491,7 @@ async def fetch(
                     if answer is not None:
                         answer.ended(message)
 
-    at_once = max(1, OPEN // len(relays))
+    lanes_each = at_once(len(relays), filters)
 
     async def ask(url: RelayUrl, name: str, relay: Relay, filter: Filter) -> Part:
         limit = limit_of(filter)
@@ -549,7 +554,7 @@ async def fetch(
         relay = await client.relay(url)
         if relay is None or relay.status() != RelayStatus.CONNECTED:
             return Read(name, (), False, error="not reached")
-        lanes = asyncio.Semaphore(at_once)
+        lanes = asyncio.Semaphore(lanes_each)
         stopped = False
 
         async def beside(filter: Filter) -> Part | None:
@@ -560,17 +565,17 @@ async def fetch(
                 part = await ask(url, name, relay, filter)
                 # A REQ CLOSED beside others may be one too many for the
                 # relay, so the rest are still asked.
-                if not part.eose and not (part.refused and at_once > 1):
+                if not part.eose and not (part.refused and lanes_each > 1):
                     stopped = True
                 return part
 
         parts = list(await asyncio.gather(*map(beside, filters)))
-        if at_once > 1 and not stopped:
+        if lanes_each > 1 and not stopped:
             for n, part in enumerate(parts):
                 if part is None or not part.refused:
                     continue
                 again = await ask(url, name, relay, filters[n])
-                parts[n] = again.after(part)
+                parts[n] = again.after(part, limit_of(filters[n]))
                 if not again.eose:
                     break
         found = [part for part in parts if part is not None]
@@ -606,6 +611,14 @@ async def fetch(
         listener.cancel()
         with suppress(asyncio.CancelledError):
             await listener
+
+
+def at_once(relays: int, filters: Sequence[Filter]) -> int:
+    """The REQs open at once on each of relays relays: a share of OPEN, and
+    few enough that the pages they ask for and their ends stay under CHANNEL;
+    one at least."""
+    largest = max(min(limit_of(filter), PAGE) for filter in filters)
+    return max(1, min(OPEN // relays, (CHANNEL - 1) // (largest + 1)))
 
 
 def limit_of(asked: Filter) -> int:
