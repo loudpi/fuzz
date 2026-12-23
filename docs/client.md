@@ -11,7 +11,7 @@ One `REQ` asks at most 1,000 events; a larger cap is read back by `until`,
 and one second that holds more than 1,000 is capped and missed. Each filter is
 its own `REQ`. A relay's `REQ`s share one connection and run at once, at most
 8 over the relays read together, one a relay when they are more, and few enough
-that the events they ask for stay under 2,048 (two of 1,000, four of 500); one
+that two messages an event stay under 2,048 (one of 1,000, two of 500); one
 `CLOSED` while others ran is sent once more alone. The limits below are a
 call's: filters read in one call share them, so ask what must arrive in a call
 of its own.

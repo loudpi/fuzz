@@ -189,7 +189,7 @@ class Reports(unittest.TestCase):
 
 
 # Three filters, each its own REQ.
-THREE = [Filter(kinds=(kind,)) for kind in (1, 2, 3)]
+THREE = [Filter(kinds=(kind,), limit=100) for kind in (1, 2, 3)]
 
 
 def read(url: str) -> tuple[RelayReport, int]:
@@ -249,7 +249,7 @@ class ReqsOfOneRelay(unittest.TestCase):
 
     def test_no_more_are_open_than_the_channel_holds(self) -> None:
         # A relay that ends none: the REQs it gets are those open at once.
-        for limit, opened in ((1000, 2), (500, 4), (10, 8)):
+        for limit, opened in ((1000, 1), (500, 2), (10, 8)):
             with self.subTest(limit=limit):
                 asked_for: list[object] = []
 
@@ -264,7 +264,7 @@ class ReqsOfOneRelay(unittest.TestCase):
                         filters, [url], outbox=(), timeout=3.0, cap=1000
                     )
                 self.assertEqual(len(asked_for), opened)
-                self.assertLess(opened * (limit + 1), 2048)
+                self.assertLess(opened * (2 * limit + 1), 2048)
 
     def test_events_of_a_req_asked_twice_stay_within_its_limit(self) -> None:
         key = Key()

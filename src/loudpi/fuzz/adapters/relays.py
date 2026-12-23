@@ -98,8 +98,10 @@ NOTES = 1 << 13
 # The most events one REQ of a read asks for. nostr-sdk holds what a relay
 # sends in one channel of CHANNEL messages, shared by all REQs on the
 # connection, and ends the stream of a reader that falls further behind as if
-# it were whole (nostr-sdk 0.45.2). So the REQs open at once on a relay ask,
-# their ends counted, for fewer events than that (at_once()), and a relay that
+# it were whole (nostr-sdk 0.45.2). A new event is two of those messages, sent
+# as an event and as a message (relay/inner.rs:1312 and :1129). So the
+# REQs open at once on a relay ask for fewer messages than that, their ends
+# counted (at_once()), and a relay that
 # keeps to the limits cannot be cut; a larger limit is read back a page at a
 # time, by until.
 PAGE = 1000
@@ -615,10 +617,10 @@ async def fetch(
 
 def at_once(relays: int, filters: Sequence[Filter]) -> int:
     """The REQs open at once on each of relays relays: a share of OPEN, and
-    few enough that the pages they ask for and their ends stay under CHANNEL;
-    one at least."""
+    few enough that two messages for each event of the pages they ask for, and
+    their ends, stay under CHANNEL; one at least."""
     largest = max(min(limit_of(filter), PAGE) for filter in filters)
-    return max(1, min(OPEN // relays, (CHANNEL - 1) // (largest + 1)))
+    return max(1, min(OPEN // relays, (CHANNEL - 1) // (2 * largest + 1)))
 
 
 def limit_of(asked: Filter) -> int:
