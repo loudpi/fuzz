@@ -1,7 +1,7 @@
 """The typed model of Fuzz sits Fuzz Test Vectors.
 
 Each test grades the model's Fuzz client, loudpi.fuzz.model.client.ModelClient,
-against every test vector of tests/test-vectors/test-vectors.json, the text's
+against every test vector of src/loudpi/fuzz/test-vectors.json, the text's
 (https://cassius66.com/posts/fuzz/, the test vectors beside it), and of
 fixtures/model/situations.json, the model's own edges in the same format,
 one question at a time, so a failure names the question the model answers

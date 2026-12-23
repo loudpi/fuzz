@@ -5,15 +5,16 @@ posts/fuzz/test-vectors.md. The text's home is
 https://cassius66.com/posts/fuzz/, where the same files are published
 beside the text. Their version line is "Fuzz 3.0.0".
 
-test-vectors.json
+../../src/loudpi/fuzz/test-vectors.json
     The test vectors, 126 of them.
 
 test-vectors.md
     Their format. The tests read the kind numbers it fixes.
 
 ThePin in tests/test_test_vectors.py holds the commit and the SHA-256 of
-each file, and fails when either file changes. These files are for the
-tests and do not ship in the wheel.
+each file, and fails when either file changes. test-vectors.json is in the
+package, at src/loudpi/fuzz/test-vectors.json, and ships in the wheel;
+test-vectors.md is here, for the tests.
 
 To move the pin, download both files again at the new commit, then write
 its id and the new hashes in ThePin and its id here. Commands, run from
@@ -21,6 +22,6 @@ this folder, with C the commit:
 
     C=444b78b454c9e40955b94104f643d2a001d6a4e0
     R=https://raw.githubusercontent.com/cassius66/cassius66.github.io
-    curl -fsSo test-vectors.json "$R/$C/posts/fuzz/test-vectors.json"
+    curl -fsSo ../../src/loudpi/fuzz/test-vectors.json "$R/$C/posts/fuzz/test-vectors.json"
     curl -fsSo test-vectors.md "$R/$C/posts/fuzz/test-vectors.md"
-    sha256sum test-vectors.json test-vectors.md
+    sha256sum ../../src/loudpi/fuzz/test-vectors.json test-vectors.md

@@ -59,9 +59,9 @@
   `recorded_server.py`, a server process they start on 127.0.0.1 that
   answers with recorded bodies. `itests/` runs the adapters against real
   local processes, nak and bitcoind, apart from the unit tests.
-  `tests/test-vectors/` holds the Fuzz text's test vectors, copied from the text's source
-  (<https://cassius66.com/posts/fuzz/>) at one commit:
-  `test-vectors.md` writes their format and `test-vectors.json` holds them.
+  The package ships the Fuzz text's test vectors, `test-vectors.json`, and
+  `tests/test-vectors/` holds `test-vectors.md`, their format, both copied from
+  the text's source (<https://cassius66.com/posts/fuzz/>) at one commit.
   `test_test_vectors.py` fails when either file changes from that commit's.
   `test_levels.py` gives each module one level, from the values at 0 to the
   I/O shell at 6, and reads every import with `ast`, so a module that

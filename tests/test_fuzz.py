@@ -167,9 +167,10 @@ class Kinds(unittest.TestCase):
         self.assertEqual(fuzz.VERSION, "3.0.0")
 
     def test_each_kind_number_is_written_in_fuzz_alone(self) -> None:
-        # Every other module reads the kinds by name from _fuzz.py.
+        # Every other module reads the kinds by name from _fuzz.py. The text's
+        # test vectors are its data, copied byte for byte.
         src = Path(fuzz.__file__).parent
-        allowed = {src / "_fuzz.py"}
+        allowed = {src / "_fuzz.py", src / "test-vectors.json"}
         number = re.compile(r"(?<![0-9])(?:39741|39740|3740)(?![0-9])")
         found = []
         for path in sorted(src.rglob("*")):
