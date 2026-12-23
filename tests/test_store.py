@@ -660,6 +660,57 @@ class Extra(InMemory):
         self.assertEqual(store.items([mutes]), ())
 
 
+class Followed(InMemory):
+    """Events of a filter the program names that decide no payment."""
+
+    named = Filter(kinds=(NOTE,), authors=(Q, K1))
+
+    def follows(self, *keys: Key) -> Follows:
+        extra = frozenset({self.named})
+        return Follows(keys=frozenset(keys), addresses=frozenset({X}), extra=extra)
+
+    def test_past_their_total_cap_the_oldest_goes_and_is_named(self) -> None:
+        store = self.store(Caps(followed=2))
+        store.follow(self.follows())
+        notes = [event(NOTE, Q, 1), event(NOTE, K1, 2), event(NOTE, Q, 3)]
+        store.add(notes[:2])
+        added = store.add(notes[2:])
+        self.assertEqual(
+            (added.dropped, added.keys, added.full), ((notes[0]["id"],), ((Q, NOTE),), False)
+        )
+        self.assertEqual(ids(store), {e["id"] for e in notes[1:]})
+
+    def test_they_count_for_none_once_their_key_is_named(self) -> None:
+        store = self.store(Caps(followed=1))
+        store.follow(self.follows())
+        store.add([event(NOTE, Q, 1)])
+        store.follow(self.follows(Q))
+        self.assertEqual(store.add([event(NOTE, Q, 2)]).dropped, ())
+
+    def test_they_push_out_no_record_and_no_proof(self) -> None:
+        store = self.store(Caps(events=3))
+        store.follow(self.follows())
+        decides = [record(K1, X), record(K2, "bcrt1qother"), event(PROOF, P, 1, ("d", "c" * 64))]
+        store.add(decides)
+        note = event(NOTE, Q, 1)
+        added = store.add([note])
+        self.assertEqual((added.dropped, added.full), ((note["id"],), False))
+        self.assertEqual(ids(store), {e["id"] for e in decides})
+
+    def test_they_go_before_an_arriving_record_does(self) -> None:
+        store = self.store(Caps(events=2))
+        store.follow(self.follows())
+        notes = [event(NOTE, Q, 1), event(NOTE, K1, 2)]
+        store.add(notes)
+        records = [record(K2, X), record(K3, "bcrt1qother")]
+        store.add(records)
+        self.assertEqual(ids(store), {e["id"] for e in records})
+
+
+class FollowedInFile(InFile, Followed):
+    pass
+
+
 class NewestInFile(InFile, Newest):
     pass
 

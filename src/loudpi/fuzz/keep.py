@@ -26,15 +26,20 @@ and Bitcoin address. Every other event Fuzz reads stays up to its cap:
 - the events a filter of Follows.extra matches, the filters the program
   names beside the Fuzz kinds: of a kind above, by its rule; of any other
   kind, and sets not followed, Caps.extra per key and kind, the newest
-  staying, a followed set counting for none. They are own();
-- the whole store: Caps.events. Past it a derived event goes, one not
-  own(): the one stored longest ago, an address record naming a followed
-  address only once no other is left, and a kind 5 naming a held event
-  only after that event, so not while that event is own(). Taking a
-  record can change what
-  terms.bitcoin_address_of answers. With none left, the arriving event
-  goes and the store is full. A follow() under which an event this cap
-  took is own() forgets its refused entry, so the event is read again.
+  staying, a followed set counting for none. Those of DECIDING kinds are
+  own(). The rest are followed events, Caps.followed of them in all, the
+  one stored longest ago going past it;
+- the whole store: Caps.events. Past it an event not own() goes, the one
+  stored longest ago of the first of these with any left: the derived
+  events that decide no payment; the followed events; the derived address
+  records, patron proofs, kind 5, mute lists and relay lists; and the
+  address records naming a followed address. So a followed event pushes
+  out none that decides a payment. A kind 5 naming a held event goes only
+  after that event, so not while that event is own(). Taking a record can
+  change what terms.bitcoin_address_of answers. With none left, the
+  arriving event goes and the store is full. A follow() under which an
+  event a cap of the whole store took is own() forgets its refused entry,
+  so the event is read again.
 
 decide() says what one arriving event changes, and evict() what the whole
 store's cap takes, each as a Change the store applies. Each reads the
@@ -63,6 +68,9 @@ ADDRESS = "bitcoin:address:"
 KINDS = frozenset(
     {fuzz.ADDRESS_KIND, fuzz.PUBLICATION_KIND, fuzz.PATRON_PROOF_KIND, SET, DELETION, RELAY_LIST}
 )
+MUTE_LIST = 10000  # NIP-51
+# The kinds that decide a payment, or whom a program pays.
+DECIDING = frozenset({fuzz.ADDRESS_KIND, fuzz.PATRON_PROOF_KIND, DELETION, MUTE_LIST, RELAY_LIST})
 # The prefixes of a bech32 Bitcoin address string: mainnet, test networks, regtest.
 BECH32 = ("bc1", "tb1", "bcrt1")
 
@@ -83,6 +91,7 @@ class Caps:
     events: int = 200_000
     refused: int = 20_000
     extra: int = 2000
+    followed: int = 20_000
 
     def __post_init__(self) -> None:
         for field in fields(self):
@@ -149,9 +158,12 @@ class Held(Protocol):
         """How many events are held."""
         ...
 
-    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
-        """The held events not own(), in the order stored: with spared the
-        address records naming a followed address, else every other."""
+    def followed(self, follows: Follows) -> int:
+        """How many held events are of tier() 1."""
+        ...
+
+    def derived(self, follows: Follows, tier: int) -> Iterator[Event]:
+        """The held events not own() of the tier(), in the order stored."""
         ...
 
 
@@ -184,9 +196,11 @@ def extra(event: Event, follows: Follows) -> bool:
 
 
 def own(event: Event, follows: Follows) -> bool:
-    """The event is of the program's own keys, of a set it follows, or
-    one a filter it names matches."""
-    return event["pubkey"] in follows.keys or place(event) in follows.sets or extra(event, follows)
+    """The event is of the program's own keys, of a set it follows, or of
+    a DECIDING kind and one a filter it names matches."""
+    if event["pubkey"] in follows.keys or place(event) in follows.sets:
+        return True
+    return event["kind"] in DECIDING and extra(event, follows)
 
 
 def spared(event: Event, follows: Follows) -> bool:
@@ -194,14 +208,24 @@ def spared(event: Event, follows: Follows) -> bool:
     return event["kind"] == fuzz.ADDRESS_KIND and named(event) in follows.addresses
 
 
+def tier(event: Event, follows: Follows) -> int:
+    """When the whole store's cap takes an event not own(): 0 first, a
+    derived event that decides no payment; 1, one a filter the program
+    names matches; 2, a derived event of a DECIDING kind; 3, a record
+    spared()."""
+    if spared(event, follows):
+        return 3
+    if event["kind"] in DECIDING:
+        return 2
+    return int(extra(event, follows))
+
+
 def regained(refused: Refused, follows: Follows) -> bool:
     """The refused event is own() under follows, as its place says."""
-    _, key, _ = refused.place.split(":", 2)
-    return (
-        key in follows.keys
-        or refused.place in follows.sets
-        or any(covers(filter, refused) for filter in follows.extra)
-    )
+    kind, key, _ = refused.place.split(":", 2)
+    if key in follows.keys or refused.place in follows.sets:
+        return True
+    return int(kind) in DECIDING and any(covers(filter, refused) for filter in follows.extra)
 
 
 def opened(refused: Refused, before: Follows, after: Follows) -> bool:
@@ -419,15 +443,22 @@ def deletion(held: Held, event: Event, caps: Caps) -> Change:
 
 
 def evict(held: Held, arriving: Sequence[Event], follows: Follows, caps: Caps) -> Change:
-    """What the whole store's cap takes once arriving is held: the derived
-    event stored longest ago, the records spared() last. For a kind 5
+    """What the whole store's caps take once arriving is held: past
+    Caps.followed the followed event stored longest ago, and past
+    Caps.events the event stored longest ago of the lowest tier(). For a
+    kind 5
     naming held events, the first of them, or none while one is own().
     With none to take, the first of arriving still held, and the store is
     full."""
+    # A store holding no more than Caps.followed need not count them.
+    if held.total() > caps.followed and held.followed(follows) > caps.followed:
+        oldest = next(held.derived(follows, 1), None)
+        if oldest is not None:
+            return taking(oldest, full=False)
     if held.total() <= caps.events:
         return Change()
-    for records in (False, True):
-        for found in held.derived(follows, records):
+    for turn in range(4):
+        for found in held.derived(follows, turn):
             named = named_held(held, found) if found["kind"] == DELETION else []
             if not any(own(e, follows) for e in named):
                 return taking((*named, found)[0], full=False)

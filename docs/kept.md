@@ -106,13 +106,18 @@ records name two addresses or more is kept past `Caps.keys`, so only
 `Caps.events` bounds how many such keys are held. Of the kinds and filters
 the program names, a kind Fuzz reads is kept by its own rule, and any other
 kind, and sets not followed, up to `Caps.extra` events or coordinates per
-key and kind, the newest staying. Past `Caps.events`
-events in all, the events of keys the program does not name go first,
-those stored longest ago first, except events at a set the program
-follows or that a filter it names matches. Their address records naming
-a followed address go last, and a kind 5 goes only after the events it
-names. An event this cap dropped is read again once the program names its
-key or a filter matching it. A `FileStore` file of 0.3.0 or 0.4.0 opens,
+key and kind, the newest staying. The events a named filter matches, other
+than address records, patron proofs, kind 5, mute lists and relay lists, are
+followed events: at most `Caps.followed` in all, those stored longest ago
+going first. Past `Caps.events` events in all, those stored longest ago go
+first in this order: events of keys the program does not name that decide no
+payment, followed events, then the address records, patron proofs, kind 5,
+mute lists and relay lists of keys it does not name, and the address records
+naming a followed address. A followed event pushes out none of the last two
+groups. A kind 5 goes only after the events it names. The key and kind of a
+dropped event are in `Missed.keys`. An event a cap of the whole store dropped
+is read again once the program names its key, or names a new filter matching
+it. A `FileStore` file of 0.3.0 or 0.4.0 opens,
 and is brought to the layout that holds the filters named and the chain.
 
 A `FileStore` is a `fuzz.ChainStore` too, which keeps a `fuzz.ChainKept`
@@ -171,8 +176,8 @@ caught up.
 - `capped`: each key and kind a store cap dropped events of that a filter
   followed may match.
 - `full`: True once the store held `Caps.events` events, each of a key the
-  program names, at a set it follows or matched by a filter it names, and
-  dropped an arriving one, until the program names fewer keys or sets, or
+  program names, at a set it follows or matched by a filter it names and of
+  a kind that is not a followed event, and dropped an arriving one, until the program names fewer keys or sets, or
   filters that leave out an event the ones before matched. The events
   dropped are then read again.
 - `chain`: a `fuzz.ChainLag`: the kept tip; `behind`, the seconds past the

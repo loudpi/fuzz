@@ -35,10 +35,10 @@ class Tables:
         self.asides: dict[str, dict[str, Event]] = {}
         # The ids of the refused entries the whole store's cap made.
         self.whole: dict[str, None] = {}
-        # The ids held not own() under scan, in the order stored: the
-        # records spared() at True, every other at False.
+        # The ids held not own() under scan, in the order stored, by
+        # keep.tier().
         self.scan: Follows | None = None
-        self.queues: dict[bool, dict[str, None]] = {False: {}, True: {}}
+        self.queues: tuple[dict[str, None], ...] = ({}, {}, {}, {})
 
     def event(self, id: str) -> Event | None:
         return self.held.get(id)
@@ -68,16 +68,23 @@ class Tables:
     def total(self) -> int:
         return len(self.held)
 
-    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
+    def followed(self, follows: Follows) -> int:
+        self.sort(follows)
+        return len(self.queues[1])
+
+    def derived(self, follows: Follows, tier: int) -> Iterator[Event]:
+        self.sort(follows)
+        return (self.held[id] for id in self.queues[tier])
+
+    def sort(self, follows: Follows) -> None:
         if follows != self.scan:
-            self.scan, self.queues = follows, {False: {}, True: {}}
+            self.scan, self.queues = follows, ({}, {}, {}, {})
             for event in self.held.values():
                 self.queue(event)
-        return (self.held[id] for id in self.queues[spared])
 
     def queue(self, event: Event) -> None:
         if self.scan is not None and not keep.own(event, self.scan):
-            self.queues[keep.spared(event, self.scan)][event["id"]] = None
+            self.queues[keep.tier(event, self.scan)][event["id"]] = None
 
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
@@ -104,7 +111,7 @@ class Tables:
             drop(self.tagged, (kind, key, d), id)
         if kind == fuzz.ADDRESS_KIND:
             drop(self.records, keep.named(event), id)
-        for queue in self.queues.values():
+        for queue in self.queues:
             queue.pop(id, None)
 
     def pool(self, filter: Filter) -> list[Event] | None:
