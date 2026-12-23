@@ -124,7 +124,9 @@ and is brought to the layout that holds the filters named and the chain.
 Open: the keys and kinds a cap dropped are held in memory, so after a restart
 on a `FileStore` file a read answers as if whole. Past `Caps.refused` entries
 the oldest refused entry is forgotten, a dropped kind 5 among them, and an
-event it names is then held again.
+event it names is then held again. A followed kind 5 that names a held event of a key not
+followed stays until that event goes, so followed events can pass
+`Caps.followed`, and each new one is then dropped as it arrives.
 
 A `FileStore` is a `fuzz.ChainStore` too, which keeps a `fuzz.ChainKept`
 with a `fuzz.KeptBlock` per block: `kept.chain` keeps there the genesis,
