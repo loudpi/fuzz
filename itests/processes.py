@@ -83,7 +83,8 @@ def raw(answer: Answer, nip11: JsonObject | None = None) -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
     each text message a client sends, the messages answer gives for it, its
     URL; it answers a plain HTTP request with nip11, or 404 without one, and
-    closes it. Closed on exit."""
+    closes it. A message ["DROP"] from answer shuts the connection in its
+    place. Closed on exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
@@ -122,6 +123,9 @@ def raw(answer: Answer, nip11: JsonObject | None = None) -> Iterator[str]:
                 opcode, payload = frame(conn)
                 if opcode == TEXT:
                     for message in answer(json.loads(payload)):
+                        if message == ["DROP"]:
+                            conn.shutdown(socket.SHUT_RDWR)
+                            return
                         conn.sendall(text_frame(json.dumps(message)))
 
     def serve() -> None:
