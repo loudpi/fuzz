@@ -53,6 +53,7 @@ from nostr_sdk import (
     Event,
     NostrSdkError,
     RelayMessageEnum,
+    RelayOptions,
     RelayStatus,
     RelayUrl,
     ReqExitPolicy,
@@ -256,7 +257,7 @@ class NostrRelays:
             try:
                 urls = [RelayUrl.parse(name) for name in passed]
                 for parsed in urls:
-                    await client.add_relay(parsed)
+                    await client.add_relay(parsed, opts=relay_options(pins))
                 await client.try_connect(left(halfway(until)))
                 reached = [parsed for parsed in urls if await connected(client, parsed)]
                 output = None
@@ -317,6 +318,16 @@ def new_client(pins: Pins) -> Client:
     builder = cast(Callable[[], ClientBuilder], ClientBuilder)()
     builder = builder.notification_channel_size(NOTES).proxy(pins.proxy())
     return builder.relay_limits(limits()).build()
+
+
+def relay_options(pins: Pins) -> RelayOptions:
+    """What each relay is added with. Options given to add_relay replace those
+    nostr-sdk would take from the client, so the proxy and the limits are
+    here. nostr-sdk's reconnect is off: 0.45 tells a relay's connection task
+    to stop before it sets the relay's status, so a task can take that close
+    for a drop and connect again after its client is shut down."""
+    made = cast(Callable[[], RelayOptions], RelayOptions)()
+    return made.reconnect(False).proxy(pins.proxy()).limits(limits())
 
 
 async def connected(client: Client, url: RelayUrl) -> bool:
@@ -435,7 +446,7 @@ async def fetch(
     notifications = client.notifications()
     urls = [RelayUrl.parse(url) for url in relays]
     for url in urls:
-        await client.add_relay(url)
+        await client.add_relay(url, opts=relay_options(pins))
     await client.try_connect(left(halfway(until)))
     answers: dict[tuple[str, str], Answer] = {}
 

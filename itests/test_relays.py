@@ -2,8 +2,16 @@
 
 import asyncio
 import threading
+import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import partial
+from unittest import mock
 
+from nostr_sdk import Proxy
+
+from loudpi.fuzz.adapters._pinned import Pins, pipe
 from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.model.values import RefusedError
@@ -198,6 +206,94 @@ class Outbox(unittest.TestCase):
             self.assertEqual(found.outboxes, ((author, (write,)),))
             self.assertEqual([r.relay for r in found.reports], [read, write])
             self.assertTrue(all(r.eose for r in found.reports))
+
+
+@contextmanager
+def watched_proxies() -> Iterator[list[int]]:
+    """Give each call's client, in place of the call's proxy, one of the test's
+    own that stays open until exit and passes connections on while the call
+    runs. Yields the relay port of every connection asked for after its call."""
+    late: list[int] = []
+    leave = Pins.__aexit__
+    # By the call's own proxy server: when its call ended, and the address of
+    # the test's proxy before it.
+    calls: dict[asyncio.Server, tuple[threading.Event, str]] = {}
+    fronts: list[asyncio.Server] = []
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+
+    async def serve(
+        port: int,
+        ended: threading.Event,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        if not ended.is_set():
+            far, to = await asyncio.open_connection("127.0.0.1", port)
+            await asyncio.gather(pipe(reader, to), pipe(far, writer))
+            return
+        # SOCKS5 (RFC 1928): the greeting, then the CONNECT, which ends with the port.
+        methods = (await reader.readexactly(2))[1]
+        await reader.readexactly(methods)
+        writer.write(b"\x05\x00")
+        kind = (await reader.readexactly(4))[3]
+        size = (await reader.readexactly(1))[0] if kind == 3 else {1: 4, 4: 16}[kind]
+        await reader.readexactly(size)
+        late.append(int.from_bytes(await reader.readexactly(2)))
+        writer.close()
+
+    def watched(pins: Pins) -> Proxy:
+        assert pins.server is not None
+        if pins.server not in calls:
+            ended = threading.Event()
+            port = pins.server.sockets[0].getsockname()[1]
+            started = asyncio.start_server(partial(serve, port, ended), "127.0.0.1", 0)
+            fronts.append(asyncio.run_coroutine_threadsafe(started, loop).result(10))
+            address = f"127.0.0.1:{fronts[-1].sockets[0].getsockname()[1]}"
+            calls[pins.server] = ended, address
+        return Proxy.all(calls[pins.server][1])
+
+    async def left(pins: Pins, *error: object) -> None:
+        if pins.server in calls:
+            calls[pins.server][0].set()
+        await leave(pins, *error)
+
+    async def close() -> None:
+        for front in fronts:
+            front.close()
+            front.close_clients()
+
+    try:
+        with mock.patch.object(Pins, "proxy", watched), mock.patch.object(Pins, "__aexit__", left):
+            yield late
+    finally:
+        asyncio.run_coroutine_threadsafe(close(), loop).result(10)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(10)
+        loop.close()
+
+
+class NoRetryAfterACall(unittest.TestCase):
+    """A call's relay connections end with the call. nostr-sdk tries one it
+    keeps again after about 10 seconds, through the proxy of its call."""
+
+    def test_no_relay_is_asked_for_again_after_many_calls(self) -> None:
+        note = Key().sign(1)
+        asked = [Filter(kinds=(1,)), Filter(kinds=(0,))]
+        with relay() as a, relay() as b, relay() as c, relay() as d:
+            urls = [a, b, c, d]
+            ports = {int(url.rsplit(":", 1)[1]) for url in urls}
+            with watched_proxies() as late:
+                relays = NostrRelays(loopback=True)
+                for _ in range(200):
+                    found = relays.query(asked, urls, outbox=(), timeout=10.0)
+                    self.assertEqual(found.missed, ())
+                for _ in range(100):
+                    relays.send(note, urls, timeout=10.0)
+                time.sleep(20.0)
+                again = [port for port in late if port in ports]
+        self.assertEqual(again, [])
 
 
 class OneLoopPerCall(unittest.TestCase):
