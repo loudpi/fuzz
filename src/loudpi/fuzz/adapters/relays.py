@@ -24,8 +24,11 @@ matches a filter asked, at most the filter's limit, and at most the cap, per
 relay, each once, kind 5 included, so only the View applies withdrawals; a
 report per relay tried, the guard's refusals among them; and the write relays
 read for each outbox key. Each filter is its own REQ, sent with its limit.
-A relay that sends CLOSED, with any reason, or no EOSE in time, or as many
-events as the limit, or more, is missed: it was not read whole.
+The REQs of a relay share one connection and run at once, at most OPEN over
+all the relays of a round, and one a relay when there are more. A REQ CLOSED
+while others ran is sent once more alone. A relay that sends CLOSED, with any
+reason, or no EOSE in time, or as many events as the limit, or more, is
+missed: it was not read whole.
 
 A relay is read within limits (adapters._pinned). One past the bytes it, or
 the call's relays together, may send is cut and missed, its report says why,
@@ -52,6 +55,7 @@ from nostr_sdk import (
     ClientNotification,
     Event,
     NostrSdkError,
+    Relay,
     RelayMessageEnum,
     RelayOptions,
     RelayStatus,
@@ -97,6 +101,10 @@ NOTES = 1 << 13
 # limit is read back a page at a time, by until. A relay that sends past the
 # limit is cut only after more than PAGE events, and so is capped.
 PAGE = 1000
+# The REQs open at once over the relays of a round, so that NOTES holds their
+# messages, and no relay is asked for more than relays commonly allow one
+# connection (strfry allows 20).
+OPEN = 8
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
@@ -378,6 +386,23 @@ def joined(first: Read, then: Read) -> Read:
     return replace(first, eose=eose, capped=capped, error=first.error or then.error)
 
 
+@dataclass(frozen=True, slots=True)
+class Part:
+    """What one relay sent for one filter, as Read says it for all of them."""
+
+    events: tuple[JsonObject, ...]
+    eose: bool
+    capped: bool = False
+    error: str | None = None
+    # The REQ ended in an error on a connection still open, as by CLOSED.
+    refused: bool = False
+
+    def after(self, first: Part) -> Part:
+        """This answer to a filter asked again, with the events of the first."""
+        events = {event["id"]: event for event in (*first.events, *self.events)}
+        return replace(self, events=tuple(events.values()), capped=first.capped or self.capped)
+
+
 class Answer:
     """What one relay sends for one REQ: the events that match its filter,
     the first limit of them kept and all counted; and how it ended, by EOSE,
@@ -433,13 +458,15 @@ async def fetch(
     client: Client, relays: list[str], filters: Sequence[Filter], until: float, pins: Pins
 ) -> list[Read]:
     """What each relay sends for the filters, each relay read at once, within
-    until. Each filter is its own REQ, one at a time per relay, asking at
-    most PAGE events; a larger limit is read back by until. Its events come
-    from nostr-sdk's stream of the REQ, which loses none while an answer fits
-    one page (see PAGE); its end, EOSE or CLOSED with any reason, from the
-    client's notifications, which can drop a message under a flood: a relay
-    whose end is lost is late. A relay that sends more than the limit is
-    capped and has no EOSE; the first limit of its events are kept."""
+    until. Each filter is its own REQ, OPEN // len(relays) of them at once on a
+    relay, one at least; one CLOSED beside others is sent again alone, until
+    one of those is CLOSED too. Each asks at most PAGE events; a larger limit
+    is read back by until. Its events come from nostr-sdk's stream of the REQ,
+    which loses none while an answer fits one page (see PAGE); its end, EOSE or
+    CLOSED with any reason, from the client's notifications, which can drop a
+    message under a flood: a relay whose end is lost is late. A relay that
+    sends more than the limit is capped and has no EOSE; the first limit of its
+    events are kept."""
     if not relays or not filters:
         return []
     # Taken before any REQ, so no end comes before it.
@@ -459,67 +486,101 @@ async def fetch(
                     if answer is not None:
                         answer.ended(message)
 
-    async def one(url: RelayUrl, name: str) -> Read:
-        found: list[JsonObject] = []
+    at_once = max(1, OPEN // len(relays))
+
+    async def ask(url: RelayUrl, name: str, relay: Relay, filter: Filter) -> Part:
+        limit = limit_of(filter)
+        size = min(limit, PAGE)
+        got: dict[object, JsonObject] = {}  # by id
         capped = False
+        at = filter.until
+        try:
+            while True:
+                asked = replace(filter, until=at, limit=size).as_json()
+                sdk_filter = SdkFilter.from_json(json.dumps(asked))
+                sub = secrets.token_hex(8)
+                answer = answers[(str(url), sub)] = Answer(
+                    sdk_filter, size, partial(pins.holds, name)
+                )
+                target = ReqTarget.manual({url: [sdk_filter]})
+                stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
+                while (item := await stream.next()) is not None:
+                    if item.event is not None:
+                        answer.take(item.event)
+                    if pins.why(name) is not None:
+                        return Part((), False)
+                    if item.error is not None and answer.error is None:
+                        answer.error = item.error
+                # The stream ends at EOSE, CLOSED or until; the notification
+                # of which may come after it.
+                if answer.error is None:
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
+                new = [e for e in answer.events if e["id"] not in got]
+                got.update((e["id"], e) for e in new)
+                capped = capped or answer.full or answer.matched >= size == limit
+                failed = answer.error
+                if failed is None and relay.status() != RelayStatus.CONNECTED:
+                    failed = "disconnected"
+                if failed is not None:
+                    refused = relay.status() == RelayStatus.CONNECTED
+                    return Part(tuple(got.values()), False, capped, failed, refused)
+                if not answer.eose or answer.matched > size:
+                    capped = capped or answer.matched > size
+                    return Part(tuple(got.values()), False, capped)
+                if size == limit:
+                    break
+                if len(got) >= limit:
+                    capped = True
+                    break
+                if answer.matched < size:
+                    break
+                # A full page of a larger limit: older events may follow.
+                # Nothing new: one second holds more than a page, and no
+                # until reaches past it.
+                if not new:
+                    return Part(tuple(got.values()), False, True)
+                at = min(cast(int, e["created_at"]) for e in answer.events)
+        except NostrSdkError as error:
+            return Part(tuple(got.values()), False, capped, said(error))
+        return Part(tuple(got.values())[:limit], True, capped)
+
+    async def one(url: RelayUrl, name: str) -> Read:
         relay = await client.relay(url)
         if relay is None or relay.status() != RelayStatus.CONNECTED:
             return Read(name, (), False, error="not reached")
-        try:
-            for filter in filters:
-                limit = limit_of(filter)
-                size = min(limit, PAGE)
-                got: dict[object, JsonObject] = {}  # by id
-                at = filter.until
-                while True:
-                    asked = replace(filter, until=at, limit=size).as_json()
-                    sdk_filter = SdkFilter.from_json(json.dumps(asked))
-                    sub = secrets.token_hex(8)
-                    answer = answers[(str(url), sub)] = Answer(
-                        sdk_filter, size, partial(pins.holds, name)
-                    )
-                    target = ReqTarget.manual({url: [sdk_filter]})
-                    stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
-                    while (item := await stream.next()) is not None:
-                        if item.event is not None:
-                            answer.take(item.event)
-                        if pins.why(name) is not None:
-                            return Read(name, (), False)
-                        if item.error is not None and answer.error is None:
-                            answer.error = item.error
-                    # The stream ends at EOSE, CLOSED or until; the notification
-                    # of which may come after it.
-                    if answer.error is None:
-                        with suppress(TimeoutError):
-                            await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
-                    new = [e for e in answer.events if e["id"] not in got]
-                    got.update((e["id"], e) for e in new)
-                    capped = capped or answer.full or answer.matched >= size == limit
-                    failed = answer.error
-                    if failed is None and relay.status() != RelayStatus.CONNECTED:
-                        failed = "disconnected"
-                    if failed is not None:
-                        return Read(name, (*found, *got.values()), False, capped, failed)
-                    if not answer.eose or answer.matched > size:
-                        capped = capped or answer.matched > size
-                        return Read(name, (*found, *got.values()), False, capped)
-                    if size == limit:
-                        break
-                    if len(got) >= limit:
-                        capped = True
-                        break
-                    if answer.matched < size:
-                        break
-                    # A full page of a larger limit: older events may follow.
-                    # Nothing new: one second holds more than a page, and no
-                    # until reaches past it.
-                    if not new:
-                        return Read(name, (*found, *got.values()), False, True)
-                    at = min(cast(int, e["created_at"]) for e in answer.events)
-                found += list(got.values())[:limit]
-        except NostrSdkError as error:
-            return Read(name, tuple(found), False, capped, said(error))
-        return Read(name, tuple(found), True, capped)
+        lanes = asyncio.Semaphore(at_once)
+        stopped = False
+
+        async def beside(filter: Filter) -> Part | None:
+            nonlocal stopped
+            async with lanes:
+                if stopped:
+                    return None
+                part = await ask(url, name, relay, filter)
+                # A REQ CLOSED beside others may be one too many for the
+                # relay, so the rest are still asked.
+                if not part.eose and not (part.refused and at_once > 1):
+                    stopped = True
+                return part
+
+        parts = list(await asyncio.gather(*map(beside, filters)))
+        if at_once > 1 and not stopped:
+            for n, part in enumerate(parts):
+                if part is None or not part.refused:
+                    continue
+                again = await ask(url, name, relay, filters[n])
+                parts[n] = again.after(part)
+                if not again.eose:
+                    break
+        found = [part for part in parts if part is not None]
+        return Read(
+            name,
+            tuple(event for part in found for event in part.events),
+            len(found) == len(filters) and all(part.eose for part in found),
+            any(part.capped for part in found),
+            next((part.error for part in found if part.error is not None), None),
+        )
 
     async def within(url: RelayUrl, name: str) -> Read:
         reading = asyncio.create_task(one(url, name))

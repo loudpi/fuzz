@@ -8,7 +8,11 @@ the best chain, and checks only its genesis. It sends to its write relays
 and the relays a call names, never to a relay an event names. A read
 through `Relays.query` takes at most a cap of events per filter and relay.
 One `REQ` asks at most 1,000 events; a larger cap is read back by `until`,
-and one second that holds more than 1,000 is capped and missed.
+and one second that holds more than 1,000 is capped and missed. Each filter is
+its own `REQ`. A relay's `REQ`s share one connection and run at once, at most
+8 over the relays read together, and one a relay when they are more; one
+`CLOSED` while others ran is sent once more alone. The limits below are a
+call's, so the filters of a call share them.
 A `Filter` refuses an id that is not 64 lowercase hex characters, a `since`
 or `until` below zero, and a `limit` below one.
 It answers a `RelayAnswer`: its events, the write relays asked for each

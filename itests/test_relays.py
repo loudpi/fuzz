@@ -188,6 +188,79 @@ class Reports(unittest.TestCase):
             self.assertEqual(found.reports[1].ids, (str(note["id"]),))
 
 
+# Three filters, each its own REQ.
+THREE = [Filter(kinds=(kind,)) for kind in (1, 2, 3)]
+
+
+def read(url: str) -> tuple[RelayReport, int]:
+    found = NostrRelays(loopback=True).query(THREE, [url], outbox=(), timeout=4.0)
+    (report,) = found.reports
+    return report, len(found.events)
+
+
+class ReqsOfOneRelay(unittest.TestCase):
+    def test_they_are_open_at_once_on_one_connection(self) -> None:
+        waiting: list[object] = []
+
+        def all_or_none(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            waiting.append(asked[1])
+            return [["EOSE", sub] for sub in waiting] if len(waiting) == 3 else []
+
+        with raw(all_or_none) as url:
+            report, _ = read(url)
+        self.assertEqual((report.eose, report.error), (True, None))
+
+    def test_one_closed_beside_others_is_asked_again_alone(self) -> None:
+        asked_for: list[object] = []
+
+        def one_at_a_time(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            asked_for.append(asked[1])
+            if len(asked_for) == 1:
+                return []  # held open while the next two arrive
+            if len(asked_for) == 2:
+                return [["CLOSED", asked[1], "error: too many subscriptions"]]
+            if len(asked_for) == 3:
+                closed = ["CLOSED", asked[1], "error: too many subscriptions"]
+                return [closed, ["EOSE", asked_for[0]]]
+            return [["EOSE", asked[1]]]
+
+        with raw(one_at_a_time) as url:
+            report, _ = read(url)
+        self.assertEqual((report.eose, report.error), (True, None))
+        self.assertEqual(len(asked_for), 5)
+
+    def test_a_relay_that_closes_each_is_asked_one_again_and_is_missed(self) -> None:
+        asked_for: list[object] = []
+
+        def closes(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            asked_for.append(asked[1])
+            return [["CLOSED", asked[1], "blocked: not you"]]
+
+        with raw(closes) as url:
+            report, _ = read(url)
+        self.assertEqual((report.eose, report.error), (False, "blocked: not you"))
+        self.assertEqual(len(asked_for), 4)
+
+    def test_a_connection_dropped_mid_read_is_missed(self) -> None:
+        asked_for: list[object] = []
+
+        def drops(asked: list[object]) -> list[list[object]]:
+            if asked[0] != "REQ":
+                return []
+            asked_for.append(asked[1])
+            return [["EOSE", asked[1]]] if len(asked_for) == 1 else [["DROP"]]
+
+        with raw(drops) as url:
+            report, events = read(url)
+        self.assertEqual((report.eose, events), (False, 0))
+
+
 class Outbox(unittest.TestCase):
     def test_the_write_relays_of_an_outbox_key_are_read(self) -> None:
         key = Key()
