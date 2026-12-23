@@ -2,7 +2,7 @@
 
 The format is "The Format" of the Fuzz text's test vectors
 (https://cassius66.com/posts/fuzz/test-vectors.md), and test-vectors.json beside it holds the
-test vectors; this repo's tests pin both in tests/test-vectors/. load() reads the
+test vectors; the package ships that file, and this repo's tests pin both. load() reads the
 file into typed values and refuses one that does not keep the format: the
 three shapes of a test vector (a situation, a request, or a situation and a
 request), the offered files, the fourteen questions and wrong-tip.

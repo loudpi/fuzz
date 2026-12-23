@@ -83,18 +83,19 @@ nostr-sdk reads and writes, raises `fuzz.RefusedError`, and so does a value
 whose text would be longer. It reads no nsec: the library holds no key.
 
 A Fuzz client sits the test vectors through `loudpi.fuzz.test_vectors`: `load()`
-reads a `test-vectors.json`, and `grade()` asks the client each question a test vector holds
-and returns each answer that differs. A client may lack a method only for the
+reads a `test-vectors.json`, and `grade()` asks the client each question a test
+vector holds and returns each answer that differs. The package ships the Fuzz
+text's file beside the module. A client may lack a method only for the
 questions Definitions And Test Vectors, Conformance And Test Vectors lets it
-skip, which `skips()` names. From the
-root of a clone:
+skip, which `skips()` names:
 
 ```python
 from pathlib import Path
 from loudpi.fuzz import test_vectors
 from loudpi.fuzz.model.client import ModelClient
 
-for vector in test_vectors.load(Path("tests/test-vectors/test-vectors.json")).vectors:
+vectors = Path(test_vectors.__file__).with_name("test-vectors.json")
+for vector in test_vectors.load(vectors).vectors:
     print(
         vector.id,
         test_vectors.grade(vector, ModelClient),

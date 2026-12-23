@@ -2,10 +2,10 @@
 
 The format is "The Format" of the text's test-vectors.md, published beside
 the text at https://cassius66.com/posts/fuzz/ and pinned in
-tests/test-vectors/ beside test-vectors.json. These tests read the text's
-own file, and a small file of their own that asks all fourteen questions,
-through loudpi.fuzz.test_vectors, and grade answers with it; they never
-compute an answer themselves.
+tests/test-vectors/; test-vectors.json is in the package, beside
+loudpi.fuzz.test_vectors. These tests read the text's own file, and a small
+file of their own that asks all fourteen questions, through that module, and
+grade answers with it; they never compute an answer themselves.
 """
 
 import copy
@@ -22,11 +22,12 @@ from loudpi.fuzz.events.nip01 import JsonObject
 
 ROOT = Path(__file__).resolve().parent.parent
 # The test vectors as the public repository of the text's home holds them at
-# one commit, copied byte for byte into tests/test-vectors/. ThePin fails when
-# a copy changes. To move the pin, download both files again at the new commit
-# (tests/test-vectors/README says how) and write its id and their hashes here.
+# one commit, copied byte for byte: the JSON into the package, the format into
+# tests/test-vectors/. ThePin fails when a copy changes. To move the pin,
+# download both files again at the new commit (tests/test-vectors/README says
+# how) and write its id and their hashes here.
 PINNED = ROOT / "tests" / "test-vectors"
-VECTORS = PINNED / "test-vectors.json"
+VECTORS = Path(test_vectors.__file__).with_name("test-vectors.json")
 FORMAT = PINNED / "test-vectors.md"
 # The text's home, which the test vectors sit beside once published.
 TEXT_HOME = "https://cassius66.com/posts/fuzz/"
@@ -241,12 +242,14 @@ def flipped(answers: test_vectors.Answers) -> test_vectors.Answers:
 
 
 class ThePin(unittest.TestCase):
-    """The copy of the test vectors in tests/test-vectors/ is the text's at PINNED_AT."""
+    """The copy of the test vectors and their format are the text's at PINNED_AT."""
 
     def test_each_file_is_the_one_pinned(self) -> None:
         for name, sha256 in PINNED_SHA256.items():
             with self.subTest(file=name):
-                found = hashlib.sha256((PINNED / name).read_bytes()).hexdigest()
+                found = hashlib.sha256(
+                    (VECTORS if name == VECTORS.name else FORMAT).read_bytes()
+                ).hexdigest()
                 self.assertEqual(found, sha256)
 
     def test_the_note_names_the_home_and_commit_pinned(self) -> None:
@@ -257,7 +260,7 @@ class ThePin(unittest.TestCase):
 
 
 class TheText(unittest.TestCase):
-    """The text's own test-vectors.json, pinned in tests/test-vectors/."""
+    """The text's own test-vectors.json, as the package ships it."""
 
     def setUp(self) -> None:
         self.test_vectors = test_vectors.load(VECTORS)
