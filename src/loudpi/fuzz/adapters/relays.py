@@ -89,6 +89,13 @@ MAX_TAGS = 2000
 # messages, with none read yet. A client holds all of it, about 170 bytes a
 # message, and each call makes a client: 1 << 16 took 11 MB each.
 NOTES = 1 << 13
+# The most events one REQ of a read asks for. nostr-sdk holds what each relay
+# sends in a channel of 2048 messages, and ends the stream of a reader that
+# falls further behind as if it were whole (nostr-sdk 0.45.2). PAGE events and
+# their EOSE fit it, so a relay that keeps to the limit cannot be cut; a larger
+# limit is read back a page at a time, by until. A relay that sends past the
+# limit is cut only after more than PAGE events, and so is capped.
+PAGE = 1000
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
@@ -415,12 +422,13 @@ async def fetch(
     client: Client, relays: list[str], filters: Sequence[Filter], until: float, pins: Pins
 ) -> list[Read]:
     """What each relay sends for the filters, each relay read at once, within
-    until. Each filter is its own REQ, with its limit, one at a time per
-    relay. Its events come from nostr-sdk's stream of the REQ, which loses
-    none; its end, EOSE or CLOSED with any reason, from the client's
-    notifications, which can drop a message under a flood: a relay whose end
-    is lost is late. A relay that sends more than the limit is capped and
-    has no EOSE; the first limit of its events are kept."""
+    until. Each filter is its own REQ, one at a time per relay, asking at
+    most PAGE events; a larger limit is read back by until. Its events come
+    from nostr-sdk's stream of the REQ, which loses none while an answer fits
+    one page (see PAGE); its end, EOSE or CLOSED with any reason, from the
+    client's notifications, which can drop a message under a flood: a relay
+    whose end is lost is late. A relay that sends more than the limit is
+    capped and has no EOSE; the first limit of its events are kept."""
     if not relays or not filters:
         return []
     # Taken before any REQ, so no end comes before it.
@@ -429,7 +437,6 @@ async def fetch(
     for url in urls:
         await client.add_relay(url)
     await client.try_connect(left(halfway(until)))
-    asked = [(limit_of(f), SdkFilter.from_json(json.dumps(f.as_json()))) for f in filters]
     answers: dict[tuple[str, str], Answer] = {}
 
     async def listen() -> None:
@@ -448,33 +455,57 @@ async def fetch(
         if relay is None or relay.status() != RelayStatus.CONNECTED:
             return Read(name, (), False, error="not reached")
         try:
-            for limit, sdk_filter in asked:
-                sub = secrets.token_hex(8)
-                answer = answers[(str(url), sub)] = Answer(
-                    sdk_filter, limit, partial(pins.holds, name)
-                )
-                target = ReqTarget.manual({url: [sdk_filter]})
-                stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
-                while (item := await stream.next()) is not None:
-                    if item.event is not None:
-                        answer.take(item.event)
-                    if pins.why(name) is not None:
-                        return Read(name, (), False)
-                    if item.error is not None and answer.error is None:
-                        answer.error = item.error
-                # The stream ends at EOSE, CLOSED or until; the notification
-                # of which may come after it.
-                if answer.error is None:
-                    with suppress(TimeoutError):
-                        await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
-                found += answer.events
-                capped = capped or answer.full or answer.matched >= limit
-                if answer.error is not None:
-                    return Read(name, tuple(found), False, capped, answer.error)
-                if relay.status() != RelayStatus.CONNECTED:
-                    return Read(name, tuple(found), False, capped, "disconnected")
-                if not answer.eose or answer.matched > limit:
-                    return Read(name, tuple(found), False, capped)
+            for filter in filters:
+                limit = limit_of(filter)
+                size = min(limit, PAGE)
+                got: dict[object, JsonObject] = {}  # by id
+                at = filter.until
+                while True:
+                    asked = replace(filter, until=at, limit=size).as_json()
+                    sdk_filter = SdkFilter.from_json(json.dumps(asked))
+                    sub = secrets.token_hex(8)
+                    answer = answers[(str(url), sub)] = Answer(
+                        sdk_filter, size, partial(pins.holds, name)
+                    )
+                    target = ReqTarget.manual({url: [sdk_filter]})
+                    stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
+                    while (item := await stream.next()) is not None:
+                        if item.event is not None:
+                            answer.take(item.event)
+                        if pins.why(name) is not None:
+                            return Read(name, (), False)
+                        if item.error is not None and answer.error is None:
+                            answer.error = item.error
+                    # The stream ends at EOSE, CLOSED or until; the notification
+                    # of which may come after it.
+                    if answer.error is None:
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
+                    new = [e for e in answer.events if e["id"] not in got]
+                    got.update((e["id"], e) for e in new)
+                    capped = capped or answer.full or answer.matched >= size == limit
+                    failed = answer.error
+                    if failed is None and relay.status() != RelayStatus.CONNECTED:
+                        failed = "disconnected"
+                    if failed is not None:
+                        return Read(name, (*found, *got.values()), False, capped, failed)
+                    if not answer.eose or answer.matched > size:
+                        capped = capped or answer.matched > size
+                        return Read(name, (*found, *got.values()), False, capped)
+                    if size == limit:
+                        break
+                    if len(got) >= limit:
+                        capped = True
+                        break
+                    if answer.matched < size:
+                        break
+                    # A full page of a larger limit: older events may follow.
+                    # Nothing new: one second holds more than a page, and no
+                    # until reaches past it.
+                    if not new:
+                        return Read(name, (*found, *got.values()), False, True)
+                    at = min(cast(int, e["created_at"]) for e in answer.events)
+                found += list(got.values())[:limit]
         except NostrSdkError as error:
             return Read(name, tuple(found), False, capped, said(error))
         return Read(name, tuple(found), True, capped)

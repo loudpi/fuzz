@@ -4,25 +4,46 @@ other relays still count. Each relay here is a WebSocket server on 127.0.0.1
 that sends the events it is given."""
 
 import asyncio
+import datetime
 import json
 import subprocess
 import sys
 import threading
 import time
 import unittest
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
+from typing import cast
+from unittest import mock
 
-from nostr_sdk import EventBuilder, Keys, Kind, Tag
+from nostr_sdk import (
+    Client,
+    Event,
+    EventBuilder,
+    Keys,
+    Kind,
+    RelayUrl,
+    ReqTarget,
+    Tag,
+    Timestamp,
+)
+from nostr_sdk import Filter as SdkFilter
 from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz.adapters import kept
 from loudpi.fuzz.adapters._pinned import LIGHT_TAGS, QUERY_BYTES, RELAY_BYTES, RELAY_TAGS
-from loudpi.fuzz.adapters.relays import MAX_EVENT, MAX_TAGS, NostrRelays
+from loudpi.fuzz.adapters.relays import (
+    EXIT_ON_EOSE,
+    MAX_EVENT,
+    MAX_TAGS,
+    PAGE,
+    Answer,
+    NostrRelays,
+)
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.ports import Filter, RelayAnswer
@@ -77,6 +98,50 @@ class Hostile:
                 await socket.send(f'["EOSE",{name}]')
         except ConnectionClosed:
             pass
+
+
+class Honest(Hostile):
+    """One relay that keeps to a REQ's until and limit, newest first; per_second
+    events to each second."""
+
+    def __init__(self, total: int, per_second: int = 3) -> None:
+        self.stored = []
+        for n in range(total):
+            at = 1_700_000_000 + n // per_second
+            builder = EventBuilder(Kind(1), f"{n:08d}").custom_created_at(Timestamp.from_secs(at))
+            self.stored.append((at, builder.finalize(KEYS).as_json()))
+        self.stored.reverse()
+        super().__init__([])
+        self.asked: list[dict[str, int]] = []
+
+    async def serve(self, socket: ServerConnection) -> None:
+        try:
+            async for message in socket:
+                asked = json.loads(message)
+                if asked[0] != "REQ":
+                    continue
+                name = json.dumps(asked[1])
+                wanted = asked[2]
+                self.asked.append(wanted)
+                until = wanted.get("until", 1 << 62)
+                page = [raw for at, raw in self.stored if at <= until][: wanted["limit"]]
+                for raw in page:
+                    await socket.send(f'["EVENT",{name},{raw}]')
+                await socket.send(f'["EOSE",{name}]')
+        except ConnectionClosed:
+            pass
+
+
+def large(urls: Sequence[str], cap: int) -> RelayAnswer:
+    """A query of up to cap events, its reader taking a millisecond for each."""
+    take = Answer.take
+
+    def slow(self: Answer, found: Event) -> None:
+        time.sleep(0.001)
+        take(self, found)
+
+    with mock.patch.object(Answer, "take", slow):
+        return NostrRelays(loopback=True).query([WANTED], urls, outbox=(), timeout=60.0, cap=cap)
 
 
 @contextmanager
@@ -174,6 +239,62 @@ class LargeAnswers(unittest.TestCase):
         (report,) = answer.reports
         self.assertEqual((report.eose, report.capped, len(report.ids)), (False, True, 500))
         self.assertEqual(answer.missed, tuple(urls))
+
+
+class LargeLimits(unittest.TestCase):
+    def test_a_slow_reader_gets_a_large_limit_whole(self) -> None:
+        relay = Honest(3000)
+        with relays(relay) as urls:
+            answer = large(urls, 5000)
+        (report,) = answer.reports
+        self.assertEqual((report.eose, report.capped, len(report.ids)), (True, False, 3000))
+        self.assertEqual({f["limit"] for f in relay.asked}, {PAGE})
+
+    def test_a_large_limit_is_reached_page_by_page(self) -> None:
+        with relays(Honest(2500)) as urls:
+            answer = large(urls, 2000)
+        (report,) = answer.reports
+        self.assertEqual((report.eose, report.capped, len(report.ids)), (True, True, 2000))
+
+    def test_more_than_a_page_in_one_second_is_not_whole(self) -> None:
+        with relays(Honest(1500, per_second=1500)) as urls:
+            answer = large(urls, 5000)
+        (report,) = answer.reports
+        self.assertEqual((report.eose, report.capped, len(report.ids)), (False, True, PAGE))
+
+    def test_a_relay_past_the_limit_of_a_page_is_not_whole(self) -> None:
+        with relays(Hostile([event(n=n) for n in range(4000)])) as urls:
+            answer = large(urls, 5000)
+        (report,) = answer.reports
+        self.assertEqual((report.eose, report.capped), (False, True))
+
+    def test_nostr_sdk_ends_a_lagged_stream_as_whole(self) -> None:
+        # What PAGE is for, with nostr-sdk alone: one REQ, 3000 events and
+        # EOSE, a reader that pauses at each. Some are lost, the stream ends
+        # and no error says so. When this fails, PAGE may go.
+        sent = 3000
+
+        async def read(url: RelayUrl) -> tuple[int, list[str]]:
+            client = cast(Callable[[], Client], Client)()
+            await client.add_relay(url)
+            await client.try_connect(datetime.timedelta(seconds=5))
+            target = ReqTarget.manual({url: [SdkFilter.from_json("{}")]})
+            stream = await client.stream_events(
+                target, "one", datetime.timedelta(seconds=60), EXIT_ON_EOSE()
+            )
+            got, errors = 0, []
+            while (item := await stream.next()) is not None:
+                got += item.event is not None
+                if item.error is not None:
+                    errors.append(item.error)
+                await asyncio.sleep(0.002)
+            await client.shutdown()
+            return got, errors
+
+        with relays(Hostile([event(n=n) for n in range(sent)])) as urls:
+            got, errors = asyncio.run(read(RelayUrl.parse(urls[0])))
+        self.assertLess(got, sent)
+        self.assertEqual(errors, [])
 
 
 class Limits(unittest.TestCase):
