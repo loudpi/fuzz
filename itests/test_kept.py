@@ -308,6 +308,17 @@ def closing(asked: list[object]) -> list[list[object]]:
 
 
 class Empty(unittest.TestCase):
+    def test_a_relay_that_holds_nothing_is_caught_up_with_and_without_nip77(self) -> None:
+        for negentropy in (True, False):
+            with self.subTest(negentropy=negentropy):
+                relay = SANDBOX[0].restartable(negentropy=negentropy)
+                with running() as (loop, _):
+                    loop.follow(relay.url, [publications(Keys.generate())])
+                    self.assertTrue(until(caught_up(loop, relay.url)))
+                    found = status(loop, relay.url)
+                    self.assertEqual((found.negentropy, found.error), (negentropy, None))
+                    self.assertIsNotNone(found.last)
+
     def test_a_relay_that_sends_no_eose_for_limit_0_alone_is_caught_up(self) -> None:
         with raw(rs_relay) as url, running() as (loop, _):
             loop.follow(url, [publications(Keys.generate())])
