@@ -5,12 +5,15 @@ that sends the events it is given."""
 
 import asyncio
 import json
+import subprocess
+import sys
 import threading
 import time
 import unittest
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from itertools import count
+from pathlib import Path
 
 from nostr_sdk import EventBuilder, Keys, Kind, Tag
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -106,6 +109,71 @@ def query(urls: Sequence[str], timeout: float = 20.0) -> RelayAnswer:
 
 def held(answer: RelayAnswer) -> int:
     return sum(len(json.dumps(e)) for e in answer.events)
+
+
+# The memory ten clients of a read hold, built in a process of their own, so
+# that no memory freed before is taken again.
+TEN_CLIENTS = """
+import asyncio
+from pathlib import Path
+
+from loudpi.fuzz.adapters._pinned import Pins
+from loudpi.fuzz.adapters.relays import new_client
+
+
+def resident() -> int:
+    lines = Path("/proc/self/status").read_text().splitlines()
+    return next(int(line.split()[1]) * 1024 for line in lines if line.startswith("VmRSS:"))
+
+
+async def main() -> None:
+    async with Pins() as pins:
+        before = resident()
+        made = [new_client(pins) for _ in range(10)]
+        print(resident() - before)
+        for client in made:
+            await client.shutdown()
+
+
+asyncio.run(main())
+"""
+
+
+class Memory(unittest.TestCase):
+    @unittest.skipUnless(Path("/proc/self/status").exists(), "reads /proc")
+    def test_a_client_of_a_read_takes_little_memory(self) -> None:
+        ran = subprocess.run(
+            [sys.executable, "-c", TEN_CLIENTS], capture_output=True, text=True, check=True
+        )
+        self.assertLess(int(ran.stdout), 40 * 1024 * 1024)
+
+
+class LargeAnswers(unittest.TestCase):
+    def test_eight_relays_at_the_cap_come_whole(self) -> None:
+        events = [event(n=n) for n in range(500)]
+        with relays(*[Hostile(events) for _ in range(8)]) as urls:
+            answer = query(urls)
+        self.assertEqual([(r.eose, len(r.ids)) for r in answer.reports], [(True, 500)] * 8)
+        self.assertEqual(len(answer.events), 500)
+
+    def test_a_relay_that_is_not_whole_says_so(self) -> None:
+        # More relays at once than the buffer is sized for: an end may be
+        # lost, and then its relay has no EOSE.
+        events = [event(n=n) for n in range(500)]
+        with relays(*[Hostile(events) for _ in range(24)]) as urls:
+            answer = query(urls)
+        for report in answer.reports:
+            if report.eose:
+                self.assertEqual(len(report.ids), 500)
+            else:
+                self.assertIn(report.relay, answer.missed)
+
+    def test_an_answer_past_the_cap_is_reported_cut(self) -> None:
+        with relays(Hostile([event(n=n) for n in range(1500)])) as urls:
+            answer = query(urls)
+        (report,) = answer.reports
+        self.assertEqual((report.eose, report.capped, len(report.ids)), (False, True, 500))
+        self.assertEqual(answer.missed, tuple(urls))
 
 
 class Limits(unittest.TestCase):

@@ -82,10 +82,13 @@ ENDS = (RelayMessageEnum.END_OF_STORED_EVENTS, RelayMessageEnum.CLOSED)
 # event in December 2026 was 2 kB with 13 tags.
 MAX_EVENT = 128 * 1024
 MAX_TAGS = 2000
-# The client's notification buffer, in messages: more than the smallest
-# events fit in a query's byte budget, so a flood from one relay does not push
-# another relay's EOSE out of it. The budget bounds what it holds.
-NOTES = 1 << 16
+# The client's notification buffer, in messages. A read takes its events from
+# the stream of each REQ. This buffer carries the REQ's EOSE or CLOSED, and a
+# relay whose end is pushed out of it is late, never whole (fetch()). It holds
+# what eight relays send for one REQ at the default cap, each event two
+# messages, with none read yet. A client holds all of it, about 170 bytes a
+# message, and each call makes a client: 1 << 16 took 11 MB each.
+NOTES = 1 << 13
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
