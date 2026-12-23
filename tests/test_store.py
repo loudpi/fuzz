@@ -707,6 +707,54 @@ class Followed(InMemory):
         self.assertEqual(ids(store), {e["id"] for e in records})
 
 
+class Deleted(InMemory):
+    """A followed filter's kind 5."""
+
+    named = Filter(kinds=(NOTE, DELETION), authors=(Q, K1))
+
+    def follow(self, caps: Caps) -> Store:
+        store = self.store(caps)
+        extra = frozenset({self.named})
+        store.follow(Follows(addresses=frozenset({X}), extra=extra))
+        return store
+
+    def deletion(self, key: str, at: int, gone: Event | None = None) -> Event:
+        target = str(gone["id"]) if gone else f"{at:064x}"
+        return event(DELETION, key, at, ("e", target))
+
+    def test_deletions_alone_push_out_no_record(self) -> None:
+        for caps in (Caps(events=3, followed=2), Caps(events=3)):
+            with self.subTest(caps=caps):
+                store = self.follow(caps)
+                held = record(K2, X)
+                store.add([held])
+                store.add([self.deletion(key, at) for at in range(10, 20) for key in (Q, K1)])
+                self.assertIn(held["id"], ids(store))
+                self.assertLessEqual(len(ids(store)), 3)
+
+    def test_a_note_a_dropped_kind_5_may_name_is_not_held_and_is_named(self) -> None:
+        store = self.follow(Caps(followed=1))
+        note = event(NOTE, Q, 5)
+        store.add([self.deletion(Q, 9, note), self.deletion(K1, 9)])
+        added = store.add([note])
+        self.assertEqual((added.kept, added.dropped, added.keys), ((), (note["id"],), ((Q, NOTE),)))
+        later = event(NOTE, Q, 10)
+        self.assertEqual(store.add([later]).kept, (later["id"],))
+
+    def test_a_kind_5_goes_only_after_the_note_it_names(self) -> None:
+        store = self.follow(Caps(followed=2))
+        note = event(NOTE, Q, 5)
+        deleted = self.deletion(Q, 9, note)
+        store.add([deleted, note])
+        added = store.add([event(NOTE, K1, 6)])
+        self.assertEqual(added.dropped, (note["id"],))
+        self.assertIn(deleted["id"], ids(store))
+
+
+class DeletedInFile(InFile, Deleted):
+    pass
+
+
 class FollowedInFile(InFile, Followed):
     pass
 

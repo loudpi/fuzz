@@ -107,18 +107,24 @@ records name two addresses or more is kept past `Caps.keys`, so only
 the program names, a kind Fuzz reads is kept by its own rule, and any other
 kind, and sets not followed, up to `Caps.extra` events or coordinates per
 key and kind, the newest staying. The events a named filter matches, other
-than address records, patron proofs, kind 5, mute lists and relay lists, are
+than address records, patron proofs, mute lists and relay lists, are
 followed events: at most `Caps.followed` in all, those stored longest ago
 going first. Past `Caps.events` events in all, those stored longest ago go
 first in this order: events of keys the program does not name that decide no
 payment, followed events, then the address records, patron proofs, kind 5,
 mute lists and relay lists of keys it does not name, and the address records
 naming a followed address. A followed event pushes out none of the last two
-groups. A kind 5 goes only after the events it names. The key and kind of a
+groups. A kind 5 goes only after the events it names, under either cap, and once
+one is dropped a followed event of its key no newer than it is not held, as
+it may be the one deleted. The key and kind of a
 dropped event are in `Missed.keys`. An event a cap of the whole store dropped
-is read again once the program names its key, or names a new filter matching
-it. A `FileStore` file of 0.3.0 or 0.4.0 opens,
+is read again once the program names its key, or names a filter that matches it where none before did. A `FileStore` file of 0.3.0 or 0.4.0 opens,
 and is brought to the layout that holds the filters named and the chain.
+
+Open: the keys and kinds a cap dropped are held in memory, so after a restart
+on a `FileStore` file a read answers as if whole. Past `Caps.refused` entries
+the oldest refused entry is forgotten, a dropped kind 5 among them, and an
+event it names is then held again.
 
 A `FileStore` is a `fuzz.ChainStore` too, which keeps a `fuzz.ChainKept`
 with a `fuzz.KeptBlock` per block: `kept.chain` keeps there the genesis,

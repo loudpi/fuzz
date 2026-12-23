@@ -19,6 +19,7 @@ from typing import cast
 from . import _fuzz as fuzz
 from . import keep
 from .events import addressable, replaceable
+from .events.deletion import DELETION
 from .keep import Caps, Change, Event
 from .memory import copied, ds, unique
 from .model.chain import Transaction
@@ -104,10 +105,13 @@ class Rows:
         # The ids of tier 1 under counted, once followed() read them.
         self.counted: Follows | None = None
         self.matched: set[str] = set()
+        # lost_deletion() by key, once read.
+        self.lost: dict[str, int] = {}
 
     def reset(self) -> None:
         """Forget what was counted, after a rollback."""
         self.size, self.scan, self.counted = None, None, None
+        self.lost.clear()
 
     def read(self, sql: str, *given: object) -> list[Event]:
         return [json.loads(text) for (text,) in self.db.execute(sql, given)]
@@ -155,6 +159,14 @@ class Rows:
             (self.size,) = self.db.execute("SELECT count(*) FROM held").fetchone()
         return self.size
 
+    def lost_deletion(self, key: str) -> int:
+        if key not in self.lost:
+            rows = self.db.execute(
+                "SELECT created_at FROM refused WHERE place = ?", (f"{DELETION}:{key}:",)
+            )
+            self.lost[key] = max((int(at) for (at,) in rows), default=-1)
+        return self.lost[key]
+
     def followed(self, follows: Follows) -> int:
         if not follows.extra:
             return 0
@@ -184,6 +196,8 @@ class Rows:
             return
         spared = tier == 3
         among = "IN" if tier == 2 else "NOT IN"
+        # A followed kind 5 is of tier 1.
+        kinds = keep.OWNED if tier == 1 else keep.DECIDING
         where = (
             f"key NOT IN {LISTED} AND address IN {LISTED}"
             if spared
@@ -193,7 +207,7 @@ class Rows:
         given = [json.dumps(sorted(found)) for found in (follows.keys, follows.addresses)]
         if not spared:
             given.append(json.dumps(sorted(follows.sets)))
-            given.append(json.dumps(sorted(keep.DECIDING)))
+            given.append(json.dumps(sorted(kinds)))
         after = self.cursors[tier]
         moving = True
         while True:
@@ -220,6 +234,8 @@ class Rows:
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
         self.db.execute("DELETE FROM refused WHERE id = ?", (id,))
+        if kind == DELETION:
+            self.lost.pop(key, None)
         single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
         address = keep.named(event) if kind == fuzz.ADDRESS_KIND else None
         self.db.execute(
@@ -301,6 +317,9 @@ class Rows:
             "INSERT INTO refused (id, created_at, place, whole) VALUES (?, ?, ?, ?)",
             (entry.id, str(entry.created_at), entry.place, whole),
         )
+        kind, key, _ = entry.place.split(":", 2)
+        if int(kind) == DELETION:
+            self.lost.pop(key, None)
         (count,) = self.db.execute("SELECT count(*) FROM refused").fetchone()
         if count > cap:
             self.db.execute(
@@ -411,6 +430,7 @@ class FileStore:
                         json.dumps(sorted((f.as_json() for f in follows.extra), key=json.dumps)),
                     ],
                 )
+            self.rows.lost.clear()
             self.follows = follows
 
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:

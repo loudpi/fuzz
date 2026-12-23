@@ -12,6 +12,7 @@ from typing import Any
 from . import _fuzz as fuzz
 from . import keep
 from .events import addressable, replaceable
+from .events.deletion import DELETION
 from .events.tags import values
 from .keep import Caps, Change, Event
 from .ports import Added, Filter, Follows, Refused
@@ -35,6 +36,8 @@ class Tables:
         self.asides: dict[str, dict[str, Event]] = {}
         # The ids of the refused entries the whole store's cap made.
         self.whole: dict[str, None] = {}
+        # The created_at of each refused kind 5, by key and id.
+        self.deletions: dict[str, dict[str, int]] = {}
         # The ids held not own() under scan, in the order stored, by
         # keep.tier().
         self.scan: Follows | None = None
@@ -67,6 +70,9 @@ class Tables:
 
     def total(self) -> int:
         return len(self.held)
+
+    def lost_deletion(self, key: str) -> int:
+        return max(self.deletions.get(key, {}).values(), default=-1)
 
     def followed(self, follows: Follows) -> int:
         self.sort(follows)
@@ -155,6 +161,9 @@ class Tables:
             return
         self.forget(entry.id)
         self.refusals[entry.id] = entry
+        kind, key, _ = entry.place.split(":", 2)
+        if int(kind) == DELETION:
+            self.deletions.setdefault(key, {})[entry.id] = entry.created_at
         if whole:
             self.whole[entry.id] = None
         while len(self.refusals) > cap:
@@ -165,7 +174,9 @@ class Tables:
         entry = self.refusals.pop(id, None)
         self.whole.pop(id, None)
         if entry is not None:
-            drop(self.asides, entry.place.split(":", 2)[1], id)
+            key = entry.place.split(":", 2)[1]
+            drop(self.asides, key, id)
+            self.deletions.get(key, {}).pop(id, None)
 
     def apply(self, change: Change, cap: int) -> None:
         for id in change.remove:

@@ -26,16 +26,19 @@ and Bitcoin address. Every other event Fuzz reads stays up to its cap:
 - the events a filter of Follows.extra matches, the filters the program
   names beside the Fuzz kinds: of a kind above, by its rule; of any other
   kind, and sets not followed, Caps.extra per key and kind, the newest
-  staying, a followed set counting for none. Those of DECIDING kinds are
-  own(). The rest are followed events, Caps.followed of them in all, the
-  one stored longest ago going past it;
+  staying, a followed set counting for none. Those of OWNED kinds are
+  own(). The rest, kind 5 among them, are followed events, Caps.followed of
+  them in all, the one stored longest ago going past it;
 - the whole store: Caps.events. Past it an event not own() goes, the one
   stored longest ago of the first of these with any left: the derived
   events that decide no payment; the followed events; the derived address
   records, patron proofs, kind 5, mute lists and relay lists; and the
   address records naming a followed address. So a followed event pushes
-  out none that decides a payment. A kind 5 naming a held event goes only
-  after that event, so not while that event is own(). Taking a record can
+  out none that decides a payment. Under either cap a kind 5 naming a held
+  event goes only after that event, so not while that event is own(). Once
+  a kind 5 of a key is dropped, a followed event of that key no newer than
+  it is not held, as the kind 5 may name it: a deleted event does not come
+  back as live, and reads of the key and kind are missed. Taking a record can
   change what terms.bitcoin_address_of answers. With none left, the
   arriving event goes and the store is full. A follow() under which an
   event a cap of the whole store took is own() forgets its refused entry,
@@ -71,6 +74,9 @@ KINDS = frozenset(
 MUTE_LIST = 10000  # NIP-51
 # The kinds that decide a payment, or whom a program pays.
 DECIDING = frozenset({fuzz.ADDRESS_KIND, fuzz.PATRON_PROOF_KIND, DELETION, MUTE_LIST, RELAY_LIST})
+# The kinds of DECIDING a followed filter's events of which are own(): a
+# key writes many kind 5, so those are followed events.
+OWNED = DECIDING - {DELETION}
 # The prefixes of a bech32 Bitcoin address string: mainnet, test networks, regtest.
 BECH32 = ("bc1", "tb1", "bcrt1")
 
@@ -162,6 +168,10 @@ class Held(Protocol):
         """How many held events are of tier() 1."""
         ...
 
+    def lost_deletion(self, key: str) -> int:
+        """The largest created_at of the refused kind 5 of key, or -1."""
+        ...
+
     def derived(self, follows: Follows, tier: int) -> Iterator[Event]:
         """The held events not own() of the tier(), in the order stored."""
         ...
@@ -197,10 +207,10 @@ def extra(event: Event, follows: Follows) -> bool:
 
 def own(event: Event, follows: Follows) -> bool:
     """The event is of the program's own keys, of a set it follows, or of
-    a DECIDING kind and one a filter it names matches."""
+    an OWNED kind and one a filter it names matches."""
     if event["pubkey"] in follows.keys or place(event) in follows.sets:
         return True
-    return event["kind"] in DECIDING and extra(event, follows)
+    return event["kind"] in OWNED and extra(event, follows)
 
 
 def spared(event: Event, follows: Follows) -> bool:
@@ -210,14 +220,15 @@ def spared(event: Event, follows: Follows) -> bool:
 
 def tier(event: Event, follows: Follows) -> int:
     """When the whole store's cap takes an event not own(): 0 first, a
-    derived event that decides no payment; 1, one a filter the program
-    names matches; 2, a derived event of a DECIDING kind; 3, a record
-    spared()."""
+    derived event that decides no payment; 1, a followed event, one a filter
+    the program names matches; 2, a derived event of a DECIDING kind; 3, a
+    record spared()."""
     if spared(event, follows):
         return 3
-    if event["kind"] in DECIDING:
+    followed = extra(event, follows)
+    if event["kind"] in DECIDING and not (followed and event["kind"] == DELETION):
         return 2
-    return int(extra(event, follows))
+    return int(followed)
 
 
 def regained(refused: Refused, follows: Follows) -> bool:
@@ -225,7 +236,7 @@ def regained(refused: Refused, follows: Follows) -> bool:
     kind, key, _ = refused.place.split(":", 2)
     if key in follows.keys or refused.place in follows.sets:
         return True
-    return int(kind) in DECIDING and any(covers(filter, refused) for filter in follows.extra)
+    return int(kind) in OWNED and any(covers(filter, refused) for filter in follows.extra)
 
 
 def opened(refused: Refused, before: Follows, after: Follows) -> bool:
@@ -315,6 +326,13 @@ def decide(held: Held, event: Event, follows: Follows, caps: Caps) -> Change:
     fuzzed = kind in KINDS and (kind != SET or place(event) in follows.sets)
     if not fuzzed and not extra(event, follows):
         return Change(refuse=(entry(event),))
+    if (
+        kind != DELETION
+        and not own(event, follows)
+        and extra(event, follows)
+        and event["created_at"] <= held.lost_deletion(event["pubkey"])
+    ):
+        return dropping(event, key=True, at=addressable(kind))
     single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
     older = held.at(place(event)) if single else None
     if older is not None:
@@ -452,18 +470,28 @@ def evict(held: Held, arriving: Sequence[Event], follows: Follows, caps: Caps) -
     full."""
     # A store holding no more than Caps.followed need not count them.
     if held.total() > caps.followed and held.followed(follows) > caps.followed:
-        oldest = next(held.derived(follows, 1), None)
-        if oldest is not None:
-            return taking(oldest, full=False)
+        gone = next_taken(held, follows, (1,))
+        if gone is not None:
+            return taking(gone, full=False)
     if held.total() <= caps.events:
         return Change()
-    for turn in range(4):
+    gone = next_taken(held, follows, range(4))
+    if gone is not None:
+        return taking(gone, full=False)
+    gone = next((e for e in arriving if held.event(e["id"]) is not None), None)
+    return Change() if gone is None else taking(gone, full=True)
+
+
+def next_taken(held: Held, follows: Follows, tiers: Sequence[int]) -> Event | None:
+    """The event a cap of the whole store takes next of tiers: the first
+    stored, or for a kind 5 naming held events the first of those, a kind 5
+    naming one own() left where it is."""
+    for turn in tiers:
         for found in held.derived(follows, turn):
             named = named_held(held, found) if found["kind"] == DELETION else []
             if not any(own(e, follows) for e in named):
-                return taking((*named, found)[0], full=False)
-    gone = next((e for e in arriving if held.event(e["id"]) is not None), None)
-    return Change() if gone is None else taking(gone, full=True)
+                return (*named, found)[0]
+    return None
 
 
 def taking(gone: Event, *, full: bool) -> Change:
