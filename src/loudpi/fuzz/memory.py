@@ -12,6 +12,7 @@ from typing import Any
 from . import _fuzz as fuzz
 from . import keep
 from .events import addressable, replaceable
+from .events.deletion import DELETION
 from .events.tags import values
 from .keep import Caps, Change, Event
 from .ports import Added, Filter, Follows, Refused
@@ -35,10 +36,12 @@ class Tables:
         self.asides: dict[str, dict[str, Event]] = {}
         # The ids of the refused entries the whole store's cap made.
         self.whole: dict[str, None] = {}
-        # The ids held not own() under scan, in the order stored: the
-        # records spared() at True, every other at False.
+        # The created_at of each refused kind 5, by key and id.
+        self.deletions: dict[str, dict[str, int]] = {}
+        # The ids held not own() under scan, in the order stored, by
+        # keep.tier().
         self.scan: Follows | None = None
-        self.queues: dict[bool, dict[str, None]] = {False: {}, True: {}}
+        self.queues: tuple[dict[str, None], ...] = ({}, {}, {}, {})
 
     def event(self, id: str) -> Event | None:
         return self.held.get(id)
@@ -68,16 +71,26 @@ class Tables:
     def total(self) -> int:
         return len(self.held)
 
-    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
+    def lost_deletion(self, key: str) -> int:
+        return max(self.deletions.get(key, {}).values(), default=-1)
+
+    def followed(self, follows: Follows) -> int:
+        self.sort(follows)
+        return len(self.queues[1])
+
+    def derived(self, follows: Follows, tier: int) -> Iterator[Event]:
+        self.sort(follows)
+        return (self.held[id] for id in self.queues[tier])
+
+    def sort(self, follows: Follows) -> None:
         if follows != self.scan:
-            self.scan, self.queues = follows, {False: {}, True: {}}
+            self.scan, self.queues = follows, ({}, {}, {}, {})
             for event in self.held.values():
                 self.queue(event)
-        return (self.held[id] for id in self.queues[spared])
 
     def queue(self, event: Event) -> None:
         if self.scan is not None and not keep.own(event, self.scan):
-            self.queues[keep.spared(event, self.scan)][event["id"]] = None
+            self.queues[keep.tier(event, self.scan)][event["id"]] = None
 
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
@@ -104,7 +117,7 @@ class Tables:
             drop(self.tagged, (kind, key, d), id)
         if kind == fuzz.ADDRESS_KIND:
             drop(self.records, keep.named(event), id)
-        for queue in self.queues.values():
+        for queue in self.queues:
             queue.pop(id, None)
 
     def pool(self, filter: Filter) -> list[Event] | None:
@@ -148,6 +161,9 @@ class Tables:
             return
         self.forget(entry.id)
         self.refusals[entry.id] = entry
+        kind, key, _ = entry.place.split(":", 2)
+        if int(kind) == DELETION:
+            self.deletions.setdefault(key, {})[entry.id] = entry.created_at
         if whole:
             self.whole[entry.id] = None
         while len(self.refusals) > cap:
@@ -158,7 +174,9 @@ class Tables:
         entry = self.refusals.pop(id, None)
         self.whole.pop(id, None)
         if entry is not None:
-            drop(self.asides, entry.place.split(":", 2)[1], id)
+            key = entry.place.split(":", 2)[1]
+            drop(self.asides, key, id)
+            self.deletions.get(key, {}).pop(id, None)
 
     def apply(self, change: Change, cap: int) -> None:
         for id in change.remove:

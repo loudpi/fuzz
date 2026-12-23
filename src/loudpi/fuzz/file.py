@@ -19,6 +19,7 @@ from typing import cast
 from . import _fuzz as fuzz
 from . import keep
 from .events import addressable, replaceable
+from .events.deletion import DELETION
 from .keep import Caps, Change, Event
 from .memory import copied, ds, unique
 from .model.chain import Transaction
@@ -97,14 +98,20 @@ class Rows:
         self.db = db
         # How many events are held, once counted; None after a rollback.
         self.size: int | None = None
-        # For derived(): the Follows of the last scan, and for spared and the
-        # rest, the n before which no such row is held not own() under it.
+        # For derived(): the Follows of the last scan, and for each keep.tier()
+        # the n before which no such row is held not own() under it.
         self.scan: Follows | None = None
-        self.cursors: dict[bool, int] = {False: 0, True: 0}
+        self.cursors: dict[int, int] = {0: 0, 1: 0, 2: 0, 3: 0}
+        # The ids of tier 1 under counted, once followed() read them.
+        self.counted: Follows | None = None
+        self.matched: set[str] = set()
+        # lost_deletion() by key, once read.
+        self.lost: dict[str, int] = {}
 
     def reset(self) -> None:
         """Forget what was counted, after a rollback."""
-        self.size, self.scan = None, None
+        self.size, self.scan, self.counted = None, None, None
+        self.lost.clear()
 
     def read(self, sql: str, *given: object) -> list[Event]:
         return [json.loads(text) for (text,) in self.db.execute(sql, given)]
@@ -152,23 +159,56 @@ class Rows:
             (self.size,) = self.db.execute("SELECT count(*) FROM held").fetchone()
         return self.size
 
-    def derived(self, follows: Follows, spared: bool) -> Iterator[Event]:
-        """From the cursor on, a few rows at a time, those a filter of
-        follows.extra matches left out after they are read. The cursor
+    def lost_deletion(self, key: str) -> int:
+        if key not in self.lost:
+            rows = self.db.execute(
+                "SELECT created_at FROM refused WHERE place = ?", (f"{DELETION}:{key}:",)
+            )
+            self.lost[key] = max((int(at) for (at,) in rows), default=-1)
+        return self.lost[key]
+
+    def followed(self, follows: Follows) -> int:
+        if not follows.extra:
+            return 0
+        if follows != self.counted:
+            sql, given = "SELECT event FROM held", []
+            if all(f.kinds and f.authors for f in follows.extra):
+                sql += f" WHERE kind IN {LISTED} AND key IN {LISTED}"
+                kinds = {kind for f in follows.extra for kind in f.kinds}
+                authors = {key for f in follows.extra for key in f.authors}
+                given = [json.dumps(sorted(kinds)), json.dumps(sorted(authors))]
+            rows = self.db.execute(sql, given)
+            found = (json.loads(text) for (text,) in rows)
+            self.matched = {
+                e["id"] for e in found if not keep.own(e, follows) and keep.tier(e, follows) == 1
+            }
+            self.counted = follows
+        return len(self.matched)
+
+    def derived(self, follows: Follows, tier: int) -> Iterator[Event]:
+        """From the cursor on, a few rows at a time, those keep.own() or of
+        another tier left out after they are read. The cursor
         passes each row left out before the first one given, and once none
         is left the last row held, as n is never reused."""
         if follows != self.scan:
-            self.scan, self.cursors = follows, {False: 0, True: 0}
+            self.scan, self.cursors = follows, {0: 0, 1: 0, 2: 0, 3: 0}
+        if tier == 1 and not follows.extra:
+            return
+        spared = tier == 3
+        among = "IN" if tier == 2 else "NOT IN"
+        # A followed kind 5 is of tier 1.
+        kinds = keep.OWNED if tier == 1 else keep.DECIDING
         where = (
             f"key NOT IN {LISTED} AND address IN {LISTED}"
             if spared
             else f"key NOT IN {LISTED} AND (address IS NULL OR address NOT IN {LISTED})"
-            f" AND (place IS NULL OR place NOT IN {LISTED})"
+            f" AND (place IS NULL OR place NOT IN {LISTED}) AND kind {among} {LISTED}"
         )
         given = [json.dumps(sorted(found)) for found in (follows.keys, follows.addresses)]
         if not spared:
             given.append(json.dumps(sorted(follows.sets)))
-        after = self.cursors[spared]
+            given.append(json.dumps(sorted(kinds)))
+        after = self.cursors[tier]
         moving = True
         while True:
             rows = self.db.execute(
@@ -178,22 +218,24 @@ class Rows:
             if not rows:
                 if moving:
                     (last,) = self.db.execute("SELECT coalesce(max(n), 0) FROM held").fetchone()
-                    self.cursors[spared] = max(after, last + 1)
+                    self.cursors[tier] = max(after, last + 1)
                 return
             for n, text in rows:
                 event = json.loads(text)
-                if keep.extra(event, follows):
+                if keep.own(event, follows) or keep.tier(event, follows) != tier:
                     if moving:
-                        self.cursors[spared] = n + 1
+                        self.cursors[tier] = n + 1
                     continue
                 if moving:
-                    self.cursors[spared], moving = n, False
+                    self.cursors[tier], moving = n, False
                 yield event
             after = rows[-1][0] + 1
 
     def put(self, event: Event) -> None:
         id, kind, key = event["id"], event["kind"], event["pubkey"]
         self.db.execute("DELETE FROM refused WHERE id = ?", (id,))
+        if kind == DELETION:
+            self.lost.pop(key, None)
         single = kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind)
         address = keep.named(event) if kind == fuzz.ADDRESS_KIND else None
         self.db.execute(
@@ -209,11 +251,15 @@ class Rows:
         self.db.executemany(
             "INSERT INTO ds VALUES (?, ?, ?, ?)", [(kind, key, d, id) for d in ds(event)]
         )
+        if self.counted is not None and not keep.own(event, self.counted):
+            if keep.tier(event, self.counted) == 1:
+                self.matched.add(id)
 
     def take(self, id: str) -> None:
         gone = self.db.execute("DELETE FROM held WHERE id = ?", (id,)).rowcount
         if self.size is not None:
             self.size -= gone
+        self.matched.discard(id)
         self.db.execute("DELETE FROM ds WHERE id = ?", (id,))
 
     def pool(self, filter: Filter) -> list[Event] | None:
@@ -271,8 +317,13 @@ class Rows:
             "INSERT INTO refused (id, created_at, place, whole) VALUES (?, ?, ?, ?)",
             (entry.id, str(entry.created_at), entry.place, whole),
         )
+        kind, key, _ = entry.place.split(":", 2)
+        if int(kind) == DELETION:
+            self.lost.pop(key, None)
         (count,) = self.db.execute("SELECT count(*) FROM refused").fetchone()
         if count > cap:
+            # A forgotten kind 5 refuses nothing.
+            self.lost.clear()
             self.db.execute(
                 "DELETE FROM refused WHERE n IN (SELECT n FROM refused ORDER BY n LIMIT ?)",
                 (count - cap,),
@@ -333,6 +384,8 @@ class FileStore:
                 for sql in CHAIN:
                     self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
+            # For lost_deletion(). An index changes no layout.
+            self.db.execute("CREATE INDEX IF NOT EXISTS refused_place ON refused (place)")
             for keys, addresses, sets, extra in self.db.execute(
                 "SELECT keys, addresses, sets, extra FROM follows"
             ):
@@ -381,6 +434,7 @@ class FileStore:
                         json.dumps(sorted((f.as_json() for f in follows.extra), key=json.dumps)),
                     ],
                 )
+            self.rows.lost.clear()
             self.follows = follows
 
     def add(self, events: Sequence[Mapping[str, object]]) -> Added:

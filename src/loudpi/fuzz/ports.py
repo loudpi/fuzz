@@ -315,7 +315,7 @@ class Follows:
     addresses followed, as the strings that name them, bech32 in lower case;
     the set coordinates followed, their items among them; and the filters
     the program names beside the Fuzz kinds, whose events a store keeps as
-    the program's own."""
+    keep does."""
 
     keys: frozenset[Key] = frozenset()
     addresses: frozenset[str] = frozenset()

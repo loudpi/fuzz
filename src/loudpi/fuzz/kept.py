@@ -237,7 +237,7 @@ class Lag:
     """How far the kept mode is behind: each relay followed, the chain,
     each key and kind a store cap dropped events of that a filter followed
     may match, whether the store dropped an event as it held only the events
-    of the keys, sets and filters the program names, the largest behind of the read
+    of the keys and sets the program names, the largest behind of the read
     relays, and how many outbox relays are not caught up."""
 
     relays: tuple[RelayLag, ...]

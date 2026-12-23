@@ -1006,6 +1006,18 @@ class Lags(unittest.TestCase):
         rig.settle()
         self.assertEqual(rig.kept.lag().capped, ())
 
+    def test_a_read_of_a_followed_filter_reports_what_its_total_cap_took(self) -> None:
+        p, q = Party(), Party()
+        notes = Filter(kinds=(1,), authors=(q.key,))
+        first, second = (q.sign(Draft(1, (), text)) for text in ("a", "b"))
+        rig = Rig([first], publishers=[p.key], filters=[notes], caps=Caps(followed=1))
+        rig.settle()
+        rig.relays.events.append(second)
+        rig.settle()
+        found = rig.kept.relays.query([notes], [READ], outbox=[], timeout=5.0)
+        self.assertIn(q.key, found.keys)
+        self.assertIn((q.key, 1), rig.kept.lag().capped)
+
     def test_derived_keys_go_first_then_the_store_is_full_of_the_program_s_own(self) -> None:
         p, a = Party(), Party()
         events = [p.record(), p.publication(1, at=1), a.record()]

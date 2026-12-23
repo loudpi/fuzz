@@ -660,6 +660,124 @@ class Extra(InMemory):
         self.assertEqual(store.items([mutes]), ())
 
 
+class Followed(InMemory):
+    """Events of a filter the program names that decide no payment."""
+
+    named = Filter(kinds=(NOTE,), authors=(Q, K1))
+
+    def follows(self, *keys: Key) -> Follows:
+        extra = frozenset({self.named})
+        return Follows(keys=frozenset(keys), addresses=frozenset({X}), extra=extra)
+
+    def test_past_their_total_cap_the_oldest_goes_and_is_named(self) -> None:
+        store = self.store(Caps(followed=2))
+        store.follow(self.follows())
+        notes = [event(NOTE, Q, 1), event(NOTE, K1, 2), event(NOTE, Q, 3)]
+        store.add(notes[:2])
+        added = store.add(notes[2:])
+        self.assertEqual(
+            (added.dropped, added.keys, added.full), ((notes[0]["id"],), ((Q, NOTE),), False)
+        )
+        self.assertEqual(ids(store), {e["id"] for e in notes[1:]})
+
+    def test_they_count_for_none_once_their_key_is_named(self) -> None:
+        store = self.store(Caps(followed=1))
+        store.follow(self.follows())
+        store.add([event(NOTE, Q, 1)])
+        store.follow(self.follows(Q))
+        self.assertEqual(store.add([event(NOTE, Q, 2)]).dropped, ())
+
+    def test_they_push_out_no_record_and_no_proof(self) -> None:
+        store = self.store(Caps(events=3))
+        store.follow(self.follows())
+        decides = [record(K1, X), record(K2, "bcrt1qother"), event(PROOF, P, 1, ("d", "c" * 64))]
+        store.add(decides)
+        note = event(NOTE, Q, 1)
+        added = store.add([note])
+        self.assertEqual((added.dropped, added.full), ((note["id"],), False))
+        self.assertEqual(ids(store), {e["id"] for e in decides})
+
+    def test_they_go_before_an_arriving_record_does(self) -> None:
+        store = self.store(Caps(events=2))
+        store.follow(self.follows())
+        notes = [event(NOTE, Q, 1), event(NOTE, K1, 2)]
+        store.add(notes)
+        records = [record(K2, X), record(K3, "bcrt1qother")]
+        store.add(records)
+        self.assertEqual(ids(store), {e["id"] for e in records})
+
+
+class Deleted(InMemory):
+    """A followed filter's kind 5."""
+
+    named = Filter(kinds=(NOTE, DELETION), authors=(Q, K1))
+
+    def follow(self, caps: Caps) -> Store:
+        store = self.store(caps)
+        extra = frozenset({self.named})
+        store.follow(Follows(addresses=frozenset({X}), extra=extra))
+        return store
+
+    def deletion(self, key: str, at: int, gone: Event | None = None) -> Event:
+        target = str(gone["id"]) if gone else f"{at:064x}"
+        return event(DELETION, key, at, ("e", target))
+
+    def test_deletions_alone_push_out_no_record(self) -> None:
+        for caps in (Caps(events=3, followed=2), Caps(events=3)):
+            with self.subTest(caps=caps):
+                store = self.follow(caps)
+                held = record(K2, X)
+                store.add([held])
+                store.add([self.deletion(key, at) for at in range(10, 20) for key in (Q, K1)])
+                self.assertIn(held["id"], ids(store))
+                self.assertLessEqual(len(ids(store)), 3)
+
+    def test_a_note_a_dropped_kind_5_may_name_is_not_held_and_is_named(self) -> None:
+        store = self.follow(Caps(followed=1))
+        note = event(NOTE, Q, 5)
+        store.add([self.deletion(Q, 9, note), self.deletion(K1, 9)])
+        added = store.add([note])
+        self.assertEqual((added.kept, added.dropped, added.keys), ((), (note["id"],), ((Q, NOTE),)))
+        later = event(NOTE, Q, 10)
+        self.assertEqual(store.add([later]).kept, (later["id"],))
+
+    def test_a_kind_5_goes_only_after_the_note_it_names(self) -> None:
+        store = self.follow(Caps(followed=2))
+        note = event(NOTE, Q, 5)
+        deleted = self.deletion(Q, 9, note)
+        store.add([deleted, note])
+        added = store.add([event(NOTE, K1, 6)])
+        self.assertEqual(added.dropped, (note["id"],))
+        self.assertIn(deleted["id"], ids(store))
+
+    def test_a_kind_5_the_refused_table_forgot_refuses_nothing(self) -> None:
+        store = self.follow(Caps(followed=1, refused=2))
+        note = event(NOTE, Q, 5)
+        store.add([self.deletion(Q, 9, note), self.deletion(K1, 9)])
+        self.assertEqual(store.add([event(NOTE, Q, 4)]).kept, ())
+        store.add([event(FILES, Q, at) for at in (1, 2)])
+        self.assertEqual(store.add([note]).kept, (note["id"],))
+
+    def test_the_followed_cap_takes_no_record_a_kind_5_names(self) -> None:
+        store = self.store(Caps(followed=1))
+        extra = frozenset({Filter(kinds=(DELETION,), authors=(K1,))})
+        store.follow(Follows(addresses=frozenset({X}), extra=extra))
+        held = record(K1, X)
+        first, second = self.deletion(K1, 2, held), self.deletion(K1, 3)
+        store.add([held, first])
+        added = store.add([second])
+        self.assertEqual(added.dropped, (second["id"],))
+        self.assertEqual(ids(store), {held["id"], first["id"]})
+
+
+class DeletedInFile(InFile, Deleted):
+    pass
+
+
+class FollowedInFile(InFile, Followed):
+    pass
+
+
 class NewestInFile(InFile, Newest):
     pass
 
