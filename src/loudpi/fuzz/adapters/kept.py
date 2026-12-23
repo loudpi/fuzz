@@ -102,7 +102,7 @@ from ..network import relay_url
 from ..ports import CAP, Filter, Store
 from . import USER_AGENT, _reqs, outbound
 from ._pinned import RELAY_BYTES, Pins, limits
-from .relays import ENDS, EXIT_ON_EOSE, Answer, oversized, said
+from .relays import ENDS, EXIT_ON_EOSE, Answer, oversized, relay_options, said
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +135,6 @@ SAID = 200
 NOTICES = 60.0
 STOPPED = "the loop's listener stopped"
 # nostr-sdk's generated binding leaves these constructors unannotated.
-NO_RECONNECT = cast(Callable[[], RelayOptions], RelayOptions)().reconnect(False)
 DOWN = cast(Callable[[], SyncOptions], SyncOptions)().direction(SyncDirection.DOWN).dry_run()
 
 
@@ -472,7 +471,7 @@ class Loop:
 
     def options(self) -> RelayOptions:
         """What each relay is added with."""
-        return NO_RECONNECT.proxy(self.pins.proxy()).limits(limits())
+        return relay_options(self.pins)
 
     def stopped(self) -> bool:
         return self.listener is not None and self.listener.done()

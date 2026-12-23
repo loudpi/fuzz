@@ -136,6 +136,10 @@ class BunkerSigner(KeyHolder):
         self._key = Key(key)
 
     def _connect(self, pins: Pins) -> NostrConnect:
+        # nostr-sdk's reconnect stays on, unlike in adapters/relays.py: the
+        # bunker's owner may take a while to approve, and a relay that drops
+        # meanwhile must not fail the call. NostrConnect has no shutdown, so
+        # one of its relay connections may outlive the call.
         options = (
             cast(Callable[[], RelayOptions], RelayOptions)().proxy(pins.proxy()).limits(limits())
         )

@@ -1,9 +1,18 @@
 """The relay adapter against real nak relays on 127.0.0.1."""
 
 import asyncio
+import selectors
+import socket
 import threading
+import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from unittest import mock
 
+from nostr_sdk import Proxy
+
+from loudpi.fuzz.adapters._pinned import Pins
 from loudpi.fuzz.adapters.relays import NostrRelays
 from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.model.values import RefusedError
@@ -198,6 +207,62 @@ class Outbox(unittest.TestCase):
             self.assertEqual(found.outboxes, ((author, (write,)),))
             self.assertEqual([r.relay for r in found.reports], [read, write])
             self.assertTrue(all(r.eose for r in found.reports))
+
+
+@contextmanager
+def proxy_ports() -> Iterator[set[int]]:
+    """The port of each proxy a nostr-sdk client is given, while entered."""
+    ports: set[int] = set()
+    proxy = Pins.proxy
+
+    def recorded(pins: Pins) -> Proxy:
+        assert pins.server is not None
+        ports.add(pins.server.sockets[0].getsockname()[1])
+        return proxy(pins)
+
+    with mock.patch.object(Pins, "proxy", recorded):
+        yield ports
+
+
+def knocks(ports: set[int], seconds: float) -> int:
+    """The connections made to the ports within seconds, each listened on."""
+    listeners: list[socket.socket] = []
+    with selectors.DefaultSelector() as waiting:
+        for port in ports:
+            listener = socket.socket()
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            waiting.register(listener, selectors.EVENT_READ)
+            listeners.append(listener)
+        count = 0
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            for found, _ in waiting.select(left):
+                assert isinstance(found.fileobj, socket.socket)
+                found.fileobj.accept()[0].close()
+                count += 1
+    for listener in listeners:
+        listener.close()
+    return count
+
+
+class NoRetryAfterACall(unittest.TestCase):
+    """A call's relay connections end with the call. nostr-sdk tries a
+    connection it keeps again after 10 seconds, at the proxy of its call."""
+
+    def test_no_relay_connection_is_tried_again_after_many_calls(self) -> None:
+        key = Key()
+        note = key.sign(1)
+        asked = [Filter(kinds=(1,)), Filter(kinds=(0,))]
+        with relay() as a, relay() as b, relay() as c, relay() as d:
+            with proxy_ports() as ports:
+                relays = NostrRelays(loopback=True)
+                for _ in range(300):
+                    relays.query(asked, [a, b, c, d], outbox=(), timeout=10.0)
+                for _ in range(100):
+                    relays.send(note, [a, b, c, d], timeout=10.0)
+            self.assertEqual(knocks(ports, 30.0), 0)
 
 
 class OneLoopPerCall(unittest.TestCase):
