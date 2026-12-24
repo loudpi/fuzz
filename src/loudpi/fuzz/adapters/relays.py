@@ -32,7 +32,8 @@ the call's relays together, may send is cut and missed, its report says why,
 and a query keeps none of its events. An event past MAX_EVENT bytes or
 MAX_TAGS tags is left out alone, and its relay's report names the event's kind
 and claimed author in too_large. Past the tags a query may hold,
-events of many tags are left out and their relay is capped. An event that
+events of many tags, or of tags of many strings, are left out and their
+relay is capped. An event that
 matches no filter asked, or whose id or signature does not hold, is left out
 and not reported.
 """
@@ -72,7 +73,7 @@ from ..network import relay_url
 from ..ports import CAP, Filter, Outcome, OutcomeStatus, RelayAnswer, RelayReport
 from . import outbound
 from ._loop import run_call
-from ._pinned import Pins, limits
+from ._pinned import QUERY_BYTES, RELAY_BYTES, Pins, limits
 
 # A REQ's stream ends at the relay's EOSE: its stored events, no live
 # subscription. nostr-sdk's generated binding leaves this constructor
@@ -135,11 +136,34 @@ def outcome(server: str, message: str) -> Outcome:
 
 
 class NostrRelays:
-    """Nostr relays on nostr-sdk: the relay adapter of fuzz.Client."""
+    """Nostr relays on nostr-sdk: the relay adapter of fuzz.Client.
 
-    def __init__(self, *, loopback: bool = False) -> None:
+    relay_bytes and query_bytes bound what one query takes from one relay and
+    from all of them, at most and by default 2 MiB and 8 MiB; each relay may
+    send up to 256 KiB, or relay_bytes if less, once query_bytes are spent.
+    Parsed events take more memory than their bytes: measured, long content
+    1 time, a follow list 3 times, and many short tags or strings up to 12
+    times. So a program counts that one query may hold 12 times query_bytes
+    and 12 times 256 KiB for each relay. It is a bound on one query, not on
+    the queries running at once, and Client.read makes several.
+    """
+
+    def __init__(
+        self,
+        *,
+        loopback: bool = False,
+        relay_bytes: int = RELAY_BYTES,
+        query_bytes: int = QUERY_BYTES,
+    ) -> None:
+        for name, asked, most in (
+            ("relay_bytes", relay_bytes, RELAY_BYTES),
+            ("query_bytes", query_bytes, QUERY_BYTES),
+        ):
+            if not 1 <= asked <= most:
+                raise RefusedError(f"{name} is from 1 to {most}, not {asked}")
         # Whether the guard admits relays on 127.0.0.1, ::1 and the like.
         self.loopback = loopback
+        self.relay_bytes, self.query_bytes = relay_bytes, query_bytes
 
     def admitted(
         self, relays: Iterable[str], until: float, pins: Pins
@@ -177,7 +201,7 @@ class NostrRelays:
             return RelayAnswer((), ())
         until = inner(timeout)
         reads: dict[str, Read] = {}
-        pins = Pins()
+        pins = Pins(self.relay_bytes, self.query_bytes)
         given = self.tried(relays, reads, until, pins)
         extra = self.tried(named, reads, until, pins)
         try:
@@ -430,7 +454,8 @@ class Answer:
             self.too_large.add((raw["id"], raw["kind"], raw["pubkey"]))
             self.oversize(raw)
             return
-        if self.holds(len(raw["tags"])):
+        # A tag of many strings counts as one for each four of them.
+        if self.holds(sum((len(tag) + 3) // 4 for tag in raw["tags"])):
             self.events.append(raw)
         else:
             self.full = True

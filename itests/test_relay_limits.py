@@ -46,6 +46,7 @@ from loudpi.fuzz.adapters.relays import (
 )
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key as PublicKey
+from loudpi.fuzz.model.values import RefusedError
 from loudpi.fuzz.ports import Filter, RelayAnswer
 
 KEYS = Keys.generate()
@@ -343,6 +344,45 @@ class Limits(unittest.TestCase):
             self.assertEqual(len(answer.events), 1)
             self.assertEqual(answer.reports[0].too_large, ())
             self.assertEqual(answer.missed, ())
+
+    def test_a_program_s_lower_byte_limits_hold(self) -> None:
+        def sends(n: int) -> Hostile:
+            return Hostile([event(100_000, n=10 * n + i) for i in range(4)])
+
+        with relays(sends(1)) as urls:
+            made = NostrRelays(loopback=True, relay_bytes=300_000)
+            alone = made.query([WANTED], urls, outbox=(), timeout=20.0)
+        self.assertIn("more than 300000 bytes", alone.reports[0].error or "")
+        with relays(sends(1), sends(2), sends(3)) as urls:
+            made = NostrRelays(loopback=True, query_bytes=500_000)
+            together = made.query([WANTED], urls, outbox=(), timeout=20.0)
+        errors = [r.error for r in together.reports if r.error]
+        self.assertTrue(errors, "one relay is cut")
+        self.assertIn("500000 bytes together", errors[0])
+        self.assertEqual(set(together.missed), {r.relay for r in together.reports if r.error})
+
+    def test_a_byte_limit_past_the_library_s_is_refused(self) -> None:
+        for relay_bytes, query_bytes in (
+            (RELAY_BYTES + 1, QUERY_BYTES),
+            (RELAY_BYTES, QUERY_BYTES + 1),
+            (0, QUERY_BYTES),
+            (RELAY_BYTES, 0),
+        ):
+            with self.subTest(relay=relay_bytes, query=query_bytes):
+                with self.assertRaises(RefusedError):
+                    NostrRelays(relay_bytes=relay_bytes, query_bytes=query_bytes)
+        NostrRelays(relay_bytes=RELAY_BYTES, query_bytes=QUERY_BYTES)
+
+    def test_a_tag_of_many_strings_counts_against_the_tag_budget(self) -> None:
+        def long(n: int) -> str:
+            built = EventBuilder(Kind(1), f"{n}").tags([Tag.parse(["t"] + [""] * 30_000)])
+            return built.finalize(KEYS).as_json()
+
+        with relays(Hostile([long(1), long(2), event(n=3)])) as urls:
+            answer = query(urls)
+        self.assertEqual(len(answer.events), 2)
+        self.assertTrue(answer.reports[0].capped)
+        self.assertEqual(answer.missed, tuple(urls))
 
     def test_tags_past_the_relay_budget_are_left_out(self) -> None:
         heavy = [event(tags=1000, n=n) for n in range(30)]
