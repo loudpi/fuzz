@@ -77,6 +77,9 @@ from ._pinned import Pins, limits
 EXIT_ON_EOSE = cast(Callable[[], ReqExitPolicy], ReqExitPolicy.EXIT_ON_EOSE)
 # The messages that end a REQ.
 ENDS = (RelayMessageEnum.END_OF_STORED_EVENTS, RelayMessageEnum.CLOSED)
+# Seconds the EOSE or CLOSED of a REQ may still come once its stream has ended
+# on a connection that closed: it is in this process by then, if it was sent.
+SETTLE = 0.2
 # The largest event and the most tags taken from a relay. strfry, which most
 # public relays run, refuses over 64 KiB and 2000 tags; twice its size leaves
 # room for a long follow list from a relay that takes one. loudpi's largest
@@ -490,8 +493,11 @@ async def fetch(
                     # The stream ends at EOSE, CLOSED or until; the notification
                     # of which may come after it.
                     if answer.error is None:
+                        wait = left(until).total_seconds()
+                        if relay.status() != RelayStatus.CONNECTED:
+                            wait = min(wait, SETTLE)
                         with suppress(TimeoutError):
-                            await asyncio.wait_for(answer.end.wait(), left(until).total_seconds())
+                            await asyncio.wait_for(answer.end.wait(), wait)
                     new = [e for e in answer.events if e["id"] not in got]
                     got.update((e["id"], e) for e in new)
                     capped = capped or answer.full or answer.matched >= size == limit
