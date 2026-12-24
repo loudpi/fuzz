@@ -30,8 +30,34 @@ PRIVATE = (
     "::ffff:10.0.0.1",
     "::ffff:127.0.0.1",
     "2001:db8::1",
+    # Outside 2000::/3: IPv4-compatible, IPv4-translated, site-local, unallocated.
+    "::a9fe:a9fe",
+    "::7f00:1",
+    "::808:808",
+    "::ffff:0:a00:1",
+    "fec0::1",
+    "4000::1",
+    # NAT64's well-known prefix around a private address, and its local-use prefix.
+    "64:ff9b::a9fe:a9fe",
+    "64:ff9b::a00:1",
+    "64:ff9b::7f00:1",
+    "64:ff9b:1::808:808",
+    # 6to4's deprecated relay anycast.
+    "192.88.99.1",
+    # 6to4 and Teredo around private addresses.
+    "2002:a9fe:a9fe::",
+    "2002:a00:1::",
+    "2001:0:a9fe:a9fe::1",
+    "2001:0:a00:1::1",
 )
-PUBLIC = ("1.1.1.1", "8.8.8.8", "93.184.215.14", "2606:4700:4700::1111", "::ffff:1.1.1.1")
+PUBLIC = (
+    "1.1.1.1",
+    "8.8.8.8",
+    "93.184.215.14",
+    "2606:4700:4700::1111",
+    "::ffff:1.1.1.1",
+    "64:ff9b::808:808",
+)
 
 
 class Addresses(unittest.TestCase):
