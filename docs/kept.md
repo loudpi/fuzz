@@ -85,7 +85,8 @@ each event past `Caps.extra` goes to the refused table; past
 `Caps.refused` entries the oldest are forgotten, and catch-up reads those
 events again after each connect.
 
-An event over 128 KiB or 2000 tags is recorded as refused. A filter answered
+An event past the size limits (see [client.md](client.md)) is recorded as
+refused, and taken if it arrives again under limits that hold it. A filter answered
 from the store then has a report with `relay` `"kept"` whose `too_large` holds
 the kind and author of each such event it may match, less those a newer held
 version replaces. A tag other than `d` is not kept for a refused event, so it

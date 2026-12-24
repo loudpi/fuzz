@@ -517,7 +517,8 @@ class Loop:
                 continue
             # Kept as refused, so negentropy does not ask for them again.
             text = json.dumps(raw, separators=(",", ":"), ensure_ascii=False)
-            if oversized(len(raw["tags"]), len(text.encode())):
+            named = any(f.authors and keep.matches(f, raw) for f in filters)
+            if oversized(raw["kind"], len(raw["tags"]), len(text.encode()), named):
                 refused.append(replace(keep.entry(raw), too_large=True))
             elif not keep.names_asked(raw, filters, self.chain):
                 refused.append(keep.entry(raw))
@@ -880,7 +881,7 @@ class Loop:
         asked = sdk(filter)
         limit = filter.limit or CAP
         id = secrets.token_hex(8)
-        answer = self.answers[id] = Answer(asked, limit)
+        answer = self.answers[id] = Answer(asked, limit, named=bool(filter.authors))
         # take() records it refused, once its signature holds.
         answer.oversize = lambda raw: self.take([raw], [filter])
 

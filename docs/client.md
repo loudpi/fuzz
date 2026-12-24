@@ -22,11 +22,13 @@ sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
 
 A relay is read within limits. `NostrRelays(relay_bytes=, query_bytes=)` takes
-lower byte limits than these; parsed events may take up to 12 times their
-bytes in memory. One call takes at most 2 MiB from a relay and
+byte limits lower than the two below; parsed events may take up to 12 times
+their bytes in memory. One call takes at most 2 MiB from a relay and
 8 MiB from all of its relays together, each relay keeping a 256 KiB share. A
 relay past that is cut and missed, its report says why, and the others count.
-An event over 128 KiB or 2000 tags is left out alone and its relay's report
+An event over 128 KiB or 2000 tags is left out alone, or over 512 KiB or
+10,000 tags for kind 3 and kinds 10000 to 30003 asked by a filter that names
+their author, and its relay's report
 names it in `too_large`; the relay is not missed for it. An event's tags past 32, a
 tag of more than four strings counting as one for each four,
 count against 10,000 a relay and 40,000 a query; an event past that is left

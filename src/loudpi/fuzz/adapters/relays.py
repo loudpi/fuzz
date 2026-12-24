@@ -30,7 +30,8 @@ events as the limit, or more, is missed: it was not read whole.
 A relay is read within limits (adapters._pinned). One past the bytes it, or
 the call's relays together, may send is cut and missed, its report says why,
 and a query keeps none of its events. An event past MAX_EVENT bytes or
-MAX_TAGS tags is left out alone, and its relay's report names the event's kind
+MAX_TAGS tags, or for a list asked of its author past MAX_LIST_EVENT or
+MAX_LIST_TAGS, is left out alone, and its relay's report names the event's kind
 and claimed author in too_large. Past the tags a query may hold,
 events of many tags, or of tags of many strings, are left out and their
 relay is capped. An event that
@@ -54,6 +55,7 @@ from nostr_sdk import (
     Client,
     ClientBuilder,
     ClientNotification,
+    ClientNotificationStream,
     Event,
     NostrSdkError,
     RelayMessageEnum,
@@ -90,6 +92,13 @@ SETTLE = 0.2
 # event in December 2026 was 2 kB with 13 tags.
 MAX_EVENT = 128 * 1024
 MAX_TAGS = 2000
+# A key's own lists grow long: a follow list (kind 3) and kinds 10000 to
+# 30003, mutes and curation sets among them. From a filter that names the
+# event's author they are taken up to these, so a stranger's event that only
+# matches a tag is held to the lower two. The relay and query budgets
+# (adapters._pinned) bound them all the same.
+MAX_LIST_EVENT = 512 * 1024
+MAX_LIST_TAGS = 10_000
 # The client's notification buffer, in messages. A read takes its events from
 # the stream of each REQ. This buffer carries the REQ's EOSE or CLOSED, and a
 # relay whose end is pushed out of it is late, never whole (fetch()). It holds
@@ -97,6 +106,8 @@ MAX_TAGS = 2000
 # messages, with none read yet. A client holds all of it, about 170 bytes a
 # message, and each call makes a client: 1 << 16 took 11 MB each.
 NOTES = 1 << 13
+# Seconds a call gives its client to shut down and listen() to end.
+ENDING = 1.0
 # The most events one REQ of a read asks for. nostr-sdk holds what each relay
 # sends in a channel of 2048 messages, and ends the stream of a reader that
 # falls further behind as if it were whole (nostr-sdk 0.45.2). PAGE events and
@@ -227,11 +238,15 @@ class NostrRelays:
         outboxes: list[tuple[Key, tuple[str, ...]]] = []
         async with pins:
             client = new_client(pins)
+            answers: dict[tuple[str, str], Answer] = {}
+            # Taken before any REQ, so no end comes before it.
+            listener = asyncio.create_task(listen(client.notifications(), answers))
+            read_each = partial(fetch, client, until=until, pins=pins, answers=answers)
             try:
-                for read in await fetch(client, given + extra, asked, until, pins):
+                for read in await read_each(given + extra, asked):
                     reads[read.relay] = read
                 if outbox:
-                    listed = await fetch(client, given, [lists], until, pins)
+                    listed = await read_each(given, [lists])
                     for read in listed:
                         reads[read.relay] = joined(reads[read.relay], read)
                     write = relay_lists.outboxes(
@@ -241,10 +256,10 @@ class NostrRelays:
                     outboxes = [(key, write[key][:MAX_OUTBOX]) for key in keys if key in write]
                     urls = (url for _, listed_urls in outboxes for url in listed_urls)
                     more = self.tried(urls, reads, until, pins)
-                    for read in await fetch(client, more, asked, until, pins):
+                    for read in await read_each(more, asked):
                         reads[read.relay] = read
             finally:
-                await client.shutdown()
+                await closed(client, listener)
         return answered(reads, tuple(outboxes))
 
     def tried(
@@ -337,8 +352,11 @@ def why_not(pins: Pins, relay: str) -> str:
     return "not reached" if cut is None else cut[0]
 
 
-def oversized(tags: int, size: int) -> bool:
-    """An event of so many tags and bytes of JSON is past what is taken."""
+def oversized(kind: int, tags: int, size: int, named: bool) -> bool:
+    """An event of this kind with so many tags and bytes of JSON is past what
+    is taken; named when a filter it matches names its author."""
+    if named and (kind == 3 or 10_000 <= kind <= 30_003):
+        return tags > MAX_LIST_TAGS or size > MAX_LIST_EVENT
     return tags > MAX_TAGS or size > MAX_EVENT
 
 
@@ -423,11 +441,14 @@ class Answer:
         sdk_filter: SdkFilter,
         limit: int,
         holds: Callable[[int], bool] = lambda tags: True,
+        named: bool = False,
     ) -> None:
         self.filter = sdk_filter
         self.limit = limit
         # Whether an event of so many tags may be kept.
         self.holds = holds
+        # Whether the filter names authors, as match_event() then holds to.
+        self.named = named
         # Given each event left out as too large.
         self.oversize: Callable[[JsonObject], None] = lambda raw: None
         self.events: list[JsonObject] = []
@@ -441,8 +462,8 @@ class Answer:
         self.end = asyncio.Event()
 
     def take(self, event: Event) -> None:
-        """Keep an event of the filter, unless it is past MAX_EVENT or
-        MAX_TAGS: it alone is left out, whoever sent it."""
+        """Keep an event of the filter, unless it is oversized(): it alone is
+        left out, whoever sent it."""
         if not self.filter.match_event(event):
             return
         self.matched += 1
@@ -450,7 +471,7 @@ class Answer:
             return
         text = event.as_json()
         raw = json.loads(text)
-        if oversized(len(raw["tags"]), len(text.encode())):
+        if oversized(raw["kind"], len(raw["tags"]), len(text.encode()), self.named):
             self.too_large.add((raw["id"], raw["kind"], raw["pubkey"]))
             self.oversize(raw)
             return
@@ -471,8 +492,44 @@ class Answer:
             self.end.set()
 
 
+async def listen(
+    notifications: ClientNotificationStream, answers: dict[tuple[str, str], Answer]
+) -> None:
+    """Give each Answer the end of its REQ, EOSE or CLOSED, until the client
+    is shut down."""
+    while (note := await notifications.next()) is not None:
+        if isinstance(note, ClientNotification.MESSAGE):
+            message = note.message.as_enum()
+            if isinstance(message, ENDS):
+                answer = answers.get((str(note.relay_url), message.subscription_id))
+                if answer is not None:
+                    answer.ended(message)
+
+
+async def closed(client: Client, listener: asyncio.Task[None]) -> None:
+    """Shut client down and let listen() end by itself, within ENDING seconds.
+    A listen() cancelled while nostr-sdk held a notification for it left that
+    event in native memory for as long as the process ran: memory kept after
+    a read ends early. Past ENDING, or when the call is out of time or the
+    shutdown fails, listen() is cancelled all the same."""
+    try:
+        with suppress(TimeoutError):
+            async with asyncio.timeout(ENDING):
+                await client.shutdown()
+                await asyncio.shield(listener)
+    finally:
+        listener.cancel()
+        with suppress(asyncio.CancelledError):
+            await listener
+
+
 async def fetch(
-    client: Client, relays: list[str], filters: Sequence[Filter], until: float, pins: Pins
+    client: Client,
+    relays: list[str],
+    filters: Sequence[Filter],
+    until: float,
+    pins: Pins,
+    answers: dict[tuple[str, str], Answer],
 ) -> list[Read]:
     """What each relay sends for the filters, each relay read at once, within
     until. Each filter is its own REQ, one at a time per relay, asking at
@@ -484,24 +541,12 @@ async def fetch(
     capped and has no EOSE; the first limit of its events are kept."""
     if not relays or not filters:
         return []
-    # Taken before any REQ, so no end comes before it.
-    notifications = client.notifications()
     urls = [RelayUrl.parse(url) for url in relays]
     for url in urls:
         await client.add_relay(url, opts=relay_options(pins))
     await client.try_connect(left(halfway(until)))
-    answers: dict[tuple[str, str], Answer] = {}
     # Kept per relay, so a read that is cut or cancelled still names them.
     large: dict[str, set[tuple[str, int, str]]] = {url: set() for url in relays}
-
-    async def listen() -> None:
-        while (note := await notifications.next()) is not None:
-            if isinstance(note, ClientNotification.MESSAGE):
-                message = note.message.as_enum()
-                if isinstance(message, ENDS):
-                    answer = answers.get((str(note.relay_url), message.subscription_id))
-                    if answer is not None:
-                        answer.ended(message)
 
     async def one(url: RelayUrl, name: str) -> Read:
         found: list[JsonObject] = []
@@ -520,7 +565,7 @@ async def fetch(
                     sdk_filter = SdkFilter.from_json(json.dumps(asked))
                     sub = secrets.token_hex(8)
                     answer = answers[(str(url), sub)] = Answer(
-                        sdk_filter, size, partial(pins.holds, name)
+                        sdk_filter, size, partial(pins.holds, name), bool(filter.authors)
                     )
                     target = ReqTarget.manual({url: [sdk_filter]})
                     answer.too_large = large[name]
@@ -585,14 +630,8 @@ async def fetch(
             read = Read(name, (), False, error=cut[0], dropped=cut[1])
         return replace(read, too_large=frozenset(large[name]))
 
-    listener = asyncio.create_task(listen())
-    try:
-        reads = (within(url, name) for url, name in zip(urls, relays, strict=True))
-        return list(await asyncio.gather(*reads))
-    finally:
-        listener.cancel()
-        with suppress(asyncio.CancelledError):
-            await listener
+    reads = (within(url, name) for url, name in zip(urls, relays, strict=True))
+    return list(await asyncio.gather(*reads))
 
 
 def limit_of(asked: Filter) -> int:

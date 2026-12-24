@@ -4,6 +4,7 @@ other relays still count. Each relay here is a WebSocket server on 127.0.0.1
 that sends the events it is given."""
 
 import asyncio
+import ctypes
 import datetime
 import json
 import subprocess
@@ -39,6 +40,8 @@ from loudpi.fuzz.adapters._pinned import LIGHT_TAGS, QUERY_BYTES, RELAY_BYTES, R
 from loudpi.fuzz.adapters.relays import (
     EXIT_ON_EOSE,
     MAX_EVENT,
+    MAX_LIST_EVENT,
+    MAX_LIST_TAGS,
     MAX_TAGS,
     PAGE,
     Answer,
@@ -47,7 +50,7 @@ from loudpi.fuzz.adapters.relays import (
 from loudpi.fuzz.memory import MemoryStore
 from loudpi.fuzz.model.values import Key as PublicKey
 from loudpi.fuzz.model.values import RefusedError
-from loudpi.fuzz.ports import Filter, RelayAnswer
+from loudpi.fuzz.ports import Filter, Follows, RelayAnswer
 
 KEYS = Keys.generate()
 AUTHOR = PublicKey(KEYS.public_key().to_hex())
@@ -133,6 +136,18 @@ class Honest(Hostile):
             pass
 
 
+def listed(kind: int, size: int = 0, tags: int = 0) -> str:
+    """An event of kind with tags t tags, its JSON size bytes when size is given."""
+    made = [Tag.parse(["t", str(i)]) for i in range(tags)]
+    if kind >= 30_000:
+        made.append(Tag.parse(["d", ""]))
+    built = EventBuilder(Kind(kind), "").tags(made).finalize(KEYS).as_json()
+    if not size:
+        return built
+    content = "x" * (size - len(built.encode()))
+    return EventBuilder(Kind(kind), content).tags(made).finalize(KEYS).as_json()
+
+
 def large(urls: Sequence[str], cap: int) -> RelayAnswer:
     """A query of up to cap events, its reader taking a millisecond for each."""
     take = Answer.take
@@ -205,7 +220,73 @@ asyncio.run(main())
 """
 
 
+# The native memory still in use after calls of relays cut mid-answer, in a
+# process of its own; the relays' URLs are its arguments. glibc's own count.
+CUT_CALLS = """
+import ctypes
+import gc
+import sys
+import time
+
+from loudpi.fuzz.adapters.relays import NostrRelays
+from loudpi.fuzz.ports import Filter
+
+
+class Info(ctypes.Structure):
+    _fields_ = [(f"f{n}", ctypes.c_size_t) for n in range(10)]
+
+
+libc = ctypes.CDLL(None)
+libc.mallinfo2.restype = Info
+
+
+def in_use() -> int:
+    gc.collect()
+    libc.malloc_trim(0)
+    info = libc.mallinfo2()
+    return info.f4 + info.f7  # hblkhd and uordblks
+
+
+def call() -> None:
+    answer = NostrRelays(loopback=True).query(
+        [Filter(kinds=(1,))], sys.argv[1:], outbox=(), timeout=20.0
+    )
+    assert all("more than" in (report.error or "") for report in answer.reports), answer.reports
+
+
+for _ in range(5):
+    call()
+before = in_use()
+for _ in range(40):
+    call()
+time.sleep(2)
+print(in_use() - before)
+"""
+
+
+def glibc() -> bool:
+    return hasattr(ctypes.CDLL(None), "mallinfo2")
+
+
 class Memory(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and glibc(), "reads glibc's count")
+    def test_calls_of_relays_cut_mid_answer_keep_no_memory(self) -> None:
+        # One tag of many short strings, each its own allocation in nostr-sdk.
+        tag = Tag.parse(["z"] + ["\u0100"] * 12_000)
+        events = [
+            EventBuilder(Kind(1), str(n)).tags([tag]).finalize(KEYS).as_json() for n in range(40)
+        ]
+        with relays(*(Hostile(events) for _ in range(4))) as urls:
+            ran = subprocess.run(
+                [sys.executable, "-c", CUT_CALLS, *urls],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=300,
+            )
+        # A call that keeps one parsed event keeps over 600 KiB.
+        self.assertLess(int(ran.stdout), 10 * 1024 * 1024)
+
     @unittest.skipUnless(Path("/proc/self/status").exists(), "reads /proc")
     def test_a_client_of_a_read_takes_little_memory(self) -> None:
         ran = subprocess.run(
@@ -344,6 +425,59 @@ class Limits(unittest.TestCase):
             self.assertEqual(len(answer.events), 1)
             self.assertEqual(answer.reports[0].too_large, ())
             self.assertEqual(answer.missed, ())
+
+    def read_one(self, raw: str, named: bool = True) -> RelayAnswer:
+        kind = json.loads(raw)["kind"]
+        asked = Filter(kinds=(kind,), authors=(AUTHOR,) if named else ())
+        with relays(Hostile([raw])) as urls:
+            return NostrRelays(loopback=True).query([asked], urls, outbox=(), timeout=20.0)
+
+    def test_a_list_asked_of_its_author_is_taken_up_to_the_list_limits(self) -> None:
+        for kind in (3, 10_000, 30_003):
+            for raw in (listed(kind, size=MAX_LIST_EVENT), listed(kind, tags=MAX_LIST_TAGS - 1)):
+                with self.subTest(kind=kind, bytes=len(raw)):
+                    answer = self.read_one(raw)
+                    self.assertEqual(len(answer.events), 1)
+                    self.assertEqual(answer.reports[0].too_large, ())
+
+    def test_past_the_list_limits_or_unasked_of_its_author_the_lower_hold(self) -> None:
+        cases = {
+            "a byte over": (listed(3, size=MAX_LIST_EVENT + 1), True),
+            "a tag over": (listed(3, tags=MAX_LIST_TAGS + 1), True),
+            "no author named": (listed(3, tags=MAX_TAGS + 1), False),
+            "no author named, mutes": (listed(10_000, size=MAX_EVENT + 1), False),
+            "kind 1": (listed(1, tags=MAX_TAGS + 1), True),
+            "kind 9999": (listed(9_999, tags=MAX_TAGS + 1), True),
+            "kind 30004": (listed(30_004, tags=MAX_TAGS + 1), True),
+        }
+        for name, (raw, named) in cases.items():
+            with self.subTest(name):
+                answer = self.read_one(raw, named)
+                self.assertEqual(answer.events, ())
+                self.assertEqual(len(answer.reports[0].too_large), 1)
+
+    def test_the_kept_mode_keeps_a_long_follow_list_from_a_read_or_live(self) -> None:
+        wanted = Filter(kinds=(3,), authors=(AUTHOR,))
+        for quiet in (True, False):
+            with self.subTest(quiet_live=quiet):
+                store = MemoryStore()
+                store.follow(Follows(extra=frozenset({wanted})))
+                # The loop takes a kind Fuzz does not read when extra() matches it.
+                loop = kept.Loop(
+                    store, "regtest", loopback=True, extra=lambda raw: raw["kind"] == 3
+                )
+                raw = listed(3, tags=MAX_TAGS + 1)
+                with relays(Hostile([raw], quiet_live=quiet)) as (url,):
+                    loop.start()
+                    try:
+                        loop.follow(url, [wanted])
+                        until = time.monotonic() + 20
+                        while time.monotonic() < until and not store.events([wanted]):
+                            time.sleep(0.05)
+                        self.assertEqual(len(store.events([wanted])), 1)
+                        self.assertEqual(store.too_large([wanted]), ())
+                    finally:
+                        loop.stop()
 
     def test_a_program_s_lower_byte_limits_hold(self) -> None:
         def sends(n: int) -> Hostile:
