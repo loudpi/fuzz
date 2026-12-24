@@ -162,3 +162,7 @@ def __getattr__(name: str) -> object:
     if name in PUBLIC:
         return getattr(import_module(PUBLIC[name], __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
