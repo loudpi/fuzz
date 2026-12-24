@@ -147,7 +147,9 @@ class Rows:
         return {key for (key,) in found}
 
     def refused(self, id: str) -> bool:
-        return self.db.execute("SELECT 1 FROM refused WHERE id = ?", (id,)).fetchone() is not None
+        # One refused for its size is read again: the limits may have risen.
+        found = self.db.execute("SELECT 1 FROM refused WHERE id = ? AND NOT too_large", (id,))
+        return found.fetchone() is not None
 
     def aside(self, key: str) -> list[Event]:
         return self.read(

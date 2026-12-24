@@ -24,7 +24,9 @@ sync and keeps nothing once it returns. The library logs to a
 A relay is read within limits. One call takes at most 2 MiB from a relay and
 8 MiB from all of its relays together, each relay keeping a 256 KiB share. A
 relay past that is cut and missed, its report says why, and the others count.
-An event over 128 KiB or 2000 tags is left out alone and its relay's report
+An event over 128 KiB or 2000 tags is left out alone, or over 512 KiB or
+10,000 tags for kind 3 and kinds 10000 to 30003 asked by a filter that names
+their author, and its relay's report
 names it in `too_large`; the relay is not missed for it. An event's tags past 32
 count against 10,000 a relay and 40,000 a query; an event past that is left
 out and its relay is missed. One `Client.read` holds at most 16 MiB of content

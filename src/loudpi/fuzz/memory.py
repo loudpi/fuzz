@@ -65,7 +65,8 @@ class Tables:
         return {self.held[id]["pubkey"] for id in self.records.get(address, {})}
 
     def refused(self, id: str) -> bool:
-        return id in self.refusals
+        # One refused for its size is read again: the limits may have risen.
+        return id in self.refusals and not self.refusals[id].too_large
 
     def aside(self, key: str) -> list[Event]:
         return list(self.asides.get(key, {}).values())
