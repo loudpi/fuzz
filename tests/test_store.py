@@ -333,6 +333,14 @@ class TooLarge(InMemory):
         store.refuse([Refused("b" * 64, 6, f"3:{Q}:")])
         self.assertEqual(store.too_large([self.WANTED]), ())
 
+    def test_an_event_once_refused_for_size_is_taken_when_it_comes_again(self) -> None:
+        store = self.store()
+        store.follow(Follows(extra=frozenset({self.WANTED})))
+        found = event(3, P, 5)
+        store.refuse([Refused(found["id"], 5, f"3:{P}:", too_large=True)])
+        self.assertEqual(store.add([found]).kept, (found["id"],))
+        self.assertEqual(store.too_large([self.WANTED]), ())
+
     def test_a_newer_held_version_replaces_it_and_an_older_does_not(self) -> None:
         for at, expected in ((4, ((3, P),)), (6, ())):
             store = self.store()
