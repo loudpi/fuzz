@@ -32,6 +32,8 @@ class Tables:
         self.records: dict[str, dict[str, None]] = {}
         # Each refused entry by id, in the order recorded.
         self.refusals: dict[str, Refused] = {}
+        # The ids of those refused for size.
+        self.large: dict[str, None] = {}
         # The address records set aside by key, each with a refused entry.
         self.asides: dict[str, dict[str, Event]] = {}
         # The ids of the refused entries the whole store's cap made.
@@ -161,6 +163,8 @@ class Tables:
             return
         self.forget(entry.id)
         self.refusals[entry.id] = entry
+        if entry.too_large:
+            self.large[entry.id] = None
         kind, key, _ = entry.place.split(":", 2)
         if int(kind) == DELETION:
             self.deletions.setdefault(key, {})[entry.id] = entry.created_at
@@ -173,6 +177,7 @@ class Tables:
         """Take id out of the refused table and the records set aside."""
         entry = self.refusals.pop(id, None)
         self.whole.pop(id, None)
+        self.large.pop(id, None)
         if entry is not None:
             key = entry.place.split(":", 2)[1]
             drop(self.asides, key, id)
@@ -268,6 +273,13 @@ class MemoryStore:
                 if any(keep.covers(f, r) for f in filters)
             ]
         return (*held, *refused)
+
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        """The kind and author of each event refused as too large that a filter
+        may match and no newer held version replaces."""
+        with self.lock:
+            refused = [self.tables.refusals[id] for id in self.tables.large]
+            return keep.too_large(filters, refused, self.tables.select)
 
     def marks(self, relay: str) -> Mapping[str, int]:
         with self.lock:

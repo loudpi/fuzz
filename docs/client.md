@@ -14,8 +14,9 @@ or `until` below zero, and a `limit` below one.
 It answers a `RelayAnswer`: its events, the write relays asked for each
 outbox key, and one `RelayReport` per relay tried. A report says whether the
 relay sent EOSE, whether it hit the cap, its error, and the ids of the events
-it sent. A relay that sent CLOSED, with any reason, or no EOSE in time, or
-that hit the cap, is missed, in the answer and in `Reading.missed`. A store
+it sent, and in `too_large` the kind and author of each event left out for
+its size or tags, both as the event claims them. A relay that sent CLOSED,
+with any reason, or no EOSE in time, or that hit the cap, is missed, in the answer and in `Reading.missed`. A store
 that keeps events can fill the same report. Each call is
 sync and keeps nothing once it returns. The library logs to a
 `logging.NullHandler` until the program adds a handler of its own.
@@ -23,7 +24,8 @@ sync and keeps nothing once it returns. The library logs to a
 A relay is read within limits. One call takes at most 2 MiB from a relay and
 8 MiB from all of its relays together, each relay keeping a 256 KiB share. A
 relay past that is cut and missed, its report says why, and the others count.
-An event over 128 KiB or 2000 tags is left out alone. An event's tags past 32
+An event over 128 KiB or 2000 tags is left out alone and its relay's report
+names it in `too_large`; the relay is not missed for it. An event's tags past 32
 count against 10,000 a relay and 40,000 a query; an event past that is left
 out and its relay is missed. One `Client.read` holds at most 16 MiB of content
 and tag text and 40,000 such tags; past either, the read relays are missed.

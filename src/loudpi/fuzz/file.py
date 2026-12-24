@@ -314,8 +314,8 @@ class Rows:
             return
         self.db.execute("DELETE FROM refused WHERE id = ?", (entry.id,))
         self.db.execute(
-            "INSERT INTO refused (id, created_at, place, whole) VALUES (?, ?, ?, ?)",
-            (entry.id, str(entry.created_at), entry.place, whole),
+            "INSERT INTO refused (id, created_at, place, whole, too_large) VALUES (?, ?, ?, ?, ?)",
+            (entry.id, str(entry.created_at), entry.place, whole, entry.too_large),
         )
         kind, key, _ = entry.place.split(":", 2)
         if int(kind) == DELETION:
@@ -384,6 +384,15 @@ class FileStore:
                 for sql in CHAIN:
                     self.db.execute(sql)
                 self.db.execute(f"PRAGMA user_version = {LAYOUT}")
+            # A column with a default changes no layout: an older library
+            # names the columns it writes.
+            columns = [row[1] for row in self.db.execute("PRAGMA table_info(refused)")]
+            if "too_large" not in columns:
+                self.db.execute("ALTER TABLE refused ADD COLUMN too_large INTEGER DEFAULT 0")
+            # For too_large(), which every read answered from the store asks.
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS refused_large ON refused (n) WHERE too_large"
+            )
             # For lost_deletion(). An index changes no layout.
             self.db.execute("CREATE INDEX IF NOT EXISTS refused_place ON refused (place)")
             for keys, addresses, sets, extra in self.db.execute(
@@ -492,6 +501,16 @@ class FileStore:
             refused = [Refused(id, int(at), place) for id, at, place in entries]
         found = [(r.id, r.created_at) for r in refused if any(keep.covers(f, r) for f in filters)]
         return (*held, *found)
+
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        """The kind and author of each event refused as too large that a filter
+        may match and no newer held version replaces."""
+        with self.lock, self.open():
+            entries = self.db.execute(
+                "SELECT id, created_at, place FROM refused WHERE too_large"
+            ).fetchall()
+            refused = [Refused(id, int(at), place, True) for id, at, place in entries]
+            return keep.too_large(filters, refused, self.rows.select)
 
     def marks(self, relay: str) -> Mapping[str, int]:
         with self.lock, self.open():

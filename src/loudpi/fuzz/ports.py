@@ -245,13 +245,18 @@ class RelayReport:
     relay that sends CLOSED has its reason, whatever its prefix, and a
     relay with no EOSE, no error and no cap was late. ids: the events of the
     answer it sent, each once, in the order sent, at most each filter's
-    limit."""
+    limit. too_large: the kind and author of each event it sent for a filter
+    that was left out for its size or its number of tags, one pair an event,
+    so what it holds of them was not read. Both are as the event claims them:
+    its signature is not checked. Such an event does not put its relay in the
+    answer's missed; a caller looks for the kinds and keys it needs."""
 
     relay: str
     eose: bool
     capped: bool = False
     error: str | None = None
     ids: tuple[str, ...] = ()
+    too_large: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,11 +334,13 @@ class Refused:
     when checked, superseded by a newer version, or dropped by a cap. place
     is where the event sits: kind:key:d for an addressable or replaceable
     event, kind:key:bitcoin:address:A for an address record naming A, and
-    kind:key: for any other."""
+    kind:key: for any other. too_large: refused for its size or its number of
+    tags."""
 
     id: str
     created_at: int
     place: str
+    too_large: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +362,8 @@ class Store(Protocol):
     whose id and signature already hold and that Fuzz reads, relay lists, or
     events a filter of Follows.extra matches;
     events and items answer filters from what it holds, items with the
-    refused ids too, for negentropy; marks hold, per relay and followed
+    refused ids too, for negentropy, and too_large names what it refused for
+    size; marks hold, per relay and followed
     item, the local time it was last caught up. Every method may be called
     from any thread."""
 
@@ -368,6 +376,11 @@ class Store(Protocol):
     def events(self, filters: Sequence[Filter]) -> tuple[Mapping[str, object], ...]: ...
 
     def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]: ...
+
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        """The kind and author of each event refused as too large that a filter
+        may match and no newer held version replaces."""
+        ...
 
     def marks(self, relay: str) -> Mapping[str, int]: ...
 

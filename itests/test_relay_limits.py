@@ -310,11 +310,38 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(answer.events), 1)
         self.assertTrue(reports[good_url].eose)
 
-    def test_one_event_past_a_limit_costs_only_itself(self) -> None:
-        for large in (event(MAX_EVENT, n=2), event(tags=MAX_TAGS + 1, n=3)):
+    def test_one_event_past_a_limit_costs_only_itself_and_is_said(self) -> None:
+        empty = len(event(0, n=2).encode())
+        over = event(MAX_EVENT + 1 - empty, n=2)
+        self.assertEqual(len(over.encode()), MAX_EVENT + 1)
+        for large in (over, event(tags=MAX_TAGS + 1, n=3)):
             with relays(Hostile([large, event(n=1)])) as urls:
                 answer = query(urls)
+            (report,) = answer.reports
             self.assertEqual(len(answer.events), 1)
+            self.assertEqual(report.too_large, ((1, KEYS.public_key().to_hex()),))
+            self.assertTrue(report.eose)
+            self.assertFalse(report.capped)
+            self.assertEqual(answer.missed, ())
+
+    def test_a_strangers_large_event_tagging_a_key_is_said_and_nothing_is_missed(self) -> None:
+        stranger = Keys.generate()
+        tags = [Tag.parse(["p", KEYS.public_key().to_hex()])]
+        tags += [Tag.parse(["t", str(i)]) for i in range(MAX_TAGS)]
+        large = EventBuilder(Kind(1), "large").tags(tags).finalize(stranger).as_json()
+        tagging = Filter(kinds=(1,), tags=(("p", (KEYS.public_key().to_hex(),)),))
+        with relays(Hostile([large])) as urls:
+            answer = NostrRelays(loopback=True).query([tagging], urls, outbox=(), timeout=20.0)
+        self.assertEqual(answer.missed, ())
+        self.assertEqual(answer.reports[0].too_large, ((1, stranger.public_key().to_hex()),))
+
+    def test_an_event_at_the_limits_is_taken_and_nothing_is_said(self) -> None:
+        empty = len(event(0, n=2).encode())
+        for edge in (event(MAX_EVENT - empty, n=2), event(tags=MAX_TAGS, n=3)):
+            with relays(Hostile([edge])) as urls:
+                answer = query(urls)
+            self.assertEqual(len(answer.events), 1)
+            self.assertEqual(answer.reports[0].too_large, ())
             self.assertEqual(answer.missed, ())
 
     def test_tags_past_the_relay_budget_are_left_out(self) -> None:
@@ -400,6 +427,26 @@ class Limits(unittest.TestCase):
                 self.assertIn(json.loads(events[0])["id"], known)
             finally:
                 loop.stop()
+
+    def test_the_kept_mode_names_an_event_past_a_limit_from_a_read_or_live(self) -> None:
+        wanted = Filter(kinds=(fuzz.PUBLICATION_KIND,), authors=WANTED.authors)
+        # quiet_live: the live REQs send nothing, so only a catch-up read has it.
+        for quiet in (True, False):
+            with self.subTest(quiet_live=quiet):
+                store = MemoryStore()
+                loop = kept.Loop(store, "regtest", loopback=True)
+                with relays(Hostile([publication(MAX_TAGS)], quiet_live=quiet)) as (url,):
+                    loop.start()
+                    try:
+                        loop.follow(url, [wanted])
+                        until = time.monotonic() + 20
+                        while time.monotonic() < until and not store.too_large([wanted]):
+                            time.sleep(0.05)
+                        self.assertEqual(
+                            store.too_large([wanted]), ((fuzz.PUBLICATION_KIND, AUTHOR),)
+                        )
+                    finally:
+                        loop.stop()
 
     def test_the_kept_mode_keeps_what_a_cut_read_gave(self) -> None:
         store = MemoryStore()

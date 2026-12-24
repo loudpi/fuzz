@@ -30,8 +30,11 @@ events as the limit, or more, is missed: it was not read whole.
 A relay is read within limits (adapters._pinned). One past the bytes it, or
 the call's relays together, may send is cut and missed, its report says why,
 and a query keeps none of its events. An event past MAX_EVENT bytes or
-MAX_TAGS tags is left out alone. Past the tags a query may hold, events of
-many tags are left out and their relay is capped.
+MAX_TAGS tags is left out alone, and its relay's report names the event's kind
+and claimed author in too_large. Past the tags a query may hold,
+events of many tags are left out and their relay is capped. An event that
+matches no filter asked, or whose id or signature does not hold, is left out
+and not reported.
 """
 
 import ast
@@ -298,8 +301,9 @@ def answered(
         for event in kept:
             events.setdefault(event["id"], event)
         ids = tuple(dict.fromkeys(event["id"] for event in kept))
-        reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids))
-    missed = tuple(report.relay for report in reports if not report.eose or report.capped)
+        large = tuple((kind, author) for _, kind, author in sorted(read.too_large))
+        reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids, large))
+    missed = tuple(r.relay for r in reports if not r.eose or r.capped)
     return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
@@ -370,15 +374,19 @@ class Read:
     error: str | None = None
     # Cut for what it sent itself: none of its events are kept.
     dropped: bool = False
+    # The id, kind and author of each event left out for its size or tags.
+    too_large: frozenset[tuple[str, int, str]] = frozenset()
 
 
 def joined(first: Read, then: Read) -> Read:
     """first, with what then says of the same relay's EOSE, cap and error."""
     eose = first.eose and then.eose
     capped = first.capped or then.capped
+    large = first.too_large | then.too_large
     if then.dropped:
-        return then
-    return replace(first, eose=eose, capped=capped, error=first.error or then.error)
+        return replace(then, too_large=large)
+    error = first.error or then.error
+    return replace(first, eose=eose, capped=capped, error=error, too_large=large)
 
 
 class Answer:
@@ -396,10 +404,14 @@ class Answer:
         self.limit = limit
         # Whether an event of so many tags may be kept.
         self.holds = holds
+        # Given each event left out as too large.
+        self.oversize: Callable[[JsonObject], None] = lambda raw: None
         self.events: list[JsonObject] = []
         self.matched = 0
         # An event was left out for the tags it holds with those kept.
         self.full = False
+        # The id, kind and author of each event left out for its size or tags.
+        self.too_large: set[tuple[str, int, str]] = set()
         self.eose = False
         self.error: str | None = None
         self.end = asyncio.Event()
@@ -415,6 +427,8 @@ class Answer:
         text = event.as_json()
         raw = json.loads(text)
         if oversized(len(raw["tags"]), len(text.encode())):
+            self.too_large.add((raw["id"], raw["kind"], raw["pubkey"]))
+            self.oversize(raw)
             return
         if self.holds(len(raw["tags"])):
             self.events.append(raw)
@@ -452,6 +466,8 @@ async def fetch(
         await client.add_relay(url, opts=relay_options(pins))
     await client.try_connect(left(halfway(until)))
     answers: dict[tuple[str, str], Answer] = {}
+    # Kept per relay, so a read that is cut or cancelled still names them.
+    large: dict[str, set[tuple[str, int, str]]] = {url: set() for url in relays}
 
     async def listen() -> None:
         while (note := await notifications.next()) is not None:
@@ -482,6 +498,7 @@ async def fetch(
                         sdk_filter, size, partial(pins.holds, name)
                     )
                     target = ReqTarget.manual({url: [sdk_filter]})
+                    answer.too_large = large[name]
                     stream = await client.stream_events(target, sub, left(until), EXIT_ON_EOSE())
                     while (item := await stream.next()) is not None:
                         if item.event is not None:
@@ -539,9 +556,9 @@ async def fetch(
             await asyncio.gather(reading, cutting, return_exceptions=True)
         read = Read(name, (), False) if reading.cancelled() else reading.result()
         cut = pins.why(name)
-        if cut is None or read.eose:
-            return read
-        return Read(name, (), False, error=cut[0], dropped=cut[1])
+        if cut is not None and not read.eose:
+            read = Read(name, (), False, error=cut[0], dropped=cut[1])
+        return replace(read, too_large=frozenset(large[name]))
 
     listener = asyncio.create_task(listen())
     try:
