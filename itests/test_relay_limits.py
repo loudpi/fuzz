@@ -4,6 +4,7 @@ other relays still count. Each relay here is a WebSocket server on 127.0.0.1
 that sends the events it is given."""
 
 import asyncio
+import ctypes
 import datetime
 import json
 import subprocess
@@ -205,7 +206,73 @@ asyncio.run(main())
 """
 
 
+# The native memory still in use after calls of relays cut mid-answer, in a
+# process of its own; the relays' URLs are its arguments. glibc's own count.
+CUT_CALLS = """
+import ctypes
+import gc
+import sys
+import time
+
+from loudpi.fuzz.adapters.relays import NostrRelays
+from loudpi.fuzz.ports import Filter
+
+
+class Info(ctypes.Structure):
+    _fields_ = [(f"f{n}", ctypes.c_size_t) for n in range(10)]
+
+
+libc = ctypes.CDLL(None)
+libc.mallinfo2.restype = Info
+
+
+def in_use() -> int:
+    gc.collect()
+    libc.malloc_trim(0)
+    info = libc.mallinfo2()
+    return info.f4 + info.f7  # hblkhd and uordblks
+
+
+def call() -> None:
+    answer = NostrRelays(loopback=True).query(
+        [Filter(kinds=(1,))], sys.argv[1:], outbox=(), timeout=20.0
+    )
+    assert all("more than" in (report.error or "") for report in answer.reports), answer.reports
+
+
+for _ in range(5):
+    call()
+before = in_use()
+for _ in range(40):
+    call()
+time.sleep(2)
+print(in_use() - before)
+"""
+
+
+def glibc() -> bool:
+    return hasattr(ctypes.CDLL(None), "mallinfo2")
+
+
 class Memory(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and glibc(), "reads glibc's count")
+    def test_calls_of_relays_cut_mid_answer_keep_no_memory(self) -> None:
+        # One tag of many short strings, each its own allocation in nostr-sdk.
+        tag = Tag.parse(["z"] + ["\u0100"] * 12_000)
+        events = [
+            EventBuilder(Kind(1), str(n)).tags([tag]).finalize(KEYS).as_json() for n in range(40)
+        ]
+        with relays(*(Hostile(events) for _ in range(4))) as urls:
+            ran = subprocess.run(
+                [sys.executable, "-c", CUT_CALLS, *urls],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=300,
+            )
+        # A call that keeps one parsed event keeps over 600 KiB.
+        self.assertLess(int(ran.stdout), 10 * 1024 * 1024)
+
     @unittest.skipUnless(Path("/proc/self/status").exists(), "reads /proc")
     def test_a_client_of_a_read_takes_little_memory(self) -> None:
         ran = subprocess.run(
