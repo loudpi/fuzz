@@ -2,6 +2,7 @@
 
 import unittest
 from collections.abc import Sequence
+from dataclasses import replace
 
 from loudpi.fuzz import client, drafts
 from loudpi.fuzz.model.values import Key, address_text
@@ -45,6 +46,37 @@ def junk(party: Party, count: int) -> list[Raw]:
     return [other.sign(draft, 100 + n) for n in range(count)]
 
 
+class Dropping(Limited):
+    """Limited, whose first full page, or first older one, also left an event out as too
+    large."""
+
+    def __init__(self, events: Sequence[Raw], limit: int, older: bool) -> None:
+        super().__init__(events, limit)
+        self.older, self.pages = older, 0
+
+    def query(
+        self,
+        filters: Sequence[Filter],
+        relays: Sequence[str],
+        *,
+        outbox: Sequence[Key],
+        timeout: float,
+        cap: int = CAP,
+        named: Sequence[str] = (),
+    ) -> RelayAnswer:
+        answer = super().query(filters, relays, outbox=outbox, timeout=timeout, cap=cap)
+        (report,) = answer.reports
+        older = any(f.until is not None for f in filters)
+        if older is not self.older or (not older and not report.capped):
+            return answer
+        self.pages += 1
+        if self.pages > 1:
+            return answer
+        assert report.capped, "a full page"
+        report = replace(report, too_large=((1, "0" * 64),))
+        return replace(answer, reports=(report,))
+
+
 class FullAnswer(unittest.TestCase):
     def read(self, count: int) -> tuple[client.Reading, Party, Party]:
         """A read of a key whose address a second key claims too, the claim
@@ -64,6 +96,23 @@ class FullAnswer(unittest.TestCase):
     def test_an_address_not_read_to_the_end_is_missed(self) -> None:
         found, artist, _ = self.read(60)
         self.assertEqual(found.missed.addresses, (artist.wallet.bitcoin_address,))
+        self.assertEqual(found.missed.relays, (READ,))
+
+    def test_an_older_page_with_an_event_too_large_leaves_the_address_missed(self) -> None:
+        artist, second = Party(), Party()
+        events = [artist.record(), second.record(wallet=artist.wallet), *junk(artist, 5)]
+        rig = Rig(events)
+        rig.client.relays = Dropping(events, 3, older=True)
+        found = rig.client.read(publishers=[artist.key], timeout=20.0)
+        self.assertEqual(found.missed.addresses, (artist.wallet.bitcoin_address,))
+        self.assertEqual(found.missed.relays, (READ,))
+
+    def test_a_full_first_page_with_an_event_too_large_leaves_the_relay_missed(self) -> None:
+        artist, second = Party(), Party()
+        events = [artist.record(), second.record(wallet=artist.wallet), *junk(artist, 5)]
+        rig = Rig(events)
+        rig.client.relays = Dropping(events, 3, older=False)
+        found = rig.client.read(publishers=[artist.key], timeout=20.0)
         self.assertEqual(found.missed.relays, (READ,))
 
     def test_a_second_that_fills_an_answer_leaves_the_address_missed(self) -> None:

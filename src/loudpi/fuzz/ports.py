@@ -245,20 +245,24 @@ class RelayReport:
     relay that sends CLOSED has its reason, whatever its prefix, and a
     relay with no EOSE, no error and no cap was late. ids: the events of the
     answer it sent, each once, in the order sent, at most each filter's
-    limit."""
+    limit. too_large: the kind and author of each event it sent for a filter
+    that was left out for its size or its number of tags, one pair an event,
+    so what it holds of them was not read."""
 
     relay: str
     eose: bool
     capped: bool = False
     error: str | None = None
     ids: tuple[str, ...] = ()
+    too_large: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class RelayAnswer:
     """The events the relays sent, verified and matching a filter asked,
     each once, kind 5 included, nothing hidden; the relays not read whole in
-    time: those without EOSE and those capped; one report per relay tried,
+    time: those without EOSE, those capped and those with an event too large
+    to take; one report per relay tried,
     in the order tried; each outbox key with the write relays asked for
     it, from its newest relay list; and the keys and coordinates a store's
     cap dropped events of that a filter answered from the store covers."""

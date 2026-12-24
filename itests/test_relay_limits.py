@@ -310,11 +310,27 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(answer.events), 1)
         self.assertTrue(reports[good_url].eose)
 
-    def test_one_event_past_a_limit_costs_only_itself(self) -> None:
-        for large in (event(MAX_EVENT, n=2), event(tags=MAX_TAGS + 1, n=3)):
+    def test_one_event_past_a_limit_costs_only_itself_and_is_said(self) -> None:
+        empty = len(event(0, n=2).encode())
+        over = event(MAX_EVENT + 1 - empty, n=2)
+        self.assertEqual(len(over.encode()), MAX_EVENT + 1)
+        for large in (over, event(tags=MAX_TAGS + 1, n=3)):
             with relays(Hostile([large, event(n=1)])) as urls:
                 answer = query(urls)
+            (report,) = answer.reports
             self.assertEqual(len(answer.events), 1)
+            self.assertEqual(report.too_large, ((1, KEYS.public_key().to_hex()),))
+            self.assertTrue(report.eose)
+            self.assertFalse(report.capped)
+            self.assertEqual(answer.missed, tuple(urls))
+
+    def test_an_event_at_the_limits_is_taken_and_nothing_is_said(self) -> None:
+        empty = len(event(0, n=2).encode())
+        for edge in (event(MAX_EVENT - empty, n=2), event(tags=MAX_TAGS, n=3)):
+            with relays(Hostile([edge])) as urls:
+                answer = query(urls)
+            self.assertEqual(len(answer.events), 1)
+            self.assertEqual(answer.reports[0].too_large, ())
             self.assertEqual(answer.missed, ())
 
     def test_tags_past_the_relay_budget_are_left_out(self) -> None:

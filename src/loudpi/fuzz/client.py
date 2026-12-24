@@ -393,6 +393,8 @@ class _Read:
             else:
                 until, stepped = until - 1, True
             answer = self.ask([replace(filter, until=until)], [relay])
+            # An event too large to take is not read, on any page.
+            stepped = stepped or any(report.too_large for report in answer.reports)
             have = {raw["id"] for raw in self.raws}
             self.hold(raw for raw in answer.events if raw["id"] not in have)
             page = list(answer.events)
@@ -451,6 +453,7 @@ class _Read:
         # A full relay is missed only if the older pages do not reach its end.
         full = {report.relay for report in answer.reports if report.capped and report.eose}
         self.missed_relays += [relay for relay in answer.missed if relay not in full]
+        self.missed_relays += [report.relay for report in answer.reports if report.too_large]
         for report in answer.reports:
             if report.relay not in full:
                 if report.capped:
