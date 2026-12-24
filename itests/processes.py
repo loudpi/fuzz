@@ -15,7 +15,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 
 from loudpi.fuzz.events.nip01 import JsonObject
@@ -67,7 +67,7 @@ WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 # What a raw relay sends back for one message a client sends it.
-type Answer = Callable[[list[object]], list[list[object]]]
+type Answer = Callable[[list[object]], Sequence[list[object] | None]]
 
 
 @contextmanager
@@ -82,8 +82,9 @@ def silent() -> Iterator[str]:
 def raw(answer: Answer, nip11: JsonObject | None = None) -> Iterator[str]:
     """A relay on 127.0.0.1 that takes the websocket handshake and sends, for
     each text message a client sends, the messages answer gives for it, its
-    URL; it answers a plain HTTP request with nip11, or 404 without one, and
-    closes it. Closed on exit."""
+    URL; at a None among them it closes the connection. It answers a plain
+    HTTP request with nip11, or 404 without one, and closes it. Closed on
+    exit."""
     server = socket.create_server(("127.0.0.1", 0))
     held: list[socket.socket] = []
 
@@ -122,6 +123,9 @@ def raw(answer: Answer, nip11: JsonObject | None = None) -> Iterator[str]:
                 opcode, payload = frame(conn)
                 if opcode == TEXT:
                     for message in answer(json.loads(payload)):
+                        if message is None:
+                            conn.shutdown(socket.SHUT_RDWR)
+                            return
                         conn.sendall(text_frame(json.dumps(message)))
 
     def serve() -> None:

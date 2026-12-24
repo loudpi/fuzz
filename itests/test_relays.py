@@ -131,6 +131,27 @@ class Reports(unittest.TestCase):
                 )
                 self.assertEqual(found.missed, (shut,))
 
+    def test_a_relay_that_closes_its_connection_ends_its_part_then(self) -> None:
+        key = Key()
+        note = key.sign(1, content="sent before the close")
+
+        def hangs_up(asked: list[object]) -> list[list[object] | None]:
+            return [["EVENT", asked[1], note], None] if asked[0] == "REQ" else []
+
+        with raw(hangs_up) as gone, relay() as one:
+            began = time.monotonic()
+            found = NostrRelays(loopback=True).query(
+                [Filter(kinds=(1,))], [gone, one], outbox=(), timeout=8.0
+            )
+            took = time.monotonic() - began
+        self.assertLess(took, 3.0)
+        first, second = found.reports
+        self.assertEqual(
+            (first.eose, first.error, first.ids), (False, "disconnected", (note["id"],))
+        )
+        self.assertEqual(second, RelayReport(one, eose=True))
+        self.assertEqual(found.missed, (gone,))
+
     def test_a_relay_that_ignores_the_limit_is_capped_and_keeps_the_first(self) -> None:
         key = Key()
         notes = [key.sign(1, content=str(n)) for n in range(8)]
