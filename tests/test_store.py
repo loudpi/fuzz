@@ -296,6 +296,30 @@ class Capped(InMemory):
         self.assertEqual((caps.events, caps.refused, caps.extra), (7, 9, 11))
 
 
+class TooLarge(InMemory):
+    """What a store refused as too large, by the filters asked."""
+
+    WANTED = Filter(kinds=(3,), authors=(Key(P),))
+
+    def refused(self, id: str, at: int) -> Refused:
+        return Refused(id * 64, at, f"3:{P}:", too_large=True)
+
+    def test_a_refusal_for_size_is_named_to_the_filters_that_may_match_it(self) -> None:
+        store = self.store()
+        store.refuse([self.refused("a", 5), Refused("b" * 64, 6, f"3:{Q}:")])
+        self.assertEqual(store.too_large([self.WANTED]), ((3, P),))
+        self.assertEqual(store.too_large([Filter(kinds=(3,), authors=(Key(Q),))]), ())
+        self.assertEqual(store.too_large([Filter(kinds=(1,))]), ())
+
+    def test_a_newer_held_version_replaces_it_and_an_older_does_not(self) -> None:
+        for at, expected in ((4, ((3, P),)), (6, ())):
+            store = self.store()
+            store.follow(Follows(extra=frozenset({self.WANTED})))
+            self.assertEqual(len(store.add([event(3, P, at)]).kept), 1)
+            store.refuse([self.refused("a", 5)])
+            self.assertEqual(store.too_large([self.WANTED]), expected)
+
+
 class Whole(InMemory):
     def test_arrivals_fill_the_store_derived_keys_go_first_then_it_is_full(self) -> None:
         store = self.store(Caps(events=3))
@@ -808,6 +832,22 @@ class MarksInFile(InFile, Marks):
 
 class ThreadsInFile(InFile, Threads):
     pass
+
+
+class TooLargeInFile(InFile, TooLarge):
+    def test_a_file_without_the_column_opens_and_takes_it(self) -> None:
+        path = self.folder() / "kept.db"
+        store = FileStore(path)
+        store.refuse([Refused("b" * 64, 1, f"3:{P}:")])
+        store.close()
+        with sqlite3.connect(path) as db:
+            db.execute("ALTER TABLE refused DROP COLUMN too_large")
+        db.close()
+        again = FileStore(path)
+        self.addCleanup(again.close)
+        self.assertEqual(again.too_large([self.WANTED]), ())
+        again.refuse([self.refused("a", 5)])
+        self.assertEqual(again.too_large([self.WANTED]), ((3, P),))
 
 
 class Reopened(InFile):

@@ -114,6 +114,7 @@ from .ports import (
     Outcome,
     Refused,
     RelayAnswer,
+    RelayReport,
     Store,
 )
 
@@ -195,6 +196,9 @@ class _Recorded:
 
     def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]:
         return self.store.items(filters)
+
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        return self.store.too_large(filters)
 
     def marks(self, relay: str) -> Mapping[str, int]:
         return self.store.marks(relay)
@@ -916,6 +920,7 @@ class KeptRelays:
                 missed += asked if len(got) >= limit else []
                 events.update((e["id"], e) for e in got)
             capped_keys, capped_at = kept._store.capped()
+            large = kept._store.too_large(stored) if stored else ()
         if stored:
             missed += [url for url in asked if not _up(statuses.get(url), frozenset())]
             for k in outbox:
@@ -933,10 +938,12 @@ class KeptRelays:
         at = [c for c in capped_at if any(_covers(f, *parts_of(c)) for f in stored)]
         given = dict(answer.outboxes)
         more = [(k, found.outboxes[k]) for k in outbox if k in found.outboxes and k not in given]
+        # The store's own report, only when it has something to say.
+        said = (RelayReport("kept", eose=True, too_large=large),) if large else ()
         return RelayAnswer(
             tuple(events.values()),
             unique([*answer.missed, *missed]),
-            answer.reports,
+            (*answer.reports, *said),
             (*answer.outboxes, *more),
             unique([*answer.keys, *keys]),
             unique([*answer.coordinates, *at]),

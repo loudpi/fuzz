@@ -269,6 +269,13 @@ class MemoryStore:
             ]
         return (*held, *refused)
 
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        """The kind and author of each event refused as too large that a filter
+        may match and no newer held version replaces."""
+        with self.lock:
+            held = [e for matched in self.tables.select(filters) for e in matched]
+            return keep.too_large(filters, self.tables.refusals.values(), held)
+
     def marks(self, relay: str) -> Mapping[str, int]:
         with self.lock:
             return dict(self.marked.get(relay, {}))

@@ -57,6 +57,7 @@ from loudpi.fuzz.ports import (
     Head,
     History,
     Outcome,
+    Refused,
     RelayAnswer,
     Store,
 )
@@ -451,6 +452,23 @@ class Reads(unittest.TestCase):
         self.assertEqual(rig.relays.asked, [])
         rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0, named=[WRITE])
         self.assertEqual(rig.relays.asked, [(asked,)])
+
+    def test_an_event_refused_as_too_large_is_said_by_the_store_s_report(self) -> None:
+        p = Party()
+        store = MemoryStore()
+        rig = Rig([p.publication(1)], publishers=[p.key], store=store)
+        rig.settle()
+        asked = Filter(kinds=(PUB,), authors=(p.key,))
+        before = rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        self.assertEqual(before.reports, ())
+        store.refuse([Refused("c" * 64, 4, f"{PUB}:{p.key}:{'c' * 64}", too_large=True)])
+        found = rig.kept.relays.query([asked], [READ], outbox=[], timeout=5.0)
+        (report,) = found.reports
+        self.assertEqual(
+            (report.relay, report.eose, report.too_large), ("kept", True, ((PUB, p.key),))
+        )
+        self.assertEqual(found.missed, ())
+        self.assertEqual(rig.relays.asked, [])
 
     def test_a_filter_s_own_limit_the_store_fills_misses_the_relays_asked(self) -> None:
         p = Party()

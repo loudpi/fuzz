@@ -247,7 +247,9 @@ class RelayReport:
     answer it sent, each once, in the order sent, at most each filter's
     limit. too_large: the kind and author of each event it sent for a filter
     that was left out for its size or its number of tags, one pair an event,
-    so what it holds of them was not read."""
+    so what it holds of them was not read. Both are as the event claims them:
+    its signature is not checked. Such an event does not put its relay in the
+    answer's missed; a caller looks for the kinds and keys it needs."""
 
     relay: str
     eose: bool
@@ -261,8 +263,7 @@ class RelayReport:
 class RelayAnswer:
     """The events the relays sent, verified and matching a filter asked,
     each once, kind 5 included, nothing hidden; the relays not read whole in
-    time: those without EOSE, those capped and those with an event too large
-    to take; one report per relay tried,
+    time: those without EOSE and those capped; one report per relay tried,
     in the order tried; each outbox key with the write relays asked for
     it, from its newest relay list; and the keys and coordinates a store's
     cap dropped events of that a filter answered from the store covers."""
@@ -333,11 +334,13 @@ class Refused:
     when checked, superseded by a newer version, or dropped by a cap. place
     is where the event sits: kind:key:d for an addressable or replaceable
     event, kind:key:bitcoin:address:A for an address record naming A, and
-    kind:key: for any other."""
+    kind:key: for any other. too_large: refused for its size or its number of
+    tags."""
 
     id: str
     created_at: int
     place: str
+    too_large: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,7 +362,8 @@ class Store(Protocol):
     whose id and signature already hold and that Fuzz reads, relay lists, or
     events a filter of Follows.extra matches;
     events and items answer filters from what it holds, items with the
-    refused ids too, for negentropy; marks hold, per relay and followed
+    refused ids too, for negentropy, and too_large names what it refused for
+    size; marks hold, per relay and followed
     item, the local time it was last caught up. Every method may be called
     from any thread."""
 
@@ -372,6 +376,11 @@ class Store(Protocol):
     def events(self, filters: Sequence[Filter]) -> tuple[Mapping[str, object], ...]: ...
 
     def items(self, filters: Sequence[Filter]) -> tuple[tuple[str, int], ...]: ...
+
+    def too_large(self, filters: Sequence[Filter]) -> tuple[tuple[int, str], ...]:
+        """The kind and author of each event refused as too large that a filter
+        may match and no newer held version replaces."""
+        ...
 
     def marks(self, relay: str) -> Mapping[str, int]: ...
 

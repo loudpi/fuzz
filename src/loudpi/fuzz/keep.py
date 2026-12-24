@@ -51,7 +51,7 @@ store through Held. An event a cap drops, one superseded and one refused
 go to the store's refused table, as a ports.Refused.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any, Protocol, cast
 
@@ -194,6 +194,28 @@ def place(event: Event) -> str:
 
 def entry(event: Event) -> Refused:
     return Refused(event["id"], event["created_at"], place(event))
+
+
+def too_large(
+    filters: Sequence[Filter], refused: Iterable[Refused], held: Iterable[Event]
+) -> tuple[tuple[int, str], ...]:
+    """ports.Store.too_large, from the refused entries and the held events the
+    filters match."""
+    versions: dict[str, Event] = {}
+    for event in held:
+        kind = event["kind"]
+        if kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind):
+            versions[place(event)] = event
+    found = []
+    for entry in sorted(refused, key=lambda r: r.id):
+        if not entry.too_large or not any(covers(f, entry) for f in filters):
+            continue
+        version = versions.get(entry.place)
+        if version and newer(version, {"id": entry.id, "created_at": entry.created_at}):
+            continue
+        kind_text, key, _ = entry.place.split(":", 2)
+        found.append((int(kind_text), key))
+    return tuple(found)
 
 
 def newer(one: Event, other: Event) -> bool:

@@ -30,8 +30,8 @@ events as the limit, or more, is missed: it was not read whole.
 A relay is read within limits (adapters._pinned). One past the bytes it, or
 the call's relays together, may send is cut and missed, its report says why,
 and a query keeps none of its events. An event past MAX_EVENT bytes or
-MAX_TAGS tags is left out alone, and its relay is missed, its report naming
-the event's kind and author in too_large. Past the tags a query may hold,
+MAX_TAGS tags is left out alone, and its relay's report names the event's kind
+and claimed author in too_large. Past the tags a query may hold,
 events of many tags are left out and their relay is capped. An event that
 matches no filter asked, or whose id or signature does not hold, is left out
 and not reported.
@@ -303,7 +303,7 @@ def answered(
         ids = tuple(dict.fromkeys(event["id"] for event in kept))
         large = tuple((kind, author) for _, kind, author in sorted(read.too_large))
         reports.append(RelayReport(read.relay, read.eose, read.capped, read.error, ids, large))
-    missed = tuple(r.relay for r in reports if not r.eose or r.capped or r.too_large)
+    missed = tuple(r.relay for r in reports if not r.eose or r.capped)
     return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
@@ -404,6 +404,8 @@ class Answer:
         self.limit = limit
         # Whether an event of so many tags may be kept.
         self.holds = holds
+        # Given each event left out as too large.
+        self.oversize: Callable[[JsonObject], None] = lambda raw: None
         self.events: list[JsonObject] = []
         self.matched = 0
         # An event was left out for the tags it holds with those kept.
@@ -426,6 +428,7 @@ class Answer:
         raw = json.loads(text)
         if oversized(len(raw["tags"]), len(text.encode())):
             self.too_large.add((raw["id"], raw["kind"], raw["pubkey"]))
+            self.oversize(raw)
             return
         if self.holds(len(raw["tags"])):
             self.events.append(raw)

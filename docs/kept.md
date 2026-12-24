@@ -85,6 +85,13 @@ each event past `Caps.extra` goes to the refused table; past
 `Caps.refused` entries the oldest are forgotten, and catch-up reads those
 events again after each connect.
 
+An event over 128 KiB or 2000 tags is recorded as refused. A filter answered
+from the store then has a report with `relay` `"kept"` whose `too_large` holds
+the kind and author of each such event it may match, less those a newer held
+version replaces. A tag other than `d` is not kept for a refused event, so it
+counts as a match. A `FileStore` file from an earlier version does not mark
+what it refused for size until a relay sends that event again.
+
 `kept.client` is a `fuzz.Client` with `kept.relays` and `kept.chain` in its
 slots. The values followed are answered from the store, the rest are read
 live. A relay not caught up is in `Reading.missed.relays`, and a key or
