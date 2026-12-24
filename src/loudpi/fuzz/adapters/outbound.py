@@ -10,7 +10,8 @@ names passes the guard first:
   loopback included;
 - every address the name resolves to is global: no loopback, private,
   link-local, shared, reserved, multicast or unspecified address, an IPv4
-  address mapped into IPv6 included.
+  address mapped into IPv6 included. An IPv6 address is in 2000::/3, or
+  under NAT64's 64:ff9b::/96 around a global IPv4 address.
 
 With loopback admitted, as a local test setup may admit it, a host whose addresses are all
 loopback passes too, and on such a host ws and http are admitted. A name
@@ -222,6 +223,15 @@ type AddressInfo = tuple[
 ]
 
 
+# The one block IPv6 global unicast addresses are allocated from.
+GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+# NAT64's well-known prefix (RFC 6052): a translator connects to the IPv4
+# address in the last 32 bits.
+NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# 6to4's relay anycast, deprecated (RFC 7526).
+RELAY_ANYCAST = ipaddress.IPv4Network("192.88.99.0/24")
+
+
 def unwrapped(address: IPAddress) -> IPAddress:
     """The IPv4 address inside an IPv4-mapped IPv6 address, else the address itself."""
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
@@ -239,6 +249,13 @@ def is_global(text: str) -> bool:
     try:
         address = parse_address(text)
     except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        if address in NAT64:
+            address = ipaddress.IPv4Address(address.packed[-4:])
+        elif address not in GLOBAL_UNICAST:
+            return False
+    if address in RELAY_ANYCAST:
         return False
     return address.is_global and not address.is_multicast
 
