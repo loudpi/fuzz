@@ -389,6 +389,10 @@ class FileStore:
             columns = [row[1] for row in self.db.execute("PRAGMA table_info(refused)")]
             if "too_large" not in columns:
                 self.db.execute("ALTER TABLE refused ADD COLUMN too_large INTEGER DEFAULT 0")
+            # For too_large(), which every read answered from the store asks.
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS refused_large ON refused (n) WHERE too_large"
+            )
             # For lost_deletion(). An index changes no layout.
             self.db.execute("CREATE INDEX IF NOT EXISTS refused_place ON refused (place)")
             for keys, addresses, sets, extra in self.db.execute(
@@ -502,12 +506,11 @@ class FileStore:
         """The kind and author of each event refused as too large that a filter
         may match and no newer held version replaces."""
         with self.lock, self.open():
-            held = [e for matched in self.rows.select(filters) for e in matched]
             entries = self.db.execute(
                 "SELECT id, created_at, place FROM refused WHERE too_large"
             ).fetchall()
             refused = [Refused(id, int(at), place, True) for id, at, place in entries]
-        return keep.too_large(filters, refused, held)
+            return keep.too_large(filters, refused, self.rows.select)
 
     def marks(self, relay: str) -> Mapping[str, int]:
         with self.lock, self.open():

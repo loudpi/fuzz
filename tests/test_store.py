@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from collections.abc import Sequence
 from dataclasses import fields
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ from unittest import mock
 import loudpi.fuzz as fuzz_package
 from loudpi.fuzz import _fuzz as fuzz
 from loudpi.fuzz import keep
+from loudpi.fuzz.events.nip01 import JsonObject
 from loudpi.fuzz.file import FileStore
 from loudpi.fuzz.keep import Caps, Event
 from loudpi.fuzz.memory import MemoryStore, Tables
@@ -310,6 +312,26 @@ class TooLarge(InMemory):
         self.assertEqual(store.too_large([self.WANTED]), ((3, P),))
         self.assertEqual(store.too_large([Filter(kinds=(3,), authors=(Key(Q),))]), ())
         self.assertEqual(store.too_large([Filter(kinds=(1,))]), ())
+
+    def test_what_is_held_is_looked_at_only_for_filters_that_cover_one(self) -> None:
+        asked: list[list[Filter]] = []
+
+        def select(filters: Sequence[Filter]) -> list[list[JsonObject]]:
+            asked.append(list(filters))
+            return [[] for _ in filters]
+
+        other = Filter(kinds=(1,))
+        self.assertEqual(keep.too_large([other, self.WANTED], [], select), ())
+        self.assertEqual(keep.too_large([other], [self.refused("a", 5)], select), ())
+        self.assertEqual(asked, [])
+        found = keep.too_large([other, self.WANTED], [self.refused("a", 5)], select)
+        self.assertEqual((found, asked), (((3, P),), [[self.WANTED]]))
+
+    def test_a_refusal_for_size_forgotten_is_not_named(self) -> None:
+        store = self.store(Caps(refused=1))
+        store.refuse([self.refused("a", 5)])
+        store.refuse([Refused("b" * 64, 6, f"3:{Q}:")])
+        self.assertEqual(store.too_large([self.WANTED]), ())
 
     def test_a_newer_held_version_replaces_it_and_an_older_does_not(self) -> None:
         for at, expected in ((4, ((3, P),)), (6, ())):
@@ -841,6 +863,7 @@ class TooLargeInFile(InFile, TooLarge):
         store.refuse([Refused("b" * 64, 1, f"3:{P}:")])
         store.close()
         with sqlite3.connect(path) as db:
+            db.execute("DROP INDEX refused_large")
             db.execute("ALTER TABLE refused DROP COLUMN too_large")
         db.close()
         again = FileStore(path)

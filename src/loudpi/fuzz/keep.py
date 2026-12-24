@@ -51,7 +51,7 @@ store through Held. An event a cap drops, one superseded and one refused
 go to the store's refused table, as a ports.Refused.
 """
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any, Protocol, cast
 
@@ -197,19 +197,30 @@ def entry(event: Event) -> Refused:
 
 
 def too_large(
-    filters: Sequence[Filter], refused: Iterable[Refused], held: Iterable[Event]
+    filters: Sequence[Filter],
+    refused: Iterable[Refused],
+    select: Callable[[Sequence[Filter]], Sequence[Sequence[Event]]],
 ) -> tuple[tuple[int, str], ...]:
-    """ports.Store.too_large, from the refused entries and the held events the
-    filters match."""
+    """ports.Store.too_large, from the entries refused for size and select, a
+    store's own of the held events each filter matches, which is called only
+    when a filter covers an entry."""
+    covered: list[Refused] = []
+    wanted: dict[int, Filter] = {}
+    for entry in sorted(refused, key=lambda r: r.id):
+        matching = [n for n, f in enumerate(filters) if covers(f, entry)]
+        if matching:
+            covered.append(entry)
+            wanted.update((n, filters[n]) for n in matching)
+    if not covered:
+        return ()
+    held = [event for matched in select(list(wanted.values())) for event in matched]
     versions: dict[str, Event] = {}
     for event in held:
         kind = event["kind"]
         if kind == fuzz.ADDRESS_KIND or replaceable(kind) or addressable(kind):
             versions[place(event)] = event
     found = []
-    for entry in sorted(refused, key=lambda r: r.id):
-        if not entry.too_large or not any(covers(f, entry) for f in filters):
-            continue
+    for entry in covered:
         version = versions.get(entry.place)
         if version and newer(version, {"id": entry.id, "created_at": entry.created_at}):
             continue
