@@ -44,6 +44,11 @@ PRIVATE = (
     "64:ff9b:1::808:808",
     # 6to4's deprecated relay anycast.
     "192.88.99.1",
+    # 6to4 and Teredo around private addresses.
+    "2002:a9fe:a9fe::",
+    "2002:a00:1::",
+    "2001:0:a9fe:a9fe::1",
+    "2001:0:a00:1::1",
 )
 PUBLIC = (
     "1.1.1.1",
