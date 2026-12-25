@@ -85,6 +85,8 @@ class Pins:
         self.server: asyncio.Server | None = None
         self.per_relay, self.total, self.floor, self.window = per_relay, total, floor, window
         self.urls: dict[str, tuple[str, int]] = {}
+        # Why the TCP connection to a host and port failed.
+        self.failed: dict[tuple[str, int], str] = {}
         self.open: dict[tuple[str, int], set[asyncio.StreamWriter]] = {}
         self.clear()
 
@@ -120,6 +122,11 @@ class Pins:
         key = named(target.host), target.port
         self.addresses[key] = target.addresses
         self.urls[target.url] = key
+
+    def unreached(self, url: str) -> str | None:
+        """Why the TCP connection to the relay at url failed, if it did."""
+        key = self.urls.get(url)
+        return None if key is None else self.failed.get(key)
 
     def why(self, url: str) -> tuple[str, bool] | None:
         """Why the relay at url was cut, and whether for what it sent itself
@@ -197,8 +204,13 @@ class Pins:
         for address in addresses:
             try:
                 far, to = await asyncio.open_connection(address, port)
-            except OSError:
+            except ConnectionRefusedError:
+                self.failed[key] = "refused"
                 continue
+            except OSError as error:
+                self.failed[key] = error.strerror or "no connection"
+                continue
+            self.failed.pop(key, None)
             writer.write(CONNECTED)
             lines = self.open.setdefault(key, set())
             lines.add(writer)

@@ -43,12 +43,14 @@ import ast
 import asyncio
 import datetime
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
+from http import HTTPStatus
 from typing import cast
 
 from nostr_sdk import (
@@ -117,6 +119,12 @@ ENDING = 1.0
 PAGE = 1000
 # The write relays read for one outbox key: the first of its newest list.
 MAX_OUTBOX = 20
+# rustls's name of a TLS failure in nostr-sdk's text, and the words before it.
+TLS_FAILURES = (
+    (r"invalid peer certificate: ([A-Za-z]+)", "certificate"),
+    (r"received fatal alert: ([A-Za-z]+)", "alert"),
+    (r"received corrupt message of type ([A-Za-z]+)", "corrupt message"),
+)
 # The prefixes NIP-01 gives a relay's reason for refusing an event.
 REFUSALS = (
     "duplicate:",
@@ -303,7 +311,7 @@ class NostrRelays:
                 urls = [RelayUrl.parse(name) for name in passed]
                 for parsed in urls:
                     await client.add_relay(parsed, opts=relay_options(pins))
-                await client.try_connect(left(halfway(until)))
+                why = await try_connect(client, left(halfway(until)))
                 reached = [parsed for parsed in urls if await connected(client, parsed)]
                 output = None
                 if reached:
@@ -312,7 +320,7 @@ class NostrRelays:
             finally:
                 await client.shutdown()
         if output is None:
-            return tuple(Outcome(name, "failed", why_not(pins, name)) for name in passed)
+            return tuple(Outcome(name, "failed", why(pins, name)) for name in passed)
         # nostr-sdk names a relay by its own RelayUrl; each is read back here
         # by its place among those sent to.
         accepted = {str(parsed) for parsed in output.success}
@@ -321,7 +329,7 @@ class NostrRelays:
         sent = {str(parsed) for parsed in reached}
         for name, parsed in zip(passed, urls, strict=True):
             if str(parsed) not in sent:
-                outcomes.append(Outcome(name, "failed", why_not(pins, name)))
+                outcomes.append(Outcome(name, "failed", why(pins, name)))
             elif str(parsed) in accepted:
                 outcomes.append(Outcome(name, "accepted", ""))
             else:
@@ -346,10 +354,49 @@ def answered(
     return RelayAnswer(tuple(events.values()), missed, tuple(reports), outboxes)
 
 
-def why_not(pins: Pins, relay: str) -> str:
-    """Why relay was not reached."""
+def why_not(pins: Pins, relay: str, said: str = "", waited: float = 0.0) -> str:
+    """Why relay was not reached, in few words: why it was cut, else why the
+    TCP connection failed, else what the connect met, waited the seconds it
+    had. said is nostr-sdk's text, which a relay's answer can shape, so none
+    of it is passed on."""
     cut = pins.why(relay)
-    return "not reached" if cut is None else cut[0]
+    if cut is not None:
+        return cut[0]
+    why = pins.unreached(relay) or met(said, relay, waited)
+    return f"not reached: {why}" if why else "not reached"
+
+
+def met(said: str, relay: str, waited: float) -> str:
+    """What a connect to relay met, from nostr-sdk's said, in words of this
+    module, the standard library and rustls; empty when none fits."""
+    if said == "timeout":
+        return f"timed out after {waited:.2g} s"
+    status = re.match(r"HTTP error: ([0-9]{3})\b", said)
+    if status is not None:
+        code = int(status[1])
+        try:
+            return f"HTTP {code} {HTTPStatus(code).phrase}"
+        except ValueError:
+            return f"HTTP {code}"
+    if said.startswith("IO error: ") and relay.startswith("wss:"):
+        # Only the name of the failure: a certificate's names are its sender's.
+        for pattern, words in TLS_FAILURES:
+            found = re.search(pattern, said)
+            if found is not None:
+                return f"TLS: {words} {found[1]}"
+        return "TLS failed"
+    return ""
+
+
+async def try_connect(client: Client, within: datetime.timedelta) -> Callable[[Pins, str], str]:
+    """Connect client's relays, and say why one of them was not reached."""
+    output = await client.try_connect(within)
+    failed = {str(url): why for url, why in output.failed.items()}
+
+    def why(pins: Pins, relay: str) -> str:
+        return why_not(pins, relay, failed.get(relay, ""), within.total_seconds())
+
+    return why
 
 
 def oversized(kind: int, tags: int, size: int, named: bool) -> bool:
@@ -544,7 +591,7 @@ async def fetch(
     urls = [RelayUrl.parse(url) for url in relays]
     for url in urls:
         await client.add_relay(url, opts=relay_options(pins))
-    await client.try_connect(left(halfway(until)))
+    why = await try_connect(client, left(halfway(until)))
     # Kept per relay, so a read that is cut or cancelled still names them.
     large: dict[str, set[tuple[str, int, str]]] = {url: set() for url in relays}
 
@@ -553,7 +600,7 @@ async def fetch(
         capped = False
         relay = await client.relay(url)
         if relay is None or relay.status() != RelayStatus.CONNECTED:
-            return Read(name, (), False, error="not reached")
+            return Read(name, (), False, error=why(pins, name))
         try:
             for filter in filters:
                 limit = limit_of(filter)
