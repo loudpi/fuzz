@@ -278,7 +278,8 @@ class RelayAnswer:
 
 # What became of an event sent to one server: accepted; refused, with the
 # server's reason; asked for NIP-42 authentication; out of time; or failed,
-# the server not reached or refused by the host guard.
+# the server not reached, with why after a colon when it is known, or refused
+# by the host guard.
 type OutcomeStatus = Literal["accepted", "refused", "auth", "timeout", "failed"]
 
 

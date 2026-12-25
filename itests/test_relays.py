@@ -1,11 +1,12 @@
 """The relay adapter against real nak relays on 127.0.0.1."""
 
 import asyncio
+import socket
 import threading
 import time
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 from unittest import mock
 
@@ -18,6 +19,28 @@ from loudpi.fuzz.model.values import RefusedError
 from loudpi.fuzz.ports import Filter, RelayReport, Relays
 
 from .processes import Key, free_port, raw, relay, silent
+
+
+@contextmanager
+def answering(status: str) -> Iterator[str]:
+    """A server that answers each websocket upgrade with the HTTP status."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        head = f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        with suppress(OSError):
+            while True:
+                taken, _ = server.accept()
+                with taken:
+                    taken.recv(4096)
+                    taken.sendall(head.encode())
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield f"ws://127.0.0.1:{server.getsockname()[1]}"
+    finally:
+        server.shutdown(socket.SHUT_RDWR)
+        server.close()
 
 
 class Sends(unittest.TestCase):
@@ -189,12 +212,30 @@ class Reports(unittest.TestCase):
         found = NostrRelays(loopback=True).query(
             [Filter(kinds=(1,))], [dead], outbox=(), timeout=4.0
         )
-        self.assertEqual(found.reports, (RelayReport(dead, eose=False, error="not reached"),))
+        self.assertEqual(
+            found.reports, (RelayReport(dead, eose=False, error="not reached: refused"),)
+        )
         with relay() as one:
             guarded = NostrRelays().query([Filter(kinds=(1,))], [one], outbox=(), timeout=4.0)
         self.assertEqual(
             guarded.reports, (RelayReport(one, eose=False, error="refused by the host guard"),)
         )
+
+    def test_a_relay_not_reached_says_what_the_connect_met(self) -> None:
+        note = Key().sign(1, content="met")
+        with (
+            answering("403 words of the relay") as refusing,
+            socket.create_server(("127.0.0.1", 0)) as held,
+        ):
+            # held takes the connection and never answers the upgrade.
+            quiet = f"ws://127.0.0.1:{held.getsockname()[1]}"
+            relays = NostrRelays(loopback=True)
+            found = relays.query([Filter(kinds=(1,))], [refusing, quiet], outbox=(), timeout=4.0)
+            said = {report.relay: report.error or "" for report in found.reports}
+            self.assertEqual(said[refusing], "not reached: HTTP 403 Forbidden")
+            self.assertRegex(said[quiet], r"^not reached: timed out after [0-9.]+ s$")
+            sent = relays.send(note, [refusing], timeout=4.0)
+            self.assertEqual(sent[0].message, "not reached: HTTP 403 Forbidden")
 
     def test_relays_named_for_the_call_are_read_and_reported(self) -> None:
         key = Key()
