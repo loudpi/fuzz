@@ -518,15 +518,17 @@ class Heads(unittest.TestCase):
 # The ways the two electrs answer /txs: Blockstream sends 50 mempool
 # transactions and a chain page, mempool/electrs 50 in all, or what its
 # operator set, here 25 and 30.
-SERVERS = ("blockstream", "mempool", "mempool set to 25", "mempool set to 30")
+SERVERS = ("blockstream", "mempool", "mempool set to 10", "mempool set to 25", "mempool set to 30")
 
 
 class Modelled(esplora.Call):
     """A server holding pool and chain, newest first, that answers the three
     history routes as server does, with no socket."""
 
-    def __init__(self, server: str, pool: list[int], chain: list[int]) -> None:
-        super().__init__(f"https://{HOST}")
+    def __init__(
+        self, server: str, pool: list[int], chain: list[int], short_is_whole: bool = False
+    ) -> None:
+        super().__init__(f"https://{HOST}", short_is_whole=short_is_whole)
         self.server, self.pool, self.chain_held = server, list(pool), list(chain)
         self.cap = int(server.rpartition(" ")[2]) if " set to " in server else 50
         self.paths: list[str] = []
@@ -582,7 +584,7 @@ def two_reads(call: esplora.Call) -> tuple[list[str], bool]:
 
 
 class OneRequest(unittest.TestCase):
-    """/txs in place of /txs/mempool and the first chain page."""
+    """/txs for the mempool and, where it can, the first chain page."""
 
     POOLS = (0, 1, 23, 24, 25, 26, 49, 50, 51, 120)
     CHAINS = (0, 1, 10, 23, 24, 25, 26, 40, 49, 50, 51, 75, 100, 101)
@@ -593,30 +595,41 @@ class OneRequest(unittest.TestCase):
                 for c in self.CHAINS:
                     pool, chain = list(range(2000, 2000 + m)), list(range(c, 0, -1))
                     with self.subTest(server=server, mempool=m, chain=c):
-                        found = Modelled(server, pool, chain).history(ADDRESS)
-                        read = [tx.txid for tx in found.txs], found.mempool_complete
-                        self.assertEqual(read, two_reads(Modelled(server, pool, chain)))
-                        self.assertTrue(found.complete)
-                        head = Modelled(server, pool, chain).head(ADDRESS, None)
-                        self.assertEqual(
-                            [tx.txid for tx in (*head.mempool, *head.confirmed)], read[0]
-                        )
+                        before = two_reads(Modelled(server, pool, chain))
+                        # A server set under 25 is never seen to send 25.
+                        for said in (False, True) if server != "mempool set to 10" else (False,):
+                            found = Modelled(server, pool, chain, said).history(ADDRESS)
+                            read = [tx.txid for tx in found.txs], found.mempool_complete
+                            self.assertEqual(read, before)
+                            self.assertTrue(found.complete)
+                            head = Modelled(server, pool, chain, said).head(ADDRESS, None)
+                            self.assertEqual(
+                                [tx.txid for tx in (*head.mempool, *head.confirmed)], read[0]
+                            )
+
+    def test_a_short_history_of_an_unseen_server_reads_the_chain_too(self) -> None:
+        for server in SERVERS:
+            with self.subTest(server=server):
+                call = Modelled(server, [2000], [1])
+                call.history(ADDRESS)
+                self.assertEqual(call.paths, ["/txs", "/txs/chain"])
 
     def test_a_short_history_takes_one_request(self) -> None:
-        for server in SERVERS:
+        for server in ("blockstream", "mempool", "mempool set to 30"):
             for m, c in ((0, 0), (0, 1), (1, 0), (4, 20), (24, 0)):
                 with self.subTest(server=server, mempool=m, chain=c):
-                    call = Modelled(server, list(range(2000, 2000 + m)), list(range(c, 0, -1)))
+                    pool, chain = list(range(2000, 2000 + m)), list(range(c, 0, -1))
+                    call = Modelled(server, pool, chain, True)
                     call.history(ADDRESS)
                     self.assertEqual(call.paths, ["/txs"])
 
     def test_confirmed_ones_cut_to_make_room_are_read_again(self) -> None:
-        call = Modelled("mempool", list(range(2000, 2010)), list(range(20, 0, -1)))
+        call = Modelled("mempool", list(range(2000, 2010)), list(range(20, 0, -1)), True)
         call.history(ADDRESS)
         self.assertEqual(call.paths, ["/txs", "/txs/chain"])
 
     def test_a_long_mempool_takes_the_two_reads(self) -> None:
-        for server in SERVERS:
+        for server in ("blockstream", "mempool", "mempool set to 25", "mempool set to 30"):
             with self.subTest(server=server):
                 call = Modelled(server, list(range(2000, 2025)), [1])
                 call.history(ADDRESS)
@@ -660,6 +673,14 @@ class OneRequest(unittest.TestCase):
 
     def test_an_unconfirmed_transaction_after_a_confirmed_one_takes_the_two_reads(self) -> None:
         self.assertIsNone(esplora.newest_page([parsed(1, 999), parsed(POOL, None)]))
+
+
+class ShortIsWhole(unittest.TestCase):
+    def test_a_server_keeps_it_for_each_call_and_under_another_name(self) -> None:
+        for said in (False, True):
+            server = esplora.Esplora(f"https://{HOST}", short_is_whole=said)
+            for found in (server, server.named("someone/1")):
+                self.assertEqual(found.call(5.0).short_is_whole, said)
 
 
 class Bucket(unittest.TestCase):
