@@ -12,6 +12,7 @@ EsploraError when it cannot be read, so a client made for signet never
 reads mainnet's chain, nor the reverse. The routes:
 
     /address/:a/... and /scripthash/:h/...   the same routes, by string or by script
+    /address/:a/txs                          mempool transactions, then the newest confirmed
     /address/:a/txs/mempool                  the address's mempool transactions
     /address/:a/txs?after_txid=:txid         mempool transactions after txid, then confirmed
     /address/:a/txs/chain[/:last_seen_txid]  confirmed history, 25 per page, newest first
@@ -33,7 +34,18 @@ sends its status line, headers or body slowly still runs out of time: name
 resolution, connect, TLS and every read go through outbound's deadline
 sockets. A body over MAX_BODY bytes is
 refused. When the timeout runs out during an address read, the history comes
-back marked incomplete. A mempool answer of MEMPOOL_PAGE transactions or
+back marked incomplete.
+
+An address read starts with /txs. Servers limit it differently: Blockstream
+sends up to 50 mempool transactions and then 25 confirmed, mempool/electrs 50
+in all unless its operator set another number, which limits /txs/mempool too
+and leaves /txs/chain at its own. So PAGE_SIZE or more confirmed ones are
+read as the first chain page, and fewer are read again from /txs/chain: the
+server may have cut them. A caller that has seen its server send PAGE_SIZE or
+more in one /txs answer says short_is_whole, and then an answer under
+PAGE_SIZE in all is the whole history, with no second request. From PAGE_SIZE
+mempool transactions on, or when the answer is over MAX_BODY, /txs/mempool
+and /txs/chain are read instead. A mempool answer of MEMPOOL_PAGE transactions or
 more is paged on through after_txid; a server that cannot page it marks the
 history's mempool as possibly incomplete. HTTP 400 is read by its body:
 a refused network is WrongNetworkError, an address that does not parse
@@ -272,6 +284,10 @@ class OverLimitError(EsploraError):
 
 class OutOfTimeError(EsploraError, values.OutOfTimeError):
     """The 10 second budget ran out before the read finished."""
+
+
+class OverSizeError(EsploraError):
+    """The server sent a body over MAX_BODY."""
 
 
 class NoMempoolPageError(EsploraError):
@@ -566,6 +582,27 @@ def mempool_following(
     return rows, f"{subject}/txs?after_txid={rows[-1].txid}"
 
 
+def newest_page(
+    txs: list[Tx], short_is_whole: bool = False
+) -> tuple[list[Tx], list[Tx] | None] | None:
+    """The mempool transactions of txs, an answer of /txs, and the confirmed
+    ones when they stand for the first chain page, else None in their place:
+    /txs/chain says it. None when txs cannot stand for the mempool either:
+    PAGE_SIZE or more unconfirmed ones, or one after a confirmed one.
+
+    PAGE_SIZE confirmed ones or more hold a whole chain page. Fewer are the
+    last page only when short_is_whole and the answer is under PAGE_SIZE in
+    all: a server set to send fewer would have cut them.
+    """
+    count = next((n for n, tx in enumerate(txs) if tx.confirmed), len(txs))
+    pool, confirmed = txs[:count], txs[count:]
+    if count >= PAGE_SIZE or not all(tx.confirmed for tx in confirmed):
+        return None
+    if len(confirmed) >= PAGE_SIZE or (short_is_whole and len(txs) < PAGE_SIZE):
+        return pool, confirmed
+    return pool, None
+
+
 def parse_text(host: str, body: bytes) -> str:
     """A text route's body, stripped. A body that is not ASCII raises EsploraError."""
     try:
@@ -717,7 +754,7 @@ def failure(host: str, error: BaseException) -> EsploraError:
     if isinstance(error, TimeoutError):
         return OutOfTimeError(host, "did not answer within the time budget")
     if isinstance(error, BodyTooLargeError):
-        return EsploraError(host, "sent a body over the size limit")
+        return OverSizeError(host, "sent a body over the size limit")
     if isinstance(error, http.client.HTTPException):
         return EsploraError(host, f"sent a broken HTTP answer: {type(error).__name__}")
     if isinstance(error, urllib.error.URLError):
@@ -759,6 +796,7 @@ class Call:
         chain: BitcoinNetwork | None = None,
         bucket: Bucket | None = None,
         user_agent: str = USER_AGENT,
+        short_is_whole: bool = False,
     ) -> None:
         self.host = host_of(url)
         self.base_url = url.rstrip("/")
@@ -769,6 +807,8 @@ class Call:
         # The call's lookups spend from bucket; None spends nothing.
         self.bucket = bucket
         self.user_agent = user_agent
+        # The server was seen to send PAGE_SIZE or more in one /txs answer.
+        self.short_is_whole = short_is_whole
 
     def tip_height(self) -> int:
         """The height of the newest block."""
@@ -838,9 +878,10 @@ class Call:
         return parse_fee_estimates(self.host, self.get("/fee-estimates"))
 
     def history(self, address: str) -> History:
-        """Every transaction of an address, deduped by txid: the mempool, then
-        chain pages until one holds under 25 (see following). When the
-        timeout runs out, returns what was read, marked incomplete."""
+        """Every transaction of an address, deduped by txid: the newest with
+        one request (see newest), then chain pages until one holds under 25
+        (see following). When the timeout runs out, returns what was read,
+        marked incomplete."""
         check_address(address)
         return self.history_of(f"/address/{address}", address)
 
@@ -849,13 +890,15 @@ class Call:
         txs: list[Tx] = []
         pool = False
         try:
-            pool = self.read_mempool(subject, txs)
+            pool, page = self.newest(subject, txs)
             path: str | None = f"{subject}/txs/chain"
             seen: set[str] = set()
             while path is not None:
-                page = self.transactions(path)
+                if page is None:
+                    page = self.transactions(path)
                 txs += page
                 path = following(self.host, subject, page, seen)
+                page = None
         except OutOfTimeError:
             return History(address, tuple(dedupe(txs)), False, pool)
         return History(address, tuple(dedupe(txs)), True, pool)
@@ -880,18 +923,33 @@ class Call:
         chain: list[Tx] = []
         whole_pool = False
         try:
-            whole_pool = self.read_mempool(subject, pool)
+            whole_pool, page = self.newest(subject, pool)
             path: str | None = f"{subject}/txs/chain"
             seen: set[str] = set()
             while path is not None:
-                page = self.transactions(path)
+                if page is None:
+                    page = self.transactions(path)
                 chain += page
                 if len(page) >= PAGE_SIZE and any(tx.txid in known for tx in page):
                     return Head(address, tuple(pool), tuple(chain), False, True, whole_pool)
                 path = following(self.host, subject, page, seen)
+                page = None
         except OutOfTimeError:
             return Head(address, tuple(pool), tuple(chain), False, False, whole_pool)
         return Head(address, tuple(pool), tuple(chain), True, True, whole_pool)
+
+    def newest(self, subject: str, pool: list[Tx]) -> tuple[bool, list[Tx] | None]:
+        """Add the mempool transactions of subject to pool. Returns whether
+        they are all of them, as read_mempool, and the first chain page when
+        the same answer held it (see newest_page)."""
+        try:
+            found = newest_page(self.transactions(f"{subject}/txs"), self.short_is_whole)
+        except OverSizeError:
+            found = None
+        if found is None:
+            return self.read_mempool(subject, pool), None
+        pool += found[0]
+        return True, found[1]
 
     def read_mempool(self, subject: str, txs: list[Tx]) -> bool:
         """Add the mempool transactions of subject, /address/:a or
@@ -979,12 +1037,18 @@ class Esplora:
     """
 
     def __init__(
-        self, url: str, *, bucket: Bucket | None = None, user_agent: str | None = None
+        self,
+        url: str,
+        *,
+        bucket: Bucket | None = None,
+        user_agent: str | None = None,
+        short_is_whole: bool = False,
     ) -> None:
         self.url = esplora_url(url)
         self.host = host_of(url)
         self.bucket = bucket
         self._user_agent = user_agent
+        self.short_is_whole = short_is_whole
 
     @property
     def user_agent(self) -> str:
@@ -996,12 +1060,24 @@ class Esplora:
         fuzz.Client gives an Esplora its own user_agent so."""
         if self._user_agent is not None:
             return self
-        return Esplora(self.url, bucket=self.bucket, user_agent=user_agent)
+        return Esplora(
+            self.url,
+            bucket=self.bucket,
+            user_agent=user_agent,
+            short_is_whole=self.short_is_whole,
+        )
 
     def call(self, timeout: float, chain: BitcoinNetwork | None = None) -> Call:
         """One call's reads, within timeout seconds, the genesis checked first
         when chain is given."""
-        return Call(self.url, timeout, chain=chain, bucket=self.bucket, user_agent=self.user_agent)
+        return Call(
+            self.url,
+            timeout,
+            chain=chain,
+            bucket=self.bucket,
+            user_agent=self.user_agent,
+            short_is_whole=self.short_is_whole,
+        )
 
     def genesis(self, timeout: float) -> BlockHash:
         return BlockHash(self.call(timeout).block_hash(0))

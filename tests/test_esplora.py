@@ -83,7 +83,9 @@ type Route = tuple[int, str] | tuple[int, str, float]
 def heads(subject: str, wait: float = 0.0) -> dict[str, Route]:
     """The routes of that history under subject, the second chain page sent
     after wait seconds."""
+    newest = [body(POOL, None), *(body(n, 1000 - n) for n in PAGES[0])]
     return {
+        f"{subject}/txs": (200, json.dumps(newest), 0.0),
         f"{subject}/txs/mempool": (200, json.dumps([body(POOL, None)]), 0.0),
         f"{subject}/txs/chain": (200, page(PAGES[0]), 0.0),
         f"{subject}/txs/chain/{txid(25)}": (200, page(PAGES[1]), wait),
@@ -106,6 +108,7 @@ def short(pool: list[dict[str, object]], chain: list[dict[str, object]]) -> dict
     """The routes of a history of one chain page by script: pool, then chain."""
     subject = f"/scripthash/{SCRIPTHASH}"
     return {
+        f"{subject}/txs": (200, json.dumps(pool + chain)),
         f"{subject}/txs/mempool": (200, json.dumps(pool)),
         f"{subject}/txs/chain": (200, json.dumps(chain)),
     }
@@ -118,8 +121,10 @@ SITES: dict[str, dict[str, Route]] = {
     "signet": {
         GENESIS_PATH: (200, recorded("block_height_0.txt")),
         "/blocks/tip/hash": (200, recorded("blocks_tip_hash.txt")),
+        f"/address/{ADDRESS}/txs": (200, recorded("address_txs_chain.json")),
         f"/address/{ADDRESS}/txs/mempool": (200, "[]"),
         f"/address/{ADDRESS}/txs/chain": (200, recorded("address_txs_chain.json")),
+        f"/scripthash/{SCRIPTHASH}/txs": (200, recorded("address_txs_chain.json")),
         f"/scripthash/{SCRIPTHASH}/txs/mempool": (200, "[]"),
         f"/scripthash/{SCRIPTHASH}/txs/chain": (200, recorded("address_txs_chain.json")),
         f"/tx/{TXID}": (200, recorded("tx.json")),
@@ -233,6 +238,7 @@ READS: dict[str, Callable[[esplora.Call], object]] = {
     # The steps the reads above take, public too.
     "history_of": lambda c: c.history_of(f"/address/{ADDRESS}", ADDRESS),
     "head_of": lambda c: c.head_of(f"/address/{ADDRESS}", ADDRESS, set()),
+    "newest": lambda c: c.newest(f"/address/{ADDRESS}", []),
     "read_mempool": lambda c: c.read_mempool(f"/address/{ADDRESS}", []),
     "post": lambda c: c.post("/tx", b"00"),
     "transactions": lambda c: c.transactions(f"/address/{ADDRESS}/txs/chain"),
@@ -360,7 +366,7 @@ class ChainSourceReads(unittest.TestCase):
         self.assertEqual([tx.transaction.txid for tx in found.transactions], [TXID])
         self.assertEqual([tx.block for tx in found.transactions], [BLOCK])
         asked = served().asked(self.base)
-        self.assertIn(f"/scripthash/{SCRIPTHASH}/txs/chain", asked)
+        self.assertIn(f"/scripthash/{SCRIPTHASH}/txs", asked)
         self.assertFalse([path for path in asked if path.startswith("/address/")])
 
     def test_one_transaction_and_one_unknown(self) -> None:
@@ -451,8 +457,7 @@ class Heads(unittest.TestCase):
         self.assertEqual(
             served().asked(base),
             [
-                f"{subject}/txs/mempool",
-                f"{subject}/txs/chain",
+                f"{subject}/txs",
                 f"{subject}/txs/chain/{txid(25)}",
                 f"{subject}/txs/chain/{txid(50)}",
             ],
@@ -508,6 +513,174 @@ class Heads(unittest.TestCase):
             bitcoin.Head(ADDRESS, pool, chain(PAGES[0]), False, False, True),
         )
         self.assertTrue(all(path.startswith("/address/") for path in served().asked(base)))
+
+
+# The ways the two electrs answer /txs: Blockstream sends 50 mempool
+# transactions and a chain page, mempool/electrs 50 in all, or what its
+# operator set, here 25 and 30.
+SERVERS = ("blockstream", "mempool", "mempool set to 10", "mempool set to 25", "mempool set to 30")
+
+
+class Modelled(esplora.Call):
+    """A server holding pool and chain, newest first, that answers the three
+    history routes as server does, with no socket."""
+
+    def __init__(
+        self, server: str, pool: list[int], chain: list[int], short_is_whole: bool = False
+    ) -> None:
+        super().__init__(f"https://{HOST}", short_is_whole=short_is_whole)
+        self.server, self.pool, self.chain_held = server, list(pool), list(chain)
+        self.cap = int(server.rpartition(" ")[2]) if " set to " in server else 50
+        self.paths: list[str] = []
+        self.confirms: int | None = None
+
+    def rows(self, pool: list[int], chain: list[int]) -> list[dict[str, object]]:
+        return [body(n, None) for n in pool] + [body(n, 1000 + n) for n in chain]
+
+    def after(self, last: str) -> list[int]:
+        at = next(i for i, n in enumerate(self.chain_held) if txid(n) == last)
+        return self.chain_held[at + 1 :]
+
+    def _fetch(self, path: str, data: bytes | None = None) -> tuple[int, bytes]:
+        self.paths.append(path.removeprefix(f"/address/{ADDRESS}"))
+        route = self.paths[-1]
+        if route == "/txs":
+            pool = self.pool[: self.cap]
+            room = 25 if self.server == "blockstream" else self.cap - len(pool)
+            found = self.rows(pool, self.chain_held[:room])
+        elif route == "/txs/mempool":
+            found = self.rows(self.pool[: self.cap], [])
+        elif route.startswith("/txs?after_txid="):
+            if self.server == "blockstream":
+                found = self.rows(self.pool[:50], self.chain_held[:25])
+            else:
+                last = route.partition("=")[2]
+                at = next(i for i, n in enumerate(self.pool) if txid(n) == last)
+                rest = self.pool[at + 1 :][: self.cap]
+                found = self.rows(rest, self.chain_held[: self.cap - len(rest)])
+        else:
+            last = route.removeprefix("/txs/chain").removeprefix("/")
+            found = self.rows([], (self.after(last) if last else self.chain_held)[:25])
+        # The payment confirms once the first answer is sent.
+        if self.confirms is not None and len(self.paths) == 1:
+            self.pool.remove(self.confirms)
+            self.chain_held.insert(0, self.confirms)
+        return 200, json.dumps(found).encode()
+
+
+def two_reads(call: esplora.Call) -> tuple[list[str], bool]:
+    """The txids and mempool_complete of the read before /txs: the mempool,
+    then every chain page."""
+    subject = f"/address/{ADDRESS}"
+    txs: list[bitcoin.Tx] = []
+    whole = call.read_mempool(subject, txs)
+    path: str | None = f"{subject}/txs/chain"
+    seen: set[str] = set()
+    while path is not None:
+        page_ = call.transactions(path)
+        txs += page_
+        path = esplora.following(HOST, subject, page_, seen)
+    return [tx.txid for tx in bitcoin.dedupe(txs)], whole
+
+
+class OneRequest(unittest.TestCase):
+    """/txs for the mempool and, where it can, the first chain page."""
+
+    POOLS = (0, 1, 23, 24, 25, 26, 49, 50, 51, 120)
+    CHAINS = (0, 1, 10, 23, 24, 25, 26, 40, 49, 50, 51, 75, 100, 101)
+
+    def test_every_history_reads_as_the_two_reads_do(self) -> None:
+        for server in SERVERS:
+            for m in self.POOLS:
+                for c in self.CHAINS:
+                    pool, chain = list(range(2000, 2000 + m)), list(range(c, 0, -1))
+                    with self.subTest(server=server, mempool=m, chain=c):
+                        before = two_reads(Modelled(server, pool, chain))
+                        # A server set under 25 is never seen to send 25.
+                        for said in (False, True) if server != "mempool set to 10" else (False,):
+                            found = Modelled(server, pool, chain, said).history(ADDRESS)
+                            read = [tx.txid for tx in found.txs], found.mempool_complete
+                            self.assertEqual(read, before)
+                            self.assertTrue(found.complete)
+                            head = Modelled(server, pool, chain, said).head(ADDRESS, None)
+                            self.assertEqual(
+                                [tx.txid for tx in (*head.mempool, *head.confirmed)], read[0]
+                            )
+
+    def test_a_short_history_of_an_unseen_server_reads_the_chain_too(self) -> None:
+        for server in SERVERS:
+            with self.subTest(server=server):
+                call = Modelled(server, [2000], [1])
+                call.history(ADDRESS)
+                self.assertEqual(call.paths, ["/txs", "/txs/chain"])
+
+    def test_a_short_history_takes_one_request(self) -> None:
+        for server in ("blockstream", "mempool", "mempool set to 30"):
+            for m, c in ((0, 0), (0, 1), (1, 0), (4, 20), (24, 0)):
+                with self.subTest(server=server, mempool=m, chain=c):
+                    pool, chain = list(range(2000, 2000 + m)), list(range(c, 0, -1))
+                    call = Modelled(server, pool, chain, True)
+                    call.history(ADDRESS)
+                    self.assertEqual(call.paths, ["/txs"])
+
+    def test_confirmed_ones_cut_to_make_room_are_read_again(self) -> None:
+        call = Modelled("mempool", list(range(2000, 2010)), list(range(20, 0, -1)), True)
+        call.history(ADDRESS)
+        self.assertEqual(call.paths, ["/txs", "/txs/chain"])
+
+    def test_a_long_mempool_takes_the_two_reads(self) -> None:
+        for server in ("blockstream", "mempool", "mempool set to 25", "mempool set to 30"):
+            with self.subTest(server=server):
+                call = Modelled(server, list(range(2000, 2025)), [1])
+                call.history(ADDRESS)
+                self.assertEqual(call.paths, ["/txs", "/txs/mempool", "/txs/chain"])
+
+    def test_a_payment_that_confirms_between_two_reads_is_read_once_and_confirmed(self) -> None:
+        for server in SERVERS:
+            for m, c in ((3, 60), (10, 20), (30, 5)):
+                with self.subTest(server=server, mempool=m, chain=c):
+                    pool = list(range(2000, 2000 + m))
+                    call = Modelled(server, pool, list(range(c, 0, -1)))
+                    call.confirms = pool[1]
+                    found = call.history(ADDRESS)
+                    read = [tx.txid for tx in found.txs]
+                    before = Modelled(server, pool, list(range(c, 0, -1)))
+                    before.confirms = pool[1]
+                    self.assertLessEqual(set(two_reads(before)[0]), set(read))
+                    self.assertEqual(len(read), len(set(read)))
+                    self.assertIn(txid(pool[1]), read)
+
+    def test_an_answer_cut_short_fails_the_read(self) -> None:
+        class Cut(Modelled):
+            def _fetch(self, path: str, data: bytes | None = None) -> tuple[int, bytes]:
+                status, found = super()._fetch(path, data)
+                return status, found[: len(found) // 2]
+
+        with self.assertRaises(esplora.EsploraError):
+            Cut("mempool", [2000], [1]).history(ADDRESS)
+
+    def test_an_answer_over_the_size_limit_takes_the_two_reads(self) -> None:
+        class Large(Modelled):
+            def _fetch(self, path: str, data: bytes | None = None) -> tuple[int, bytes]:
+                if path.endswith("/txs"):
+                    self.paths.append("/txs")
+                    raise esplora.failure(HOST, esplora.BodyTooLargeError())
+                return super()._fetch(path, data)
+
+        call = Large("blockstream", [2000], [1])
+        self.assertEqual([tx.txid for tx in call.history(ADDRESS).txs], [txid(2000), txid(1)])
+        self.assertEqual(call.paths, ["/txs", "/txs/mempool", "/txs/chain"])
+
+    def test_an_unconfirmed_transaction_after_a_confirmed_one_takes_the_two_reads(self) -> None:
+        self.assertIsNone(esplora.newest_page([parsed(1, 999), parsed(POOL, None)]))
+
+
+class ShortIsWhole(unittest.TestCase):
+    def test_a_server_keeps_it_for_each_call_and_under_another_name(self) -> None:
+        for said in (False, True):
+            server = esplora.Esplora(f"https://{HOST}", short_is_whole=said)
+            for found in (server, server.named("someone/1")):
+                self.assertEqual(found.call(5.0).short_is_whole, said)
 
 
 class Bucket(unittest.TestCase):
