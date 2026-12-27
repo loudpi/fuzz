@@ -23,7 +23,7 @@ from pathlib import Path
 from loudpi.fuzz import bitcoin
 from loudpi.fuzz.adapters import USER_AGENT, esplora
 from loudpi.fuzz.model.values import BitcoinNetwork, BlockHash, RefusedError, Txid, bitcoin_address
-from loudpi.fuzz.network import GENESIS
+from loudpi.fuzz.network import GENESIS, OWN_BLOCKS
 from loudpi.fuzz.ports import ChainSource, ChainTx, History
 
 TESTS = Path(__file__).resolve().parent
@@ -31,6 +31,17 @@ SIGNET = TESTS.parent / "fixtures" / "signet"
 SERVER = TESTS / "recorded_server.py"
 HOST = "esplora.example"
 GENESIS_PATH = "/block-height/0"
+# The later block the client also reads on signet and mainnet.
+OWN_PATHS = {chain: f"/block-height/{height}" for chain, (height, _, _) in OWN_BLOCKS.items()}
+
+
+def own_block(chain: BitcoinNetwork) -> dict[str, Route]:
+    """The routes of chain's own block, by its height and by its status."""
+    height, block, _ = OWN_BLOCKS[chain]
+    status = json.dumps({"in_best_chain": True, "height": height})
+    return {OWN_PATHS[chain]: (200, block), f"/block/{block}/status": (200, status)}
+
+
 # A block, txid and address of the signet fixtures.
 BLOCK = "00000013d9add6d5c488552b4fdd7746a5240025ff1e278361d8f3008930387a"
 TXID = "c3d13c47d0836a959849dc8454c97bb9b34457d7e789bff1481bdd1c77fd9346"
@@ -120,6 +131,7 @@ SITES: dict[str, dict[str, Route]] = {
     # the history of ADDRESS, one confirmed transaction and an empty mempool.
     "signet": {
         GENESIS_PATH: (200, recorded("block_height_0.txt")),
+        **own_block("signet"),
         "/blocks/tip/hash": (200, recorded("blocks_tip_hash.txt")),
         f"/address/{ADDRESS}/txs": (200, recorded("address_txs_chain.json")),
         f"/address/{ADDRESS}/txs/mempool": (200, "[]"),
@@ -140,7 +152,18 @@ SITES: dict[str, dict[str, Route]] = {
     # A mainnet server, to show a broadcast there needs live=True.
     "main": {
         GENESIS_PATH: (200, GENESIS["main"]),
+        **own_block("main"),
         "POST /tx": (200, TXID),
+    },
+    # A custom signet and a chain that left mainnet: the first block is the
+    # same, the later one is not, and the right one is on no best chain.
+    **{
+        f"other-{chain}": {
+            GENESIS_PATH: (200, GENESIS[chain]),
+            OWN_PATHS[chain]: (200, "ab" * 32),
+            f"/block/{OWN_BLOCKS[chain][1]}/status": (200, '{"in_best_chain": false}'),
+        }
+        for chain in OWN_BLOCKS
     },
     # A server whose first block cannot be read: an error, a body that is no
     # hash, and no route at all.
@@ -295,7 +318,22 @@ class TheChainItServes(unittest.TestCase):
         base = served().base("signet")
         found = client("signet", base).tip_hash()
         self.assertEqual(found, recorded("blocks_tip_hash.txt").strip())
-        self.assertEqual(served().asked(base), [GENESIS_PATH, "/blocks/tip/hash"])
+        self.assertEqual(
+            served().asked(base), [GENESIS_PATH, OWN_PATHS["signet"], "/blocks/tip/hash"]
+        )
+
+    def test_a_server_that_shares_the_first_block_alone_is_refused(self) -> None:
+        says: tuple[tuple[BitcoinNetwork, str], ...] = (
+            ("main", "a chain that left mainnet"),
+            ("signet", "a custom signet"),
+        )
+        for chain, other in says:
+            base = served().base(f"other-{chain}")
+            with self.subTest(chain=chain):
+                with self.assertRaises(esplora.WrongChainError) as caught:
+                    client(chain, base).tip_hash()
+                self.assertIn(f"than {chain}: it serves {other}", str(caught.exception))
+                self.assertEqual(served().asked(base), [GENESIS_PATH, OWN_PATHS[chain]])
 
     def test_a_server_of_another_chain_is_refused_before_any_read(self) -> None:
         base = served().base("signet")
@@ -332,6 +370,7 @@ class TheChainItServes(unittest.TestCase):
         client("signet", base).tip_hash()
         asked = served().asked(base)
         self.assertEqual(asked.count(GENESIS_PATH), 2)
+        self.assertEqual(asked.count(OWN_PATHS["signet"]), 2)
         self.assertEqual(asked.count("/blocks/tip/hash"), 3)
 
     def test_a_first_block_that_cannot_be_read_refuses_the_server(self) -> None:

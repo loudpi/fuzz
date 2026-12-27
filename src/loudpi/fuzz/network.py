@@ -25,6 +25,34 @@ GENESIS: Final[Mapping[BitcoinNetwork, BlockHash]] = {
     "regtest": BlockHash("0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"),
 }
 
+# The chains whose first block another chain has too, each with a later block
+# that is its own, as (height, hash, what a server without it serves): the
+# first block after Bitcoin Cash left mainnet, and the default signet's block
+# 1, since every custom signet starts as it does.
+OWN_BLOCKS: Final[Mapping[BitcoinNetwork, tuple[int, BlockHash, str]]] = {
+    "main": (
+        478559,
+        BlockHash("00000000000000000019f112ec0a9982926f1258cdcc558dd7c3b7e5dc7fa148"),
+        "a chain that left mainnet",
+    ),
+    "signet": (
+        1,
+        BlockHash("00000086d6b2636cb2a392d45edc4ec544a10024d30141c9adf4bfd9de533b53"),
+        "a custom signet",
+    ),
+}
+
+
+def other_chain(chain: BitcoinNetwork) -> str:
+    """Why a chain server whose best chain lacks OWN_BLOCKS' block is refused,
+    as far as that can be known: the server may only be behind it."""
+    height, _, other = OWN_BLOCKS[chain]
+    return (
+        f"the chain server does not hold block {height} of {chain}: it serves {other},"
+        " or is not synced that far"
+    )
+
+
 # Why an Esplora URL is refused, unless it is refused for its credentials.
 NOT_HTTP: Final = "the Esplora URL is not an http or https URL"
 

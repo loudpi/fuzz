@@ -74,7 +74,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from .client import left
-from .model.values import BitcoinAddress, BlockHash, FuzzError, Txid
+from .model.values import BitcoinAddress, BlockHash, FuzzError, RefusedError, Txid
 from .ports import ChainKept, ChainSource, ChainStore, ChainTx, Head, History, KeptBlock, kept_up
 
 logger = logging.getLogger(__name__)
@@ -178,6 +178,7 @@ class KeptChain:
         file: ChainStore | None = None,
         wall: Callable[[], float] = time.time,
         genesis: BlockHash | None = None,
+        own: tuple[BlockHash, str] | None = None,
     ) -> None:
         self.server = server
         self.every = every
@@ -191,6 +192,10 @@ class KeptChain:
         self.followed: tuple[BitcoinAddress, ...] = ()
         self.closed = False
         self.expected = genesis
+        # The later block the server's best chain must hold, with why one
+        # without it is refused, and whether it was found to hold it.
+        self.own = own
+        self.own_held = own is None
         # The genesis: the server's once read, else the file's.
         self.first: BlockHash | None = None
         # Whether the server's genesis was read, and whether it is another
@@ -274,7 +279,7 @@ class KeptChain:
         self.again &= set(wanted)
         tip, now = was.tip, self.clock()
         polled = now - self.polled >= self.every
-        if polled and not self._served(now, until):
+        if polled and not (self._served(now, until) and self._holds_own(now, until)):
             return
         if polled:
             try:
@@ -352,6 +357,25 @@ class KeptChain:
                 self.polled = now
             return False
         return self._check(found)
+
+    def _holds_own(self, now: float, until: float) -> bool:
+        """Whether to read on: the server holds the chain's own block. One that
+        does not is asked again at the next tip read, and what is kept stays,
+        since it may only be behind that height."""
+        if self.own is None or self.own_held:
+            return True
+        try:
+            held = self.server.in_best_chain(self.own[0], left(until))
+        except FuzzError, OSError:
+            held = False
+        else:
+            if not held:
+                logger.error("kept.chain: %s", self.own[1])
+        with self.lock:
+            self.own_held = held
+            if not held:
+                self.polled = now
+        return held
 
     def _check(self, found: BlockHash) -> bool:
         """Note found, the server's genesis; whether it is the file's and the
@@ -539,12 +563,20 @@ class KeptChain:
             return self.held.headers.get(block)
 
     def genesis(self, timeout: float) -> BlockHash:
+        until = time.monotonic() + timeout
         with self.lock:
             first = self.first
         if first is None:
             first = self.server.genesis(timeout)
             self._check(first)
             self._write()
+        # A file's genesis answers with the server down; once the server's was
+        # read, its own block must be held too.
+        if self.own is not None and self.checked and not self.own_held and first == self.expected:
+            if not self.server.in_best_chain(self.own[0], left(until)):
+                raise RefusedError(self.own[1])
+            with self.lock:
+                self.own_held = True
         return first
 
     def tip(self, timeout: float) -> BlockHash:

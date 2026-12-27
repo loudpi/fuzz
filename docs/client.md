@@ -1,10 +1,14 @@
 # The Client
 
 `fuzz.Client` reads a chain server only once its first block is that of the
-Bitcoin network named, and mainnet only with `live=True`; a broadcast to
+Bitcoin network named, and on mainnet and signet its best chain also holds
+that network's own later block, block 478559 or block 1 (asked once a
+client), since Bitcoin Cash shares mainnet's first block and every custom
+signet shares signet's. A server not yet synced to that block is refused too.
+It reads mainnet only with `live=True`; a broadcast to
 mainnet is refused without it, by the client and by `fuzz.Esplora` itself.
 It trusts its one chain server for transactions, spent outputs, the tip and
-the best chain, and checks only its genesis. It sends to its write relays
+the best chain, and checks only those blocks. It sends to its write relays
 and the relays a call names, never to a relay an event names. A read
 through `Relays.query` takes at most a cap of events per filter and relay.
 One `REQ` asks at most 1,000 events; a larger cap is read back by `until`,

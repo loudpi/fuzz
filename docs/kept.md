@@ -150,7 +150,9 @@ The file's tip stands, with nothing in `missed`, until a tip read
 succeeds or until it is ten minutes old (`kept_chain.STALE`); after that,
 while Esplora is down, a read reports it missed. `lag().chain.behind`
 counts from the time the file's tip was read. Before its first tip read
-the kept mode reads Esplora's genesis: when it is another chain's, the
+the kept mode reads Esplora's genesis and, on mainnet and signet, asks for
+the chain's own later block; while Esplora does not hold it, nothing is read
+and a read refuses the server. When the genesis is another chain's, the
 file's chain is dropped and a read refuses the server, as `start` does
 when it finds it. A file kept for another `chain` than the client's is
 not answered from, and is written over. It then catches up as it runs: a

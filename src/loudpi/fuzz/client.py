@@ -72,7 +72,7 @@ from .model.values import (
     script_type,
 )
 from .model.view import View, view
-from .network import GENESIS, relay_url
+from .network import GENESIS, OWN_BLOCKS, other_chain, relay_url
 from .ports import BlobStore, ChainSource, ChainTx, Filter, Outcome, RelayAnswer, Relays, Signer
 
 # The i tag value that names a Bitcoin address (Fuzz Publishing, One Bitcoin Address Per Key).
@@ -166,6 +166,9 @@ class Client:
         if isinstance(chain_server, Esplora):
             chain_server = chain_server.named(user_agent)
         self.chain_server = chain_server
+        # Whether check_genesis is done with OWN_BLOCKS: the server was found
+        # to hold the block, or kept.chain, the server here, checks it itself.
+        self.own_block_checked = False
         self.read_relays = relay_list(read_relays, "read_relays")
         self.write_relays = relay_list(write_relays, "write_relays")
         self.user_agent = user_agent
@@ -183,11 +186,19 @@ class Client:
         return Blossom(self)
 
     def check_genesis(self, timeout: float) -> None:
-        """RefusedError unless the chain server's first block is GENESIS[chain];
-        FuzzError when it cannot be read."""
+        """RefusedError unless the chain server's first block is GENESIS[chain]
+        and, once per client, its best chain holds the block OWN_BLOCKS names
+        for the chain; FuzzError when either cannot be read."""
+        until = time.monotonic() + timeout
         found = self.chain_server.genesis(timeout)
         if found != GENESIS[self.chain]:
             raise RefusedError(f"the chain server serves another chain than {self.chain}")
+        own = OWN_BLOCKS.get(self.chain)
+        if own is None or self.own_block_checked:
+            return
+        if not self.chain_server.in_best_chain(own[1], left(until)):
+            raise RefusedError(other_chain(self.chain))
+        self.own_block_checked = True
 
     def read(
         self,
