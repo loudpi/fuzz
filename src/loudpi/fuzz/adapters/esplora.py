@@ -96,7 +96,7 @@ from ..bitcoin import Confirmation, Head, History, Tx, TxInput, TxOutput, Unspen
 from ..events.nip01 import JsonObject, is_count
 from ..model import chain, values
 from ..model.values import BitcoinAddress, BitcoinNetwork, BlockHash, FuzzError, RefusedError, Txid
-from ..network import GENESIS, esplora_url
+from ..network import GENESIS, OWN_BLOCKS, esplora_url
 from . import USER_AGENT, outbound
 
 PAGE_SIZE = 25
@@ -264,7 +264,8 @@ class EsploraError(FuzzError):
 
 
 class WrongChainError(EsploraError):
-    """The server's first block is not the first block of the Network's chain."""
+    """The server's first block, or the later block of OWN_BLOCKS, is not the
+    Network's chain's."""
 
 
 class WrongNetworkError(EsploraError):
@@ -629,6 +630,14 @@ def check_chain(host: str, text: str, chain: BitcoinNetwork) -> None:
     raise WrongChainError(host, f"serves {served or 'an unknown chain'}, not {chain}")
 
 
+def check_own_block(host: str, text: str, chain: BitcoinNetwork) -> None:
+    """Nothing when text, the body of /block-height at the height OWN_BLOCKS
+    names for chain, is that block; else WrongChainError."""
+    height, block, other = OWN_BLOCKS[chain]
+    if parse_hash(host, text) != block:
+        raise WrongChainError(host, f"has another block {height} than {chain}: it serves {other}")
+
+
 def parse_transactions(host: str, body: bytes) -> list[Tx]:
     """A JSON list of transactions, each as a Tx."""
     found = parse_json(host, body)
@@ -989,6 +998,10 @@ class Call:
         if not self.chain_checked and self.chain is not None:
             first = parse_text(self.host, checked(self.host, *self._fetch(FIRST_BLOCK)))
             check_chain(self.host, first, self.chain)
+            if self.chain in OWN_BLOCKS:
+                later = f"/block-height/{OWN_BLOCKS[self.chain][0]}"
+                text = parse_text(self.host, checked(self.host, *self._fetch(later)))
+                check_own_block(self.host, text, self.chain)
             self.chain_checked = True
         return self._fetch(path)
 

@@ -25,7 +25,7 @@
   histories, the proven transactions and which of their blocks are on the
   best chain, and on a `ChainStore` their headers, and passes every other
   chain call to the chain server. It also holds `ChainLag`. `network.py`
-  holds each network's first block and the forms of a relay URL and an
+  holds each network's first block, the later block of mainnet and signet, and the forms of a relay URL and an
   Esplora URL. The core: `model/` is the
   typed model of Fuzz in the words of the text's definitions: values,
   signed events, the view of one Fuzz client on one network, and one

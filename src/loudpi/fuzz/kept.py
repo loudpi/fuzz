@@ -103,7 +103,7 @@ from .model.values import (
     script_type,
 )
 from .model.view import View, view
-from .network import GENESIS, relay_url
+from .network import GENESIS, OWN_BLOCKS, other_chain, relay_url
 from .ports import (
     CAP,
     Added,
@@ -470,7 +470,13 @@ class Kept:
         self._started = self._stopped = False
         file = store if isinstance(store, ChainStore) else None
         self.chain = KeptChain(
-            client.chain_server, chain_every, file=file, genesis=GENESIS[client.chain]
+            client.chain_server,
+            chain_every,
+            file=file,
+            genesis=GENESIS[client.chain],
+            own=(OWN_BLOCKS[client.chain][1], other_chain(client.chain))
+            if client.chain in OWN_BLOCKS
+            else None,
         )
         self.relays = KeptRelays(self)
         self.client = Client(
@@ -485,6 +491,9 @@ class Kept:
             blossom_servers=client.blossom_servers,
             blobs=client.blobs,
         )
+        # kept.chain checks its server's own block, so a kept file answers
+        # while that server is down.
+        self.client.own_block_checked = True
 
     def follow(
         self,

@@ -20,7 +20,7 @@ from loudpi.fuzz.model.values import (
     Key,
     RefusedError,
 )
-from loudpi.fuzz.network import GENESIS
+from loudpi.fuzz.network import GENESIS, OWN_BLOCKS
 from loudpi.fuzz.ports import CAP, Filter, Outcome, RelayAnswer, RelayReport
 from loudpi.fuzz.signers import NsecSigner
 
@@ -64,6 +64,9 @@ def with_relays(name: str, relays: tuple[str, ...]) -> Client:
     return made("signet", write_relays=relays)
 
 
+STATUS = f"/block/{OWN_BLOCKS['signet'][1]}/status"
+
+
 class TheClient(unittest.TestCase):
     def test_a_chain_from_a_setting_that_names_no_network_is_refused(self) -> None:
         for chain in ("mainnet", "test", "testnet3", ""):
@@ -83,7 +86,7 @@ class TheClient(unittest.TestCase):
         assert isinstance(named.chain_server, esplora.Esplora)
         self.assertEqual(named.chain_server.user_agent, "A program/1")
         named.check_genesis(5.0)
-        self.assertEqual(SERVED[0].agents(base), ["A program/1"])
+        self.assertEqual(SERVED[0].agents(base), ["A program/1", "A program/1"])
         own = esplora.Esplora(base, user_agent="Its own/2")
         kept = Client(chain="signet", chain_server=own, user_agent="A program/1")
         assert isinstance(kept.chain_server, esplora.Esplora)
@@ -247,7 +250,7 @@ class ReadsTheChain(unittest.TestCase):
         self.assertEqual(found.view.chain, "signet")
         self.assertEqual(found.view.publications, ())
         self.assertEqual(found.missed.chain_server, False)
-        self.assertEqual(SERVED[0].asked(base), ["/block-height/0", "/blocks/tip/hash"])
+        self.assertEqual(SERVED[0].asked(base), ["/block-height/0", STATUS, "/blocks/tip/hash"])
 
     def test_a_chain_server_of_another_chain_is_refused(self) -> None:
         base = SERVED[0].base("signet")
@@ -384,8 +387,24 @@ class Broadcast(unittest.TestCase):
         # The client checks the genesis against its chain, then the adapter
         # reads it again to gate mainnet by live, for a direct caller too.
         self.assertEqual(
-            SERVED[0].asked(base), ["/block-height/0", "/block-height/0", f"/tx {raw.hex()}"]
+            SERVED[0].asked(base),
+            ["/block-height/0", STATUS, "/block-height/0", f"/tx {raw.hex()}"],
         )
+
+    def test_the_later_block_is_asked_once_a_client(self) -> None:
+        base = SERVED[0].base("signet")
+        found = made("signet", server=base)
+        found.check_genesis(5.0)
+        found.check_genesis(5.0)
+        self.assertEqual(SERVED[0].asked(base), ["/block-height/0", STATUS, "/block-height/0"])
+
+    def test_a_custom_signet_is_refused_each_time(self) -> None:
+        base = SERVED[0].base("other-signet")
+        found = made("signet", server=base)
+        for _ in range(2):
+            with self.assertRaisesRegex(RefusedError, "block 1 of signet: it serves a custom"):
+                found.check_genesis(5.0)
+        self.assertEqual(SERVED[0].asked(base), ["/block-height/0", STATUS] * 2)
 
     def test_nothing_is_sent_to_a_server_of_another_chain(self) -> None:
         base = SERVED[0].base("signet")

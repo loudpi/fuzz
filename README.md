@@ -45,6 +45,8 @@ reading = client.read(publishers=[signer.key])
 patrons = terms.patrons_of(reading.view, signer.key)
 ```
 
+`chain="signet"` is the default signet: a custom signet, such as Mutinynet, is refused.
+
 The client, the kept mode and the layout of the code: [docs/](docs/).
 
 To run the tests from a clone:

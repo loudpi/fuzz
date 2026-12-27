@@ -128,6 +128,8 @@ class Chain:
 
     def __init__(self) -> None:
         self.first = GENESIS["regtest"]
+        # Whether its best chain holds any block asked of it.
+        self.holds = True
         self.histories: dict[bytes, tuple[ChainTx, ...]] = {}
         self.txs: dict[Txid, ChainTx] = {}
         self.asked: list[Txid] = []
@@ -149,7 +151,7 @@ class Chain:
 
     def in_best_chain(self, block: BlockHash, timeout: float) -> bool:
         self.note("in_best_chain")
-        return True
+        return self.holds
 
     def history(self, address: BitcoinAddress, tip: BlockHash, timeout: float) -> History:
         self.note("history")
@@ -875,6 +877,19 @@ class Restarts(unittest.TestCase):
         self.assertFalse(again.loop.running)
         self.assertIsNone(again.kept.chain.lag().tip)
 
+    def test_a_server_without_the_chains_own_block_is_refused_until_it_holds_it(self) -> None:
+        rig = Rig([], network="signet")
+        self.addCleanup(rig.kept.stop)
+        rig.chain.first = GENESIS["signet"]
+        rig.chain.holds = False
+        rig.loop.auto = True
+        with self.assertRaisesRegex(RefusedError, "block 1 of signet"):
+            rig.kept.start(timeout=1.0)
+        self.assertNotIn("tip", rig.chain.calls)
+        rig.chain.holds = True
+        rig.kept.start(timeout=1.0)
+        self.assertIn("tip", rig.chain.calls)
+
     def test_a_file_kept_for_another_chain_is_not_answered_from(self) -> None:
         path, rig, _ = self.kept_file()
         named = list(rig.kept._publishers)
@@ -887,7 +902,7 @@ class Restarts(unittest.TestCase):
         self.assertIsNone(again.kept.chain.lag().tip)
         again.loop.auto = True
         again.kept.start(timeout=1.0)
-        self.assertEqual(again.chain.calls[:2], ["genesis", "tip"])
+        self.assertEqual(again.chain.calls[:3], ["genesis", "in_best_chain", "tip"])
 
     def test_a_kept_mode_on_a_memory_store_keeps_no_chain_across_a_restart(self) -> None:
         p, a = Party(), Party()
