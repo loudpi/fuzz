@@ -1,6 +1,6 @@
 {
  "mark": "III",
- "status": "draft",
+ "status": "final",
  "script": "6a 24 46555a5a <32 byte x-only public key>",
  "payload_bytes": 36,
  "script_bytes": 38,
